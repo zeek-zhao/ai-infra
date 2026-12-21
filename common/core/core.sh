@@ -28,7 +28,7 @@ CORE_CONTRACT_VERSION="core@1.0.0"
 # ── 基础设施 ──────────────────────────────────────────────────────
 core_now_iso() { date +%Y-%m-%dT%H:%M:%S%:z; }
 core_now_ms()  { date +%s%3N; }
-core_rand4()   { od -An -N2 -tx4 /dev/urandom | tr -d ' \n' | cut -c1-4; }
+core_rand4()   { od -An -N2 -tx1 /dev/urandom | tr -d ' \n' | cut -c1-4; }
 
 core_state_ready() {
   mkdir -p -- "$CORE_STATE_DIR" || return 1
