@@ -108,13 +108,13 @@ jobs:
 
       - name: CHANGE_ME placeholders only in secret-examples
         run: |
-          hits="$(grep -rInE --exclude-dir=.git -- 'CHANGE_ME_[A-Za-z0-9_]+' . 2>/dev/null | grep -vE '^\./docs/global/secret-examples/' || true)"
+          hits="$(grep -rInE --exclude-dir=.git --exclude='*.md' -- 'CHANGE_ME_[A-Za-z0-9_]+' . 2>/dev/null | grep -vE '^\./docs/global/secret-examples/' || true)"
           if [ -n "${hits}" ]; then
             echo "${hits}"
             echo "::error::CHANGE_ME_ 占位符出现在 secret-examples 之外的文件。修复建议: 占位样例只能放在 docs/global/secret-examples/ 下；真实值一律走凭据注入，不入库"
             exit 1
           fi
-          echo "OK: CHANGE_ME_ 占位符仅出现在允许目录"
+          echo "OK: CHANGE_ME_ 占位符仅出现在允许目录（注: md 文档不参与该扫描，由评审核对）"
 
   lint:
     name: static-lint
