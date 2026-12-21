@@ -1,0 +1,531 @@
+# features/steps/core.bash —— BDD 步骤实现（bats 驱动；conformance 以桩 run/fail 复用同一份）
+#
+# 约定：
+#   - 本文件在 bash 下加载（bats 即 bash）；被测实现在 common/core/
+#     （sh 经 cli.sh 以 /bin/sh=dash 执行，py 经 core.py 以 python3 执行）。
+#   - run/fail 由 bats 提供；conformance 桩提供同名语义。
+#   - 每次被测调用经 core_call 记录四元组（exit/code/stdout_keys/stderr）到 calls.log，
+#     供 scripts/conformance.sh 做 sh/py 一致性比对。
+#   - RUN_AS=nobody 时经 setpriv 降权执行（触发权限类失败路径）。
+#   - 故障注入：FAULT_ENV 传 CORE_FAULT_CHMOD=1 / CORE_FAULT_RENAME_EXDEV=1，
+#     触达契约声明但常规环境不可达的失败分支（sh/py 同协议）。
+
+CORE_ROOT=${CORE_ROOT:?CORE_ROOT 未设置}
+CORE_IMPL=${CORE_IMPL:-sh}
+export CORE_IMPL
+
+# fail —— 断言失败统一出口（bats-support 语义；bats-core 1.11.1/1.13 运行时不内置，此处补齐）
+fail() {
+  if [ "$#" -gt 0 ]; then printf '%s\n' "$*" >&2; fi
+  return 1
+}
+
+# ── 生命周期 ──────────────────────────────────────────────────────
+core_setup() {
+  CORE_SCENARIO=${BATS_TEST_NAME:-conformance}
+  CORE_STATE_DIR=$(mktemp -d "${TMPDIR:-/tmp}/core-state.XXXXXX")
+  export CORE_STATE_DIR
+  mkdir -p "$CORE_STATE_DIR/fixtures"
+  chmod 0777 "$CORE_STATE_DIR" "$CORE_STATE_DIR/fixtures"
+  : > "$CORE_STATE_DIR/calls.log"
+  RUN_AS=""; FAULT_ENV=""; STDIN_PAYLOAD=""; LISTEN_PORT=""; LISTEN_PID=""
+  core_fixtures_init
+  LAST_STATUS=""; LAST_STDOUT=""; LAST_STDERR=""; LAST_CODE="-"
+}
+
+core_teardown() {
+  if [ -n "${LISTEN_PID:-}" ]; then kill "$LISTEN_PID" 2>/dev/null; fi
+  unset RUN_AS FAULT_ENV STDIN_PAYLOAD
+  if [ -n "${CORE_STATE_DIR:-}" ]; then rm -rf "$CORE_STATE_DIR"; fi
+}
+
+# 固定夹具：root 只读目录、他人属主文件、前缀临时文件集
+core_fixtures_init() {
+  local fx="$CORE_STATE_DIR/fixtures"
+  mkdir -p "$fx/locked" "$fx/exist555" "$fx/clen" "$fx/tree" "$fx/tree2"
+  chmod 0555 "$fx/locked" "$fx/exist555"
+  : > "$fx/tree/f1"; : > "$fx/tree/f2"
+  chown 65534:65534 "$fx/tree/f1" "$fx/tree/f2" "$fx/tree" "$fx/tree2"
+  : > "$fx/sec1.txt"; chmod 0600 "$fx/sec1.txt"
+  : > "$fx/sec2.txt"; chmod 0644 "$fx/sec2.txt"
+  : > "$fx/sec3.txt"; chmod 0600 "$fx/sec3.txt"; chown 65534:65534 "$fx/sec3.txt"
+  : > "$fx/clen/tmpdemo-a"; : > "$fx/clen/tmpdemo-b"; : > "$fx/clen/keep.txt"
+}
+
+core_fixpath() {
+  case $1 in
+    /*) printf '%s' "$1" ;;
+    *) printf '%s/%s' "$CORE_STATE_DIR/fixtures" "$1" ;;
+  esac
+}
+
+# ── 被测调用与四元组记录 ─────────────────────────────────────────
+core_call() {
+  local f=$1; shift
+  local -a pre=(env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8)
+  if [ "${RUN_AS:-}" = "nobody" ]; then
+    pre=(setpriv --reuid 65534 --regid 65534 --clear-groups "${pre[@]}")
+  fi
+  local payload=${STDIN_PAYLOAD-}
+  STDIN_PAYLOAD=""
+  local payload_file=""
+  if [ -n "$payload" ]; then
+    payload_file="$CORE_STATE_DIR/stdin.payload"
+    printf '%s' "$payload" > "$payload_file"
+    exec 9< "$payload_file"
+  fi
+  if [ "$CORE_IMPL" = py ]; then
+    if [ -n "$payload_file" ]; then
+      run --separate-stderr -9 "${pre[@]}" $FAULT_ENV python3 "$CORE_ROOT/common/core/core.py" "$f" "$@"
+    else
+      run --separate-stderr "${pre[@]}" $FAULT_ENV python3 "$CORE_ROOT/common/core/core.py" "$f" "$@"
+    fi
+  else
+    if [ -n "$payload_file" ]; then
+      run --separate-stderr -9 "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/core/cli.sh" "$f" "$@"
+    else
+      run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/core/cli.sh" "$f" "$@"
+    fi
+  fi
+  if [ -n "$payload_file" ]; then
+    exec 9<&-
+    rm -f "$payload_file"
+  fi
+  core_record "$f"
+}
+
+core_record() {
+  LAST_STATUS=$status
+  LAST_STDOUT=$output
+  LAST_STDERR=$stderr
+  LAST_CODE=$(printf '%s\n' "$LAST_STDERR" | grep -o 'code=[A-Z][A-Z0-9-]*' | tail -n 1 | cut -d= -f2)
+  [ -n "$LAST_CODE" ] || LAST_CODE="-"
+  local keys stderr_flag
+  case $LAST_STDOUT in
+    \{*) keys="json:code,json:data,json:errors,json:meta,json:ok,json:warnings" ;;
+    *) keys=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | sort -u | paste -sd, -) ;;
+  esac
+  [ -n "$keys" ] || keys="-"
+  stderr_flag=0
+  [ -n "$LAST_STDERR" ] && stderr_flag=1
+  printf 'func=%s exit=%s code=%s keys=%s stderr=%s\n' \
+    "$1" "$LAST_STATUS" "$LAST_CODE" "$keys" "$stderr_flag" >> "$CORE_STATE_DIR/calls.log"
+}
+
+# ── 步骤派发：按 Gherkin 行最长词前缀匹配 step_<kw>_<...> ─────────
+step_dispatch() {
+  local line=$1
+  local kw=${line%% *}
+  local text=${line#* }
+  local cand fname="" rest="$text" p norm
+  while [ -n "$rest" ]; do
+    norm=$(printf '%s' "$rest" | sed 's/[[:space:]]\+/_/g')
+    for p in step_then_ step_when_ step_given_; do
+      cand="$p$norm"
+      if declare -F -- "$cand" >/dev/null 2>&1; then fname=$cand; break 2; fi
+    done
+    case $rest in
+      *\ *) rest=${rest% *} ;;
+      *) rest="" ;;
+    esac
+  done
+  if [ -z "$fname" ]; then
+    fail "未实现的步骤: $line"
+    return
+  fi
+  local total pw
+  set -f
+  # shellcheck disable=SC2086
+  set -- $text
+  set +f
+  total=$#
+  pw=$(printf '%s' "$rest" | wc -w)
+  if [ "$pw" -gt 0 ]; then shift "$pw"; fi
+  "$fname" "$@"
+}
+
+# ── Given ────────────────────────────────────────────────────────
+step_given_以_nobody_身份执行() { RUN_AS=nobody; }
+
+step_given_报告已初始化() {
+  core_call rpt_init preflight --solution devbox-ssh --host zk-01
+  [ "$LAST_STATUS" = 0 ] || fail "前置 rpt_init 失败: $LAST_STDERR"
+}
+step_given_报告含两条通过项() {
+  step_given_报告已初始化
+  core_call rpt_item PF-01 守护进程可达 PASS --detail docker info 正常
+  [ "$LAST_STATUS" = 0 ] || fail "前置 rpt_item 失败: $LAST_STDERR"
+  core_call rpt_item PF-02 磁盘余量充足 PASS
+  [ "$LAST_STATUS" = 0 ] || fail "前置 rpt_item 失败: $LAST_STDERR"
+}
+step_given_报告含通过项与失败项() {
+  step_given_报告已初始化
+  core_call rpt_item PF-01 守护进程可达 PASS
+  [ "$LAST_STATUS" = 0 ] || fail "前置 rpt_item 失败: $LAST_STDERR"
+  core_call rpt_item PF-02 端口被占用 FAIL --fix 停用占用进程
+  [ "$LAST_STATUS" = 0 ] || fail "前置 rpt_item 失败: $LAST_STDERR"
+}
+step_given_报告含一条跳过项() {
+  step_given_报告已初始化
+  core_call rpt_item PF-01 组件检查 SKIP --detail 依赖缺失
+  [ "$LAST_STATUS" = 0 ] || fail "前置 rpt_item 失败: $LAST_STDERR"
+}
+step_given_目录里已有报告文件() {
+  step_given_报告含两条通过项
+  core_call rpt_write "$CORE_STATE_DIR/report-out"
+  [ "$LAST_STATUS" = 0 ] || fail "前置 rpt_write 失败: $LAST_STDERR"
+}
+step_given_目录里有未知版本的报告文件() {
+  mkdir -p "$CORE_STATE_DIR/report-out"
+  printf 'schema: report/v2\nkind: preflight\ntrace: t1\nitems: []\n' \
+    > "$CORE_STATE_DIR/report-out/report.yaml"
+}
+step_given_输出目录由_root_建为只读() {
+  mkdir -p "$CORE_STATE_DIR/fixtures/readonly-report"
+  chmod 0555 "$CORE_STATE_DIR/fixtures/readonly-report"
+}
+step_given_本机已有一个监听端口() {
+  local pf="$CORE_STATE_DIR/listen.port"
+  python3 -c "import socket,time; s=socket.socket(); s.bind(('127.0.0.1',0)); s.listen(5); open('$pf','w').write(str(s.getsockname()[1])); time.sleep(600)" &
+  LISTEN_PID=$!
+  local i=0
+  while [ "$i" -lt 50 ] && [ ! -s "$pf" ]; do sleep 0.1; i=$((i+1)); done
+  LISTEN_PORT=$(cat "$pf")
+  [ -n "$LISTEN_PORT" ] || fail "监听端口未就绪"
+}
+
+# ── When：evt ────────────────────────────────────────────────────
+step_when_产出一条事件() {
+  local level="" msg="" code="" field="" json=0 source="core.test"
+  local empty_msg=0 empty_source=0 mode=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      级别为) level=$2; shift 2 ;;
+      消息为) mode=msg; shift ;;
+      消息为空) empty_msg=1; mode=msg; shift ;;
+      来源为空) empty_source=1; shift ;;
+      语义码为) code=$2; shift 2 ;;
+      字段为) field=$2; shift 2 ;;
+      输出为) json=1; shift 2 ;;
+      *) case $mode in msg) msg="${msg:+$msg }$1" ;; esac; shift ;;
+    esac
+  done
+  local -a args=(--level "$level")
+  if [ "$empty_source" = 1 ]; then args+=(--source ""); else args+=(--source core.test); fi
+  if [ "$empty_msg" = 1 ]; then args+=(--msg ""); else args+=(--msg "$msg"); fi
+  [ -n "$code" ] && args+=(--code "$code")
+  [ -n "$field" ] && args+=(--field "$field")
+  [ "$json" = 1 ] && args+=(--json)
+  core_call evt_emit "${args[@]}"
+}
+
+core_log_shell() {
+  local f=$1; shift
+  local msg="" field="" json=0 empty=0 mode=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      消息为) mode=msg; shift ;;
+      消息为空) empty=1; shift ;;
+      字段为) field=$2; shift 2 ;;
+      输出为) json=1; shift 2 ;;
+      *) case $mode in msg) msg="${msg:+$msg }$1" ;; esac; shift ;;
+    esac
+  done
+  if [ "$empty" = 1 ]; then
+    core_call "$f" --msg ""
+  else
+    local -a args=(--msg "$msg")
+    [ -n "$field" ] && args+=(--field "$field")
+    [ "$json" = 1 ] && args+=(--json)
+    core_call "$f" "${args[@]}"
+  fi
+}
+step_when_以_info_壳记录()   { core_log_shell log_info "$@"; }
+step_when_以_warn_壳记录()   { core_log_shell log_warn "$@"; }
+step_when_以_error_壳记录()  { core_log_shell log_error "$@"; }
+step_when_以_debug_壳记录()  { core_log_shell log_debug "$@"; }
+
+step_when_设置追踪标识为() {
+  if [ "$1" = "自动" ]; then core_call evt_set_trace; else core_call evt_set_trace "$1"; fi
+}
+step_when_开始捕获检查项() { core_call evt_capture_begin "$1"; }
+step_when_结束捕获检查项() { core_call evt_capture_end "$1"; }
+
+# ── When：report ─────────────────────────────────────────────────
+step_when_初始化报告() {
+  local kind="" sol="" host="" missing=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      类型为) kind=$2; shift 2 ;;
+      方案为) sol=$2; shift 2 ;;
+      主机为) host=$2; shift 2 ;;
+      缺少目标) missing=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  local -a args=("$kind")
+  if [ "$missing" != 1 ]; then args+=(--solution "$sol" --host "$host"); fi
+  core_call rpt_init "${args[@]}"
+}
+step_when_追加检查项() {
+  local id=$1; shift
+  local name="" st="" fix="" detail="" has_fix=0 mode=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      名称) mode=name; shift ;;
+      结果) mode=st; shift ;;
+      修复为) mode=fix; has_fix=1; shift ;;
+      修复缺失) has_fix=1; fix=""; shift ;;
+      *) case $mode in
+           name) name="${name:+$name }$1" ;;
+           st) st=$1 ;;
+           fix) fix="${fix:+$fix }$1" ;;
+         esac; shift ;;
+    esac
+  done
+  local -a args=("$id" "$name" "$st")
+  [ "$has_fix" = 1 ] && args+=(--fix "$fix")
+  [ -n "$detail" ] && args+=(--detail "$detail")
+  core_call rpt_item "${args[@]}"
+}
+step_when_收尾计算判定()         { core_call rpt_finish; }
+step_when_写出报告到目录()       { core_call rpt_write "$CORE_STATE_DIR/report-out2"; }
+step_when_写出报告到只读目录()   { core_call rpt_write "$CORE_STATE_DIR/fixtures/readonly-report"; }
+step_when_重新渲染报告为_Markdown() { core_call rpt_render_md "$CORE_STATE_DIR/report-out/report.yaml"; }
+
+# ── When：fs ─────────────────────────────────────────────────────
+core_atomic() {
+  local fault=$1; shift
+  local path="" content="" mode="" owner=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      路径为) path=$2; shift 2 ;;
+      内容为) content=$2; shift 2 ;;
+      权限为) mode=$2; shift 2 ;;
+      属主为) owner=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  local -a args=("$CORE_STATE_DIR/fixtures/$path")
+  [ -n "$mode" ] && args+=(--mode "$mode")
+  [ -n "$owner" ] && args+=(--owner "$owner")
+  STDIN_PAYLOAD=$content
+  FAULT_ENV=$fault
+  core_call fs_write_atomic "${args[@]}"
+  FAULT_ENV=""
+}
+step_when_原子写入文件()           { core_atomic "" "$@"; }
+step_when_注入权限故障后原子写入() { core_atomic CORE_FAULT_CHMOD=1 "$@"; }
+step_when_注入跨盘故障后原子写入() { core_atomic CORE_FAULT_RENAME_EXDEV=1 "$@"; }
+
+step_when_幂等创建目录() {
+  local path="" mode=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      路径为) path=$2; shift 2 ;;
+      权限为) mode=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  core_call fs_ensure_dir "$CORE_STATE_DIR/fixtures/$path" --mode "$mode"
+}
+step_when_递归变更属主() {
+  local path="" owner=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      路径为) path=$2; shift 2 ;;
+      属主为) owner=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  core_call fs_chown_recursive "$CORE_STATE_DIR/fixtures/$path" "$owner"
+}
+step_when_校验凭据文件() {
+  local path="" expect="" use_cur=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      路径为) path=$2; shift 2 ;;
+      属主期望为当前用户) use_cur=1; shift ;;
+      属主期望为) expect=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [ "$use_cur" = 1 ]; then
+    core_call fs_check_secure "$CORE_STATE_DIR/fixtures/$path"
+  else
+    core_call fs_check_secure "$CORE_STATE_DIR/fixtures/$path" --expect-owner "$expect"
+  fi
+}
+step_when_清理前缀为() {
+  local prefix=$1; shift
+  local dir=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      目录为) dir=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  core_call fs_temp_cleanup "$CORE_STATE_DIR/fixtures/$dir" "$prefix"
+}
+
+# ── When：util / time / version ──────────────────────────────────
+core_blackhole_ip() {
+  local ip
+  ip=$(hostname -i 2>/dev/null | awk '{print $1}')
+  [ -n "$ip" ] || ip="127.0.0.1"
+  printf '%s.250' "${ip%.*}"
+}
+step_when_探测端口() {
+  local host="127.0.0.1" port="${LISTEN_PORT:-}" to="" mode=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      地址为) mode=host; shift ;;
+      端口为) mode=port; shift ;;
+      超时为) to=$2; shift 2 ;;
+      *) case $mode in
+           host) if [ "$1" = "黑洞地址" ]; then host=$(core_blackhole_ip); else host=$1; fi ;;
+           port) port=$1 ;;
+         esac; shift ;;
+    esac
+  done
+  local -a args=("$host" "$port")
+  [ -n "$to" ] && args+=(--timeout-s "$to")
+  core_call util_probe_tcp "${args[@]}"
+}
+step_when_查询磁盘可用空间() {
+  local p=""
+  while [ $# -gt 0 ]; do
+    case $1 in 路径为) p=$2; shift 2 ;; *) shift ;; esac
+  done
+  [ "$p" = "tmp" ] && p=/tmp
+  core_call util_disk_free "$p"
+}
+step_when_查询当前时刻() { core_call time_now_iso; }
+step_when_比较版本()     { core_call ver_compare "$1" "$3"; }
+step_when_解析版本() {
+  local v=$1; shift
+  local json=0
+  while [ $# -gt 0 ]; do
+    case $1 in 输出为) json=1; shift 2 ;; *) shift ;; esac
+  done
+  local -a args=("$v")
+  [ "$json" = 1 ] && args+=(--json)
+  core_call ver_parse "${args[@]}"
+}
+
+# ── Then：通用断言 ───────────────────────────────────────────────
+step_then_退出码为() {
+  [ "$LAST_STATUS" = "$1" ] || fail "退出码: 期望 $1 实际 $LAST_STATUS（stderr: $LAST_STDERR）"
+}
+step_then_语义码为() {
+  [ "$LAST_CODE" = "$1" ] || fail "语义码: 期望 $1 实际 $LAST_CODE（stderr: $LAST_STDERR）"
+}
+step_then_无语义码() {
+  [ "$LAST_CODE" = "-" ] || fail "不应有语义码，实际 $LAST_CODE"
+}
+step_then_stdout_为空() {
+  [ -z "$LAST_STDOUT" ] || fail "stdout 应为空，实际: $LAST_STDOUT"
+}
+step_then_stdout_非空() {
+  [ -n "$LAST_STDOUT" ] || fail "stdout 应非空"
+}
+step_then_事件日志写在_stderr() {
+  [ -n "$LAST_STDERR" ] || fail "stderr 应含事件日志"
+}
+step_then_事件级别为() {
+  printf '%s' "$LAST_STDERR" | grep -q "level=$1 " || fail "事件级别: 期望 $1（stderr: $LAST_STDERR）"
+}
+step_then_事件语义码为() {
+  printf '%s' "$LAST_STDERR" | grep -q "code=$1 " || fail "事件语义码: 期望 $1（stderr: $LAST_STDERR）"
+}
+step_then_日志含追踪标识() {
+  printf '%s' "$LAST_STDERR" | grep -q "trace=$1 " || fail "日志应含 trace=$1（stderr: $LAST_STDERR）"
+}
+step_then_日志字段已打码() {
+  printf '%s' "$LAST_STDERR" | grep -q "$1=\*\*\*" || fail "字段 $1 未打码（stderr: $LAST_STDERR）"
+}
+step_then_日志不含明文() {
+  if printf '%s' "$LAST_STDERR" | grep -qF -- "$1"; then
+    fail "明文泄漏到日志: $1"
+  fi
+}
+step_then_输出含键() {
+  [ "$LAST_KEYS" = "$1" ] || fail "stdout 键集: 期望 [$1] 实际 [$LAST_KEYS]"
+}
+step_then_区间至少含一条事件() {
+  local from to
+  from=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^from=//p' | head -n 1)
+  to=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^to=//p' | head -n 1)
+  case "$from$to" in
+    ''|*[!0-9]*) fail "from/to 非整数: from=$from to=$to" ;;
+    *) [ "$to" -gt "$from" ] || fail "区间应至少含一条事件: from=$from to=$to" ;;
+  esac
+}
+step_then_三份报告文件已生成() {
+  local d="$CORE_STATE_DIR/report-out2" f
+  for f in report.yaml report.json report.md; do
+    [ -s "$d/$f" ] || fail "报告缺失或为空: $d/$f"
+  done
+}
+step_then_文件权限为() {
+  local path; path=$(core_fixpath "$3")
+  local m; m=$(stat -c '%a' "$path")
+  [ "$m" = "$(printf '%o' "0$1")" ] || fail "权限: 期望 $1 实际 $m（$path）"
+}
+step_then_目录权限为() {
+  local path; path=$(core_fixpath "$3")
+  local m; m=$(stat -c '%a' "$path")
+  [ "$m" = "$(printf '%o' "0$1")" ] || fail "目录权限: 期望 $1 实际 $m（$path）"
+}
+step_then_文件内容为() {
+  local path; path=$(core_fixpath "$3")
+  printf '%s' "$2" | cmp -s - "$path" || fail "文件内容不符: $path"
+}
+step_then_文件属主为() {
+  local path; path=$(core_fixpath "$3")
+  local o; o=$(stat -c '%U:%G' "$path")
+  [ "$o" = "$1" ] || fail "属主: 期望 $1 实际 $o（$path）"
+}
+
+# ── Then：按输出键的具体断言（词前缀精确匹配） ───────────────────
+core_assert_kv() {
+  local v
+  v=$(printf '%s\n' "$LAST_STDOUT" | sed -n "s/^$1=//p" | head -n 1)
+  [ "$v" = "$2" ] || fail "键 $1: 期望 $2 实际 ${v:-<空>}"
+}
+step_then_输出键_verdict_值为()     { core_assert_kv verdict "$1"; }
+step_then_输出键_compare_值为()     { core_assert_kv compare "$1"; }
+step_then_输出键_removed_值为()     { core_assert_kv removed "$1"; }
+step_then_输出键_reachable_值为()   { core_assert_kv reachable "$1"; }
+step_then_输出键_version_值为()     { core_assert_kv version "$1"; }
+step_then_输出键_free_mb_值为正整数() {
+  local v
+  v=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^free_mb=//p' | head -n 1)
+  case $v in
+    ''|*[!0-9]*) fail "free_mb 应为正整数，实际 ${v:-<空>}" ;;
+    *) [ "$v" -gt 0 ] || fail "free_mb 应大于 0，实际 $v" ;;
+  esac
+}
+step_then_输出含键_trace() { step_then_输出含键 "trace"; }
+
+# ── Gherkin 解析（run.sh 生成器与 conformance 共用） ─────────────
+# 输出格式：每场景一段：===<feature>::<场景名>，随后 TAG 行与步骤行
+gherkin_scenarios() {
+  awk -v feature_tag="$1" '
+    /^[[:space:]]*@contract/ { tagc++; tags[tagc]=$0; sub(/^[[:space:]]+/, "", tags[tagc]); next }
+    /^[[:space:]]*Scenario:[[:space:]]*/ {
+      name=$0; sub(/^[[:space:]]*Scenario:[[:space:]]*/, "", name)
+      print "===" feature_tag "::" name
+      for (i = 1; i <= tagc; i++) print "TAG " tags[i]
+      tagc=0; for (i in tags) delete tags[i]
+      next
+    }
+    /^[[:space:]]*(Given|When|Then|And|But)[[:space:]]+/ {
+      if (name != "") {
+        sub(/^[[:space:]]+/, "")
+        print
+      }
+    }
+    /^[[:space:]]*$/ { next }
+  ' "$2"
+}
