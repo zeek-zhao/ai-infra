@@ -5,8 +5,28 @@ registry: ghcr.io/zeek-zhao          # 运行时以 Actions 变量拼装，不�
 visibility_default: public
 bases:
   ubuntu:26.04:
-    digest: TODO-MEASURED            # 开工步骤 0 实测后锁定；锁定前全仓禁止写 FROM 引用（AGENTS.md 硬约束 5）
-    software_manifest: TODO-MEASURED # 版本/内置软件/python3/PyYAML/jq//bin/sh→dash 实测输出贴 docs
+    digest: sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
+    # 步骤 0 实测锁定 2026-12-21（docker pull ubuntu:26.04，宿主 RSZ-ED-SVR147，amd64）
+    software_manifest:
+      os: Ubuntu 26.04.1 LTS
+      codename: resolute
+      arch: amd64
+      sh_to_dash: "/bin/sh -> /usr/bin/dash"
+      builtin_packages: 87
+      builtin_missing: [python3, python3.10, jq, git, curl, wget, tini]
+      builtin_versions:
+        bash: "5.3.9(1)-release"
+        dash: 0.5.12-12ubuntu3
+        locales: [C, C.utf8, POSIX]
+      apt_layer_reference:
+        note: 叠加参考（在基底之上 apt-get install 实测，非基底内置）
+        python3: 3.14.4
+        pyyaml: 6.0.3
+        jq: 1.8.1
+        git: 2.53.0
+        dash: 0.5.12-12ubuntu3   # 基底预装，实测确认未被重装
+      measured_at: 2026-12-21
+      measured_on: RSZ-ED-SVR147
 artifacts:
   - {name: base,            from: ubuntu:26.04,    def: common/base/,                 tags: [stable, stable-<yyyymmdd>], retain: 3}
   - {name: gateway,         from: base,            def: solutions/gateway/,           tags: [stable, stable-<yyyymmdd>], retain: 3, note: Caddy+tailscaled+easytier+cloudflared+vpn+homepage，组件默认全关}
