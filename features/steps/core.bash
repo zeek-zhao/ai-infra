@@ -28,8 +28,10 @@ core_setup() {
   mkdir -p "$CORE_STATE_DIR/fixtures"
   chmod 0777 "$CORE_STATE_DIR" "$CORE_STATE_DIR/fixtures"
   : > "$CORE_STATE_DIR/calls.log"
+  chmod 0666 "$CORE_STATE_DIR/calls.log"
   RUN_AS=""; FAULT_ENV=""; STDIN_PAYLOAD=""; LISTEN_PORT=""; LISTEN_PID=""
   core_fixtures_init
+  core_state_ready_files
   LAST_STATUS=""; LAST_STDOUT=""; LAST_STDERR=""; LAST_CODE="-"
 }
 
@@ -40,6 +42,15 @@ core_teardown() {
 }
 
 # 固定夹具：root 只读目录、他人属主文件、前缀临时文件集
+core_state_ready_files() {
+  # 事件流等状态文件对降权场景可追加（0666），避免 nobody 写入被拒
+  local f
+  for f in events.log captures.tsv ranges.tsv; do
+    [ -e "$CORE_STATE_DIR/$f" ] || : > "$CORE_STATE_DIR/$f"
+    chmod 0666 "$CORE_STATE_DIR/$f"
+  done
+}
+
 core_fixtures_init() {
   local fx="$CORE_STATE_DIR/fixtures"
   mkdir -p "$fx/locked" "$fx/exist555" "$fx/clen" "$fx/tree" "$fx/tree2"
