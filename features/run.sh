@@ -61,6 +61,7 @@ for t in $targets; do
     gherkin_scenarios "$t" "$feat" | awk '
       BEGIN {
         print "load \x27../steps/core\x27"
+        print "bats_require_minimum_version 1.5.0"
         print ""
         print "setup() { core_setup; }"
         print "teardown() { core_teardown; }"

@@ -69,26 +69,26 @@ core_call() {
   local payload=${STDIN_PAYLOAD-}
   STDIN_PAYLOAD=""
   local payload_file=""
+  local redir=""
   if [ -n "$payload" ]; then
     payload_file="$CORE_STATE_DIR/stdin.payload"
     printf '%s' "$payload" > "$payload_file"
-    exec 9< "$payload_file"
+    redir="$payload_file"
   fi
   if [ "$CORE_IMPL" = py ]; then
     if [ -n "$payload_file" ]; then
-      run --separate-stderr -9 "${pre[@]}" $FAULT_ENV python3 "$CORE_ROOT/common/core/core.py" "$f" "$@"
+      run --separate-stderr "${pre[@]}" $FAULT_ENV python3 "$CORE_ROOT/common/core/core.py" "$f" "$@" < "$redir"
     else
       run --separate-stderr "${pre[@]}" $FAULT_ENV python3 "$CORE_ROOT/common/core/core.py" "$f" "$@"
     fi
   else
     if [ -n "$payload_file" ]; then
-      run --separate-stderr -9 "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/core/cli.sh" "$f" "$@"
+      run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/core/cli.sh" "$f" "$@" < "$redir"
     else
       run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/core/cli.sh" "$f" "$@"
     fi
   fi
   if [ -n "$payload_file" ]; then
-    exec 9<&-
     rm -f "$payload_file"
   fi
   core_record "$f"
@@ -108,6 +108,7 @@ core_record() {
   [ -n "$keys" ] || keys="-"
   stderr_flag=0
   [ -n "$LAST_STDERR" ] && stderr_flag=1
+  LAST_KEYS=$keys
   printf 'func=%s exit=%s code=%s keys=%s stderr=%s\n' \
     "$1" "$LAST_STATUS" "$LAST_CODE" "$keys" "$stderr_flag" >> "$CORE_STATE_DIR/calls.log"
 }
@@ -376,7 +377,7 @@ core_blackhole_ip() {
   printf '%s.250' "${ip%.*}"
 }
 step_when_探测端口() {
-  local host="127.0.0.1" port="${LISTEN_PORT:-}" to="" mode=""
+  local host="127.0.0.1" port="${LISTEN_PORT:-9}" to="" mode=""
   while [ $# -gt 0 ]; do
     case $1 in
       地址为) mode=host; shift ;;
@@ -442,7 +443,8 @@ step_then_日志含追踪标识() {
   printf '%s' "$LAST_STDERR" | grep -q "trace=$1 " || fail "日志应含 trace=$1（stderr: $LAST_STDERR）"
 }
 step_then_日志字段已打码() {
-  printf '%s' "$LAST_STDERR" | grep -q "$1=\*\*\*" || fail "字段 $1 未打码（stderr: $LAST_STDERR）"
+  # $1=键为 $2=字段名
+  printf '%s' "$LAST_STDERR" | grep -q "$2=\*\*\*" || fail "字段 $2 未打码（stderr: $LAST_STDERR）"
 }
 step_then_日志不含明文() {
   if printf '%s' "$LAST_STDERR" | grep -qF -- "$1"; then
@@ -450,7 +452,16 @@ step_then_日志不含明文() {
   fi
 }
 step_then_输出含键() {
-  [ "$LAST_KEYS" = "$1" ] || fail "stdout 键集: 期望 [$1] 实际 [$LAST_KEYS]"
+  # 键集合比较（两侧按字典序归一，不依赖场景书写顺序）
+  local want
+  want=$(printf '%s' "$1" | tr ',' '\n' | sort | paste -sd, -)
+  [ "$LAST_KEYS" = "$want" ] || fail "stdout 键集: 期望 [$want] 实际 [$LAST_KEYS]"
+}
+step_then_输出为带时区的_ISO8601() {
+  local v
+  v=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^ts=//p' | head -n 1)
+  printf '%s' "$v" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}[+-][0-9]{2}:[0-9]{2}$' \
+    || fail "非 ISO8601 带时区: ${v:-<空>}"
 }
 step_then_区间至少含一条事件() {
   local from to
@@ -478,8 +489,11 @@ step_then_目录权限为() {
   [ "$m" = "$(printf '%o' "0$1")" ] || fail "目录权限: 期望 $1 实际 $m（$path）"
 }
 step_then_文件内容为() {
+  # $1=期望内容 $2=路径为 $3=夹具相对路径
   local path; path=$(core_fixpath "$3")
-  printf '%s' "$2" | cmp -s - "$path" || fail "文件内容不符: $path"
+  local actual
+  actual=$(cat "$path" 2>/dev/null | head -c 200)
+  printf '%s' "$1" | cmp -s - "$path" || fail "文件内容不符: $path（期望 $1 实际 ${actual:-<空>}）"
 }
 step_then_文件属主为() {
   local path; path=$(core_fixpath "$3")

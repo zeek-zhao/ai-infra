@@ -55,7 +55,7 @@ Feature: 事件与日志
 
   @contract(evt_set_trace, 0)
   Scenario: 缺省自动生成追踪标识
-    When 设置追踪标识为自动
+    When 设置追踪标识为 自动
     Then 退出码为 0
     And 输出含键 trace
 
