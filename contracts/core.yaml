@@ -1,0 +1,417 @@
+# contracts/core.yaml
+#
+# 核心层契约 —— 函数单一真源。
+#
+# 规则（违反即返工）：
+#   1. 本文件是「函数签名 + 返回码 + 输出形态」的唯一真源；实现只能服从，不能反过来定义契约。
+#   2. 每个函数必须声明 authority（权威实现语言）；另一方为「镜像实现」，行为必须逐一相同。
+#   3. 每个 error 码必须在 contracts/errors.yaml 中登记；未登记即 CI 失败。
+#   4. 每个 (函数, error) 组合必须有一致性用例覆盖，否则 CI 报缺口。
+#   5. 新增函数须有 ≥2 个真实消费者（见 consumers 字段），否则不进核心层。
+#   6. 变更函数签名或返回语义必须升 version 并写 migrate 说明。
+#   7. 每个函数带 status: declared|implemented 与 step（开工顺序步骤号）；状态单向流动，转 implemented 时该函数全部 returns 当次补齐用例（规则见 docs/global/02-开发工作流.md）。
+
+contract: core
+version: 1.0.0
+updated: 2026-12-21
+runtime:
+  shell_target: dash            # dash 兼容（支持 local，不支持数组/[[ ]]/进程替换/shopt）
+  shell_tested_on: [ubuntu:26.04]   # 单一基底环境：/bin/sh 即 dash；无其他档位；python 验证同基底
+  python_min: "3.10"
+  python_deps: []               # 核心层零第三方依赖；YAML 解析属功能层 config
+
+# 输出统一信封：所有 --json 输出都套这层，函数不得自创结构。
+# 成功码 <域>-<模块>-000 已在 errors.yaml「成功码」节登记
+envelope:
+  ok: bool
+  code: string                  # 语义码；成功用 <域>-<模块>-000
+  data: object
+  errors: array
+  warnings: array
+  meta:
+    ts: iso8601
+    source: string
+    duration_ms: int
+    contract: string            # 例：core@1.0.0
+
+# 约束：log 走 stderr（或日志文件），stdout 只留数据。混用会让一致性比对失效。
+io_rule:
+  stdout: 数据（json 或 KEY=VALUE）
+  stderr: 人类可读日志与错误，不含明文凭据
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+api_budget:
+  total_max: 31                 # 五族合计上限，超限必须先删再加
+  families: {evt: 5, report: 5, fs: 5, auth: 5, util: 5, time: 3, version: 2, confirm: 1}
+  # 预算口径：evt 按 log 四壳算 1 个预算；合计 31。
+
+# ══════════════════════════════════════════════════════════
+# 族：evt —— 事件与日志
+# ══════════════════════════════════════════════════════════
+families:
+
+  evt:
+    purpose: 产生结构化事件；日志与报告共用同一事件流
+    authority: shell             # 容器内运行时高频调用，shell 为权威
+    origin: 新增（合并原 log 族与 §4.6 报告要求）
+    consumers: [preflight, deploy, verify, volume-init, docker]
+    functions:
+
+      - name: evt_emit
+        status: declared
+        step: 2                  # docs/global/03-核心库需求.md §8 开工顺序
+        summary: 产出一条事件（落日志 + 汇入内存事件流）
+        args:
+          - {name: level, type: enum, values: [DEBUG, INFO, WARN, ERROR], required: true}
+          - {name: source, type: str, required: true, note: "形如 core.auth / deploy.preflight"}
+          - {name: msg,    type: str, required: true}
+          - {name: code,   type: str, required: false, note: "语义码；失败时必填"}
+          - {name: fields, type: map, required: false}
+        returns:
+          0: 已产出
+          1: {error: CORE-EVT-001}
+          1.1: {error: CORE-EVT-002}
+        side_effects: 追加日志行；内存事件流追加一条
+        masking: 必须对 fields 中的凭据类键（token/key/secret/password）自动打码
+
+      - name: evt_set_trace
+        status: declared
+        step: 2
+        summary: 设置本次操作的 trace 标识，后续事件自动带上
+        args: [{name: trace, type: str, required: false, note: "缺省自动生成 <kind>-<ts>-<rand4>"}]
+        returns: {0: 已设置}
+        consumers: [preflight, deploy]
+
+      - name: evt_capture_begin
+        status: declared
+        step: 2
+        summary: 开始捕获一段事件，用于把某项检查的日志归集到报告条目
+        args: [{name: item_id, type: str, required: true}]
+        returns: {0: 已开始}
+        consumers: [preflight]
+
+      - name: evt_capture_end
+        status: declared
+        step: 2
+        summary: 结束捕获，返回该段事件的行号区间（供报告 log_ref）
+        args: [{name: item_id, type: str, required: true}]
+        returns:
+          0: 成功，data 为 {from, to}
+          1: {error: CORE-EVT-001, note: item_id 未开始捕获}
+        consumers: [preflight]
+
+      - name: log_info / log_warn / log_error / log_debug
+        status: declared
+        step: 2
+        summary: evt_emit 的四个便捷壳，避免每个调用点写全参数
+        args: [{name: msg, type: str, required: true}, {name: fields, type: map, required: false}]
+        returns: 同 evt_emit
+        note: 这四个壳合计只算 1 个 API 预算
+
+# ══════════════════════════════════════════════════════════
+# 族：report —— 报告
+# ══════════════════════════════════════════════════════════
+  report:
+    purpose: 把事件流转成结构化报告；Markdown 只是渲染结果
+    authority: python            # 只在宿主/部署套件侧生成报告
+    origin: 新增（§4.6 要求 md+json，此处收敛为单一数据源）
+    consumers: [preflight, deploy, verify]
+    source_of_truth: "YAML 报告（report.yaml）为唯一源；JSON 与 Markdown 均由它生成"
+    functions:
+
+      - name: rpt_init
+        status: declared
+        step: 2
+        summary: 初始化一份报告
+        args:
+          - {name: kind,   type: enum, values: [preflight, verify, test, deploy], required: true}
+          - {name: target, type: map, required: true, note: "{solution, host}"}
+        returns: {0: 已初始化, 1: {error: CORE-REP-002}}
+        consumers: [preflight, deploy]
+
+      - name: rpt_item
+        status: declared
+        step: 2
+        summary: 追加一条检查项
+        args:
+          - {name: id,     type: str, required: true, note: "形如 PF-01"}
+          - {name: name,   type: str, required: true}
+          - {name: status, type: enum, values: [PASS, FAIL, SKIP], required: true}
+          - {name: fix,    type: str, required_when: "status == FAIL", note: "非空修复建议"}
+          - {name: detail, type: str, required: false}
+          - {name: duration_ms, type: int, required: false}
+        returns:
+          0: 已追加
+          1: {error: CORE-REP-001, note: "FAIL 但 fix 为空 —— 刻意做成硬失败"}
+        consumers: [preflight, verify]
+
+      - name: rpt_finish
+        status: declared
+        step: 2
+        summary: 收尾，计算 summary 与 verdict（不由人工填）
+        args: []
+        returns:
+          0: 成功；data 含 verdict
+          1: {error: CORE-REP-003}
+        verdict_rule: "fail > 0 → FAILED；否则 pass > 0 → PASSED；否则 SKIPPED"
+        exit_hint: "由调用方按 verdict 与 errors.yaml 决定进程退出码"
+        consumers: [preflight, deploy]
+
+      - name: rpt_write
+        status: declared
+        step: 2
+        summary: 落盘三份：report.yaml（唯一源）/ report.json / report.md
+        args: [{name: out_dir, type: str, required: true}]
+        returns:
+          0: 成功；data 为三个路径
+          1: {error: CORE-FS-001}
+        consistency_rule: "json 与 md 必须由同一份 yaml 渲染；md 中出现而 yaml 中无的信息视为缺陷"
+        consumers: [preflight, deploy]
+
+      - name: rpt_render_md
+        status: declared
+        step: 2
+        summary: 单独把既有 report.yaml 重新渲染为 Markdown
+        args: [{name: yaml_path, type: str, required: true}]
+        returns: {0: 成功, 1: {error: CORE-REP-002}}
+        consumers: [deploy]
+
+# ══════════════════════════════════════════════════════════
+# 族：fs —— 原子写 / 权限 / 属主
+# ══════════════════════════════════════════════════════════
+  fs:
+    purpose: 收敛「原子写 + 0600 + 属主归一」；替换现在三处各写一遍的实现
+    authority: shell
+    origin: 新增（token_set / volume-init / backup 各自实现，语义已分叉）
+    consumers: [auth, volume-init, backup, docker, deploy]
+    functions:
+
+      - name: fs_write_atomic
+        status: declared
+        step: 2
+        summary: 原子写入文件（临时文件 → 权限设定 → rename）
+        args:
+          - {name: path,  type: str, required: true}
+          - {name: content, type: str, required: true, note: "经 stdin 传入，避免命令行泄露"}
+          - {name: mode,  type: octal, default: "0600"}
+          - {name: owner, type: str, required: false, note: "PUID:PGID"}
+        returns:
+          0: 成功
+          1: {error: CORE-FS-001}
+          1.1: {error: CORE-FS-002}
+          1.2: {error: CORE-FS-003}
+          1.3: {error: CORE-FS-004, note: "跨文件系统 rename 失败"}
+        note: "内容经 stdin 传入，不进 argv（argv 会被 ps 看到）"
+        consumers: [auth, backup, deploy]
+
+      - name: fs_ensure_dir
+        status: declared
+        step: 2
+        summary: 幂等创建目录并收敛权限与属主
+        args: [{name: path}, {name: mode, default: "0755"}, {name: owner, required: false}]
+        returns: {0: 成功, 1: {error: CORE-FS-001}, 1.1: {error: CORE-FS-002}}
+        consumers: [volume-init, deploy, backup]
+
+      - name: fs_chown_recursive
+        status: declared
+        step: 2
+        summary: 递归变更属主（PUID:PGID 归一）
+        args: [{name: path}, {name: owner, required: true}]
+        returns: {0: 成功, 1: {error: CORE-FS-003}}
+        note: 非 root 时 chown 会失败；上层需决定是降级警告还是硬失败
+        consumers: [volume-init]
+
+      - name: fs_check_secure
+        status: declared
+        step: 2
+        summary: 校验文件是否满足「含凭据文件必须 0600 且属主正确」
+        args: [{name: path, required: true}, {name: expect_owner, required: false}]
+        returns: {0: 合规, 1: {error: CORE-AUTH-004}}
+        consumers: [auth, deploy]
+
+      - name: fs_temp_cleanup
+        status: declared
+        step: 2
+        summary: 清理指定前缀的残留临时文件
+        args: [{name: dir, required: true}, {name: prefix, required: true}]
+        returns: {0: 成功}
+        consumers: [auth, backup]
+
+# ══════════════════════════════════════════════════════════
+# 族：auth —— 凭据
+# ══════════════════════════════════════════════════════════
+  auth:
+    purpose: 凭据读写唯一入口；禁绝各处手写
+    authority: shell
+    origin: 改造 core-secret.sh
+    consumers: [deploy, docker, config, backup, gateway]
+    fixes_from_legacy:
+      - "token_mask 两分支输出相同（退化函数）→ 重写为固定 *** 并删除无效分支"
+      - "token_set 使用 declare -g（bash 4.2+ 专有，dash 下静默失败）→ 改为不导出变量，仅落盘并返回"
+      - "缺 token_delete → 补齐"
+      - "token_validate 三种失败全返回 1 → 细分语义码"
+    functions:
+
+      - name: token_get
+        status: declared
+        step: 3
+        summary: 读取凭据（env 与 0600 文件双源）
+        args:
+          - {name: var,  type: str, required: true}
+          - {name: file, type: str, required: false}
+          - {name: source, type: enum, values: [env, file, auto], default: auto}
+        returns:
+          0: 成功；data 为明文（调用方负责不泄露）
+          1: {error: CORE-AUTH-001}
+        note: 必须剥离行尾 CRLF；值不得写入任何日志
+        consumers: [deploy, docker]
+
+      - name: token_set
+        status: declared
+        step: 3
+        summary: 写入凭据到 0600 文件
+        args: [{name: value, required: true, note: "经 stdin"}, {name: file, required: true}]
+        returns:
+          0: 成功
+          1: {error: CORE-AUTH-002}
+          1.1: {error: CORE-AUTH-003}
+          1.2: {error: CORE-FS-002}
+        note: "不导出到当前 shell（去掉 declare -g），需要环境变量由调用方显式 export"
+        consumers: [deploy]
+
+      - name: token_validate
+        status: declared
+        step: 3
+        summary: 校验凭据可用性；返回细分语义码
+        args: [{name: value, required: true}, {name: min_length, default: 8}]
+        returns:
+          0: 通过
+          1: {error: CORE-AUTH-001, note: 空值}
+          1.1: {error: CORE-AUTH-002, note: 占位值 CHANGE_ME_* / <...>}
+          1.2: {error: CORE-AUTH-003, note: 长度不足}
+        note: 三种失败必须用不同语义码，便于报告聚合与编程判断
+        consumers: [deploy, config, gateway]
+
+      - name: token_mask
+        status: declared
+        step: 3
+        summary: 脱敏展示；固定输出 ***
+        args: [{name: value, required: true}]
+        returns: {0: 恒成功}
+        note: "刻意不保留首尾字符——长度信息也是泄露。旧实现两分支相同，此处简化为一行"
+        consumers: [evt]
+
+      - name: token_delete
+        status: declared
+        step: 3
+        summary: 删除凭据文件（补齐旧实现缺失）
+        args: [{name: file, required: true}, {name: force, type: bool, default: false}]
+        returns: {0: 已删或本不存在, 64: {error: CONF-001, note: 非交互未确认}}
+        consumers: [deploy]
+
+# ══════════════════════════════════════════════════════════
+# 族：util / time / version
+# ══════════════════════════════════════════════════════════
+  util:
+    purpose: 无业务语义的通用工具
+    authority: shell
+    consumers: [deploy, docker, config]
+    functions:
+      - name: util_rand
+        status: declared
+        step: 3
+        summary: 稳健随机字符串
+        args: [{name: len, default: 16}, {name: charset, default: "a-zA-Z0-9"}]
+        returns: {0: 成功, 1: {error: CORE-UTIL-001}}
+        consumers: [deploy, auth]
+
+      - name: util_probe_tcp
+        status: declared
+        step: 3
+        summary: TCP 可达性探测（不依赖 bash /dev/tcp，dash 可用）
+        args: [{name: host}, {name: port}, {name: timeout_s, default: 2}]
+        returns: {0: 通, 1: 不通, 1.1: {error: CORE-UTIL-002}}
+        note: "实现优先 /dev/tcp（bash），退回 nc/解析 /proc/net/tcp；禁止只依赖单一手段"
+        consumers: [preflight, deploy]
+
+      - name: util_sanitize
+        status: declared
+        step: 3
+        summary: 字符串净化（主机短名等）
+        args: [{name: s}, {name: pattern, default: "[a-z0-9-]"}]
+        returns: {0: 成功}
+        consumers: [deploy, backup]
+
+      - name: util_retry
+        status: declared
+        step: 3
+        summary: 带退避的重试封装
+        args: [{name: cmd, note: "以子命令形式传入"}, {name: max, default: 3}, {name: delay_s, default: 1}]
+        returns: {0: 成功, 1: 重试耗尽}
+        consumers: [docker, deploy]
+
+      - name: util_disk_free
+        status: declared
+        step: 3
+        summary: 取指定路径所在分区可用空间（MB）
+        args: [{name: path}]
+        returns: {0: 成功；data 为整数}
+        consumers: [preflight]
+
+  time:
+    authority: shell
+    consumers: [evt, report, backup]
+    functions:
+      - {name: time_now_iso, status: declared, step: 3, summary: 当前时刻 ISO 8601（本地含时区）, returns: {0: 成功}}
+      - {name: time_to_epoch, status: declared, step: 3, summary: ISO 8601 → Unix 时间戳, returns: {0: 成功, 1: {error: CORE-TIME-001}}}
+      - {name: time_humanize, status: declared, step: 3, summary: 秒数 → 可读时长, returns: {0: 成功}}
+
+  version:
+    authority: shell
+    origin: 新增（volume-init 现为裸字符串比较，1.10 vs 1.9 判错）
+    consumers: [volume-init, docker, deploy]
+    functions:
+      - name: ver_compare
+        status: declared
+        step: 3
+        summary: 语义化版本比较
+        args: [{name: a}, {name: b}]
+        returns: {0: 相等；data 为 -1|0|1 见下}
+        note: "退出码恒为 0 表示比较完成；比较结果在 data（-1/0/1）。这是唯一不用退出码表达结果的例外，因为三种结果都属正常"
+        consumers: [volume-init, docker]
+      - name: ver_parse
+        status: declared
+        step: 3
+        summary: 解析版本，剥离 v 前缀与 -suffix
+        args: [{name: v}]
+        returns: {0: 成功, 1: {error: CORE-VER-001}}
+        consumers: [volume-init]
+
+# ══════════════════════════════════════════════════════════
+# 横切：确认闸门（破坏性动作的唯一入口）
+# ══════════════════════════════════════════════════════════
+  confirm:
+    purpose: 破坏性动作统一确认；非交互场景不得挂住
+    authority: shell
+    consumers: [deploy, docker]
+    functions:
+      - name: confirm_or_exit
+        status: declared
+        step: 4
+        summary: 需要确认则询问；非交互且未 --yes 直接以 64 退出
+        args: [{name: prompt, required: true}, {name: assume_yes, type: bool, default: false}]
+        returns: {0: 用户确认, 64: 非交互需确认, 130: 用户拒绝}
+        note: "L3/L4 还原、删卷、删容器、覆盖配置必须走此函数"
+        consumers: [deploy, docker]
+
+# ══════════════════════════════════════════════════════════
+# 一致性用例覆盖声明（CI 反查用）
+# ══════════════════════════════════════════════════════════
+conformance:
+  runner: scripts/conformance.sh   # 运行器（实现期建立）：同一 features/ 场景分别在 sh/py 执行后比对
+  scope: 核心层双实现函数
+  # compare 沿用原注释语义：
+  #   stdout_keys —— 比对键集合，不比字面文本（绕开 JSON 转义差异）
+  #   stderr_nonempty —— 只要求非空，不比文案（文案允许随语言调整）
+  compare: [exit, code, stdout_keys, stderr_nonempty]
+  coverage_source: features/ @contract 标签为覆盖计数唯一真源；本节只定义一致性比对，不独立计覆盖

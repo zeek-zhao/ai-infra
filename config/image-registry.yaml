@@ -1,0 +1,19 @@
+# config/image-registry.yaml —— 基底与制品登记表（唯一事实源）
+schema: image-registry/v1
+updated: 2026-12-21
+registry: ghcr.io/zeek-zhao          # 运行时以 Actions 变量拼装，不写死组织名
+visibility_default: public
+bases:
+  ubuntu:26.04:
+    digest: TODO-MEASURED            # 开工步骤 0 实测后锁定；锁定前全仓禁止写 FROM 引用（AGENTS.md 硬约束 5）
+    software_manifest: TODO-MEASURED # 版本/内置软件/python3/PyYAML/jq//bin/sh→dash 实测输出贴 docs
+artifacts:
+  - {name: base,            from: ubuntu:26.04,    def: common/base/,                 tags: [stable, stable-<yyyymmdd>], retain: 3}
+  - {name: gateway,         from: base,            def: solutions/gateway/,           tags: [stable, stable-<yyyymmdd>], retain: 3, note: Caddy+tailscaled+easytier+cloudflared+vpn+homepage，组件默认全关}
+  - {name: deploy-kit,      from: base,            def: solutions/deploy-kit/,        tags: [stable, stable-<yyyymmdd>], retain: 3, note: 单一套件装全部}
+  - {name: devbox-ssh,      from: base,            def: solutions/devbox-ssh/,        tags: [stable, stable-<yyyymmdd>], retain: 3, note: 精简版仅 SSH}
+  - {name: devbox-ssh-plus, from: devbox-ssh,      def: solutions/devbox-ssh-plus/,   tags: [stable, stable-<yyyymmdd>], retain: 3, note: +ttyd 7681 +FileBrowser 8081/8082}
+  - {name: devbox-dsh,      from: devbox-ssh-plus, def: solutions/devbox-dsh/,        tags: [stable, stable-<yyyymmdd>], retain: 3}
+  - {name: magpie-gw,       from: upstream,        def: solutions/magpie-gw/,         tags: [stable, stable-<yyyymmdd>], retain: 3, note: 唯一上游镜像例外，不叠 base}
+  - {name: mcp-gw,          from: base,            def: solutions/mcp-gw/,            tags: [stable, stable-<yyyymmdd>], retain: 3}
+cache_rule: 缓存走 <artifact>-cache:buildkit 独立引用，不占业务 tag

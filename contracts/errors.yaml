@@ -1,0 +1,291 @@
+# contracts/errors.yaml
+#
+# 语义错误码注册表 —— 全仓唯一真源。
+#
+# 规则（违反即返工）：
+#   1. 任何失败必须经统一出口 fail <code> [msg] [fields...] 退出，禁止散落 return 1。
+#   2. code 一经发布不得复用、不得改语义；废弃用 status: deprecated，不删除。
+#   3. exit 必须取自本文件 process_exit_codes 的键，不得自造。
+#   4. 新增 code 所在函数 status 转为 implemented 后必须有覆盖，否则 CI 报缺口。
+#   5. 本文件是数据不是代码：CI 可 lint（重复码/未使用码/exit 越界/用例未覆盖）。
+
+contract: errors
+version: 1.0.0
+updated: 2026-12-21
+
+# 进程退出码：跨进程/跨语言判断成败用。稳定，不轻易新增。
+# 来源：docs/global/03-核心库需求.md 与 contracts/restore.yaml，本表为唯一实现侧真源。
+process_exit_codes:
+  0: 成功或幂等 no-op
+  1: 参数/运行错误
+  2: 配置来源全部落空
+  3: 外部依赖不可达或校验失败
+  4: 校验失败但已成功回滚
+  5: 校验失败且回滚亦失败
+  6: 锁冲突
+  64: 非交互模式下需要确认
+  130: 用户中止
+
+# ── 成功码 ────────────────────────────────────────────
+# 000 尾成功码，覆盖全部域。
+# 成功码免用例覆盖（成功路径用例天然存在），仅纳入 lint 查重。
+success_codes:
+  - code: CORE-EVT-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-REP-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-FS-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-AUTH-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-UTIL-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-TIME-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-VER-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-LOCK-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-ENV-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CORE-NET-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: CONF-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: DK-CLI-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: DK-DMN-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: DK-BLD-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: DK-VOL-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: DK-NET-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: DK-CMP-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+  - code: DEPLOY-000
+    exit: 0
+    message: 操作成功
+    hint: envelope.code 成功值
+
+# 语义错误码：精确描述失败原因，供日志、报告、用户消费。
+# 命名：<域>-<模块>-<三位序号>；域与模块全大写。
+codes:
+
+  # ── core.evt：事件与日志 ──────────────────────────────
+  - code: CORE-EVT-001
+    exit: 1
+    message: 事件必需字段缺失
+    hint: 检查 ts/level/source/msg 是否齐全
+  - code: CORE-EVT-002
+    exit: 1
+    message: 事件级别非法
+    hint: "level 只允许 DEBUG/INFO/WARN/ERROR"
+  - code: CORE-EVT-003
+    exit: 1
+    message: 日志目标不可写
+    hint: 检查目标文件父目录权限与磁盘余量
+
+  # ── core.report：报告 ─────────────────────────────────
+  - code: CORE-REP-001
+    exit: 1
+    message: 报告项状态为 FAIL 但未给修复建议
+    hint: "status: FAIL 的条目必须提供非空 fix 字段"
+  - code: CORE-REP-002
+    exit: 1
+    message: 报告 schema 版本不受支持
+    hint: 核对 schema 字段与生成器版本
+  - code: CORE-REP-003
+    exit: 1
+    message: 报告不含任何条目
+    hint: 至少生成一条检查项；空报告视为生成失败
+
+  # ── core.fs：文件系统 ─────────────────────────────────
+  - code: CORE-FS-001
+    exit: 1
+    message: 目标路径不可写
+    hint: 检查父目录权限、属主与磁盘余量
+  - code: CORE-FS-002
+    exit: 1
+    message: 权限收敛失败
+    hint: 检查是否具备 chmod 权限，目标是否为符号链接
+  - code: CORE-FS-003
+    exit: 1
+    message: 属主变更失败
+    hint: 非 root 无法 chown；确认 PUID:PGID 与运行身份
+  - code: CORE-FS-004
+    exit: 1
+    message: 原子写中途失败
+    hint: 检查临时文件创建与 rename 是否跨文件系统
+
+  # ── core.auth：凭据 ───────────────────────────────────
+  - code: CORE-AUTH-001
+    exit: 1
+    message: 凭据为空
+    hint: env 与文件双源均未取得值
+  - code: CORE-AUTH-002
+    exit: 1
+    message: 凭据为占位值
+    hint: "把 CHANGE_ME_* 或 <...> 替换为真实值"
+  - code: CORE-AUTH-003
+    exit: 1
+    message: 凭据长度不足
+    hint: 最短要求见 contracts/core.yaml 的 min_length
+  - code: CORE-AUTH-004
+    exit: 1
+    message: 凭据文件权限不合规
+    hint: 含凭据的文件必须为 0600 且属主为运行用户
+
+  # ── core.util / core.time / core.version ──────────────
+  - code: CORE-UTIL-001
+    exit: 1
+    message: 随机源不可用
+    hint: 检查 /dev/urandom 是否可读
+  - code: CORE-UTIL-002
+    exit: 1
+    message: 端口探测超时
+    hint: 目标可能被防火墙丢弃；确认地址与超时设置
+  - code: CORE-TIME-001
+    exit: 1
+    message: 时间格式无法解析
+    hint: 期望 ISO 8601（YYYY-MM-DDThh:mm:ss+08:00）
+  - code: CORE-VER-001
+    exit: 1
+    message: 版本号格式非法
+    hint: 期望语义化版本，允许 v 前缀与 -suffix
+
+  # ── core.lock / core.env / core.net ───────────────────
+  - code: CORE-LOCK-001
+    exit: 6
+    message: 获取锁失败，已有同名操作在执行
+    hint: 等待前一次操作结束，或确认无残留进程后清理锁文件
+  - code: CORE-ENV-001
+    exit: 1
+    message: 部署根未设置或不可写
+    hint: 用 --deploy-root 指定，或确认挂载点存在且可写
+  - code: CORE-NET-001
+    exit: 1
+    message: 目标不可达
+    hint: 检查地址、端口、DNS 与网络策略
+
+  # ── 横切：确认闸门 ────────────────────────────────────
+  # 破坏性动作统一闸门——L3/L4 还原、删卷、删容器、覆盖配置、显式卷接管必须走
+  - code: CONF-001
+    exit: 64
+    message: 非交互模式需要确认
+    hint: 确需破坏性操作时加 --yes
+
+  # ── docker：cli / daemon ──────────────────────────────
+  - code: DK-CLI-001
+    exit: 1
+    message: docker 命令不存在
+    hint: 安装 Docker Engine 并确认 PATH
+  - code: DK-CLI-002
+    exit: 1
+    message: docker 命令执行失败
+    hint: 见该事件 fields.stderr；按提示修复后重试
+  - code: DK-DMN-001
+    exit: 1
+    message: docker daemon 不可访问
+    hint: 确认 socket 可访问且当前用户在 docker 组
+  - code: DK-DMN-002
+    exit: 1
+    message: docker 版本低于最低要求
+    hint: 升级 Docker Engine，最低版本见 contracts/docker.yaml
+
+  # ── docker：build ─────────────────────────────────────
+  - code: DK-BLD-001
+    exit: 1
+    message: 构建上下文或 Dockerfile 缺失
+    hint: 核对路径与 .dockerignore 是否误排除
+  - code: DK-BLD-002
+    exit: 1
+    message: 缓存引用命中业务 tag
+    hint: 缓存必须使用独立引用（<artifact>-cache:buildkit），不得与 stable* 同名
+  - code: DK-BLD-003
+    exit: 1
+    message: 推送缺少校验凭证
+    hint: 先跑冒烟测试并生成 verify 凭证，红不入库
+
+  # ── docker：volume / network / compose ────────────────
+  - code: DK-VOL-001
+    exit: 1
+    message: 卷名冲突且归属非本项目
+    hint: 换卷名，或确认后用显式接管参数；严禁静默接管他方数据
+  - code: DK-VOL-003
+    exit: 1
+    message: 卷缺少本项目标签
+    hint: 按 docs/规范/docker命名规范.md 补 ai-docker.* 标签
+  - code: DK-NET-001
+    exit: 1
+    message: 网络名冲突或属性不符
+    hint: 核对网络驱动与子网，避免与既有网络重叠
+  - code: DK-CMP-001
+    exit: 1
+    message: compose 渲染结果校验失败
+    hint: 检查插值变量是否齐全，勿留空值
+  - code: DK-CMP-002
+    exit: 1
+    message: 容器名已被在役容器占用
+    hint: 先停用同名容器，或改用本项目命名规则
+
+  # ── deploy（部署套件）────────────────────────────────
+  - code: DEPLOY-CFG-001
+    exit: 2
+    message: 配置来源全部落空
+    hint: 显式 --config 或已有部署根配置，或从备份仓恢复
+  - code: DEPLOY-PF-001
+    exit: 1
+    message: 预检存在阻断项
+    hint: 按报告 FAIL 项的 fix 逐条处理；必要时 --skip-preflight 强制继续
+  - code: DEPLOY-BAK-001
+    exit: 3
+    message: 备份仓不可达或快照校验失败
+    hint: 检查备份仓地址与令牌；校验失败时拒绝落位
+  - code: DEPLOY-VER-001
+    exit: 4
+    message: 校验失败，已成功回滚
+    hint: 修复后重试；回滚前的快照见报告 artifacts
+  - code: DEPLOY-VER-002
+    exit: 5
+    message: 校验失败且回滚失败
+    hint: 立即人工介入，使用 L4 从备份仓重建
+  - code: DEPLOY-USR-001
+    exit: 130
+    message: 用户中止
+    hint: 无需处理；确认未留半成品容器

@@ -1,0 +1,16 @@
+# contracts/restore.yaml —— 跨方案统一还原契约
+# 各方案 local 需求只写「等级→实现映射」，不重抄本表语义。
+contract: restore
+version: 1.0.0
+updated: 2026-12-21
+levels:
+  L1: {action: 重启服务, destructive: false, volumes: 保留, confirm: false, note: 只重启容器，不动配置与卷}
+  L2: {action: 原位重建, destructive: false, volumes: 保留, confirm: false, default: true, note: 重建容器，保留数据卷，配置走来源链}
+  L3: {action: 全删重建, destructive: true, volumes: 删除后重建, confirm: true, note: 运行态丢失（如 TS 身份），凭 AUTHKEY 重新认证}
+  L4: {action: 备份仓全新重建, destructive: true, volumes: 重建, confirm: true, note: 拉最新快照→sha256 校验→落位（随机凭据原值不重随机）→重建；迁移级}
+confirm_rule: L3/L4 非交互且未 --yes → exit 64（CONF-001），不得默认继续
+exit_codes_ref: contracts/errors.yaml
+backup_repo: {name: zeek-zhao/ai-infra-backup, visibility: private, note: 快照含凭据，必须私有仓；只走 git 通道}
+snapshot_layout: "<方案ID>/<主机短名>/<YYYYMMDD-HHMMSS>/ + sha256sums.txt"
+snapshot_scope: 部署根该方案全部配置文件（唯一源 + 编排/部署声明 + 渲染态配置；不含数据卷/日志/镜像）
+retention: 3
