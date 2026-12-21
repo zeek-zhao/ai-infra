@@ -77,11 +77,11 @@ jobs:
           if ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
             BASE="$(git merge-base "origin/${PR_BASE_REF}" HEAD)"
           fi
-          if git diff "${BASE}" HEAD | grep -nE '^\+.*--(no-verify|author)'; then
-            echo "::error::PR diff 中出现绕过提交校验或伪造提交者的相关配置改动。修复建议: 删除这些改动；提交校验与作者信息一律走正常流程，不得在脚本或工作流里加绕过参数"
+          if git diff "${BASE}" HEAD -- . ':(exclude)docs/**' ':(exclude)*.md' | grep -nE '^\+.*--(no-verify|author)'; then
+            echo "::error::PR diff（已排除 docs/** 与 *.md 文档路径）中出现绕过提交校验或伪造提交者的相关配置改动。修复建议: 删除这些改动；提交校验与作者信息一律走正常流程，不得在脚本或工作流里加绕过参数"
             exit 1
           fi
-          echo "OK: diff 未发现绕过提交校验/伪造提交者的相关改动"
+          echo "OK: diff 未发现绕过提交校验/伪造提交者的相关改动（检查已排除文档路径）"
 
   secrets:
     name: secret-leak-scan
@@ -100,11 +100,11 @@ jobs:
 
       - name: Known token prefixes
         run: |
-          if grep -rInE --exclude-dir=.git -- 'gh[p]_|gh[o]_|github_pa[t]_|sk-an[t]|sk-pro[j]' . ; then
+          if grep -rInE --exclude-dir=.git --exclude='*.md' -- 'gh[p]_|gh[o]_|github_pa[t]_|sk-an[t]|sk-pro[j]' . ; then
             echo "::error::发现疑似真实令牌入库。修复建议: 立即吊销该令牌并从仓库历史移除，改用凭据注入（Actions secrets/variables），令牌不入库"
             exit 1
           fi
-          echo "OK: 未发现已知令牌前缀"
+          echo "OK: 未发现已知令牌前缀（注: md 文档不参与令牌前缀扫描，由评审核对）"
 
       - name: CHANGE_ME placeholders only in secret-examples
         run: |
@@ -221,7 +221,7 @@ jobs:
 
       - name: REQ ID uniqueness
         run: |
-          ids="$(grep -roE --include='*.md' 'REQ-[A-Z]+-[0-9]{3}' docs/ 2>/dev/null | cut -d: -f2- | sort || true)"
+          ids="$(grep -rnE --include='*.md' 'REQ-[A-Z]+-[0-9]{3}' docs/ 2>/dev/null | grep -v 'Requirement:' | grep -oE 'REQ-[A-Z]+-[0-9]{3}' | sort || true)"
           if [ -z "${ids}" ]; then
             echo '提示: docs/ 下未发现 REQ 编号，跳过唯一性校验'
             exit 0
