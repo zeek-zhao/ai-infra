@@ -41,9 +41,11 @@ io_rule:
   exit: 由 contracts/errors.yaml 决定，不得自造
 
 api_budget:
-  total_max: 35                 # 含 lock/env/net 横切新增声明（31→35，待需求方确认，见实现 PR「新增契约声明」节）
+api_budget:
+  total_max: 35                 # 五族合计上限，超限必须先删再加
+  # v1.1.0：步骤 4 lock/env/net 留位，预算 31→35（修订历史见 docs/global/03）
   families: {evt: 5, report: 5, fs: 5, auth: 5, util: 5, time: 3, version: 2, confirm: 1, lock: 2, env: 1, net: 1}
-  # 预算口径：evt 按 log 四壳算 1 个预算；lock/env/net 为步骤 4 横切新增声明。
+  # 预算口径：evt 按 log 四壳算 1 个预算；合计 35。
 
 # ══════════════════════════════════════════════════════════
 # 族：evt —— 事件与日志
@@ -408,8 +410,7 @@ families:
 # 横切：lock / env / net —— 新增声明，待需求方确认
 #   需求面扩展：三族函数签名与 returns 只消费 contracts/errors.yaml 已登记码
 #   （CORE-LOCK-001 / CORE-ENV-001 / CORE-NET-001），不新增码；
-#   api_budget 随之 31→35（REQ-CORE-001 口径张力，见实现 PR「新增契约声明
-#   待需求方确认」节，由需求方评审定夺）。
+#   api_budget 已随需求修订 v1.1.0 落定 31→35（44c1365，修订历史见 docs/global/03）。
 # ══════════════════════════════════════════════════════════
   lock:
     purpose: 同名操作互斥（部署/恢复/备份并发防护）；补齐「定义了 exit 6 但无实现」缺口（REQ-CORE-013 缺陷 #6）
