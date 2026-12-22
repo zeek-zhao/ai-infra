@@ -203,6 +203,12 @@ codes:
     message: 目标不可达
     hint: 检查地址、端口、DNS 与网络策略
 
+  # ── config：配置 schema ──────────────────────────────
+  - code: CFG-001
+    exit: 1
+    message: 配置 schema 校验失败
+    hint: 按 contracts/config.yaml 检查 schema_version 与条目必填字段（solution/service/port/protocol/published/loopback）
+
   # ── 横切：确认闸门 ────────────────────────────────────
   # 破坏性动作统一闸门——L3/L4 还原、删卷、删容器、覆盖配置、显式卷接管必须走
   - code: CONF-001
