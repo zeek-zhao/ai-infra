@@ -3,7 +3,6 @@ FROM ai-infra/core:stable
 
 ARG YQ_VERSION=v4.55.1
 ARG HADOLINT_VERSION=v2.17.0
-ARG ALLURE_VERSION=2.34.1
 
 # omz 本体 + 全经典插件
 RUN git clone --depth 1 https://github.com/ohmyzsh/ohmyzsh.git /opt/ai-infra/omz \
@@ -27,13 +26,12 @@ RUN git clone --depth 1 https://github.com/LazyVim/starter /opt/ai-infra/lazyvim
 # 模板种子（volume-init 首启拷入 HOME）
 COPY docker/cli/skel /opt/ai-infra/skel
 
-# yq / hadolint / allure（probe 实测值 ARG 定版；allure 上游 latest API 空，ARG 定版待需求方核定）
+# yq / hadolint（probe 实测值 ARG 定版）；allure 需 node/java 运行时且无 GitHub release——移 java 层/部署期（登记表注记待核定）
 RUN curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_amd64" -o /usr/local/bin/yq \
     && chmod 0755 /usr/local/bin/yq \
-    && curl -fsSL "https://github.com/hadolint/hadolint/releases/download/${HADOLINT_VERSION}/hadolint-linux-x86_64" -o /usr/local/bin/hadolint \
+    && yq --version
+RUN curl -fsSL "https://github.com/hadolint/hadolint/releases/download/${HADOLINT_VERSION}/hadolint-linux-x86_64" -o /usr/local/bin/hadolint \
     && chmod 0755 /usr/local/bin/hadolint \
-    && curl -fsSL "https://github.com/allurereport/allure2/releases/download/${ALLURE_VERSION}/allure-${ALLURE_VERSION}.tgz" | tar -xz -C /opt \
-    && ln -sf /opt/allure-${ALLURE_VERSION}/bin/allure /usr/local/bin/allure
-
+    && hadolint --version
 # 冒烟自检
 RUN zsh --version && vim --version | head -1 && yq --version && hadolint --version

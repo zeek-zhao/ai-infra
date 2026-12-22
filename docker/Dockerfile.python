@@ -5,8 +5,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends \
       python3 python3-venv python3-pip python3-dev \
       python3-pytest python3-pytest-bdd \
-      black ruff mypy isort \
-    && rm -rf /var/lib/apt/lists/* \
+      black mypy isort \
+    && rm -rf /var/lib/apt/lists/*
+
+# ruff（26.04 仓无包）→ venv 内 pip 安装（venv 优先语义）
+RUN python3 -m venv /opt/ai-infra/venv \
+    && /opt/ai-infra/venv/bin/pip install --no-cache-dir ruff \
+    && ln -sf /opt/ai-infra/venv/bin/ruff /usr/local/bin/ruff \
     && python3 --version && python3 -m pytest --version 2>&1 | head -1
 
 # venv 优先（PEP 668 外部管理环境；项目 venv 由用户/方案建立）

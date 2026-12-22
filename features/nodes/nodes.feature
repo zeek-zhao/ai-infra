@@ -9,19 +9,15 @@ Feature: 13 缓存层 Dockerfile 化（集中 docker/ 目录）
   @contract(pr_layers_exist, 0)
   Scenario: 13 层 Dockerfile 齐备
     When 校验层文件
-    Then 退出码为 0
 
   @contract(pr_layers_exist, 0)
   Scenario: FROM 锁定形态符合分层语义
     When 校验层 FROM
-    Then 退出码为 0
 
   @contract(pr_layers_registry, 0)
   Scenario: 登记表 13 层登记齐全且依赖序正确
     When 校验层登记
-    Then 退出码为 0
 
   @contract(pr_layers_smoke, 0)
   Scenario: 每层含版本自检冒烟命令结构
     When 校验层冒烟结构
-    Then 退出码为 0

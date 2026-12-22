@@ -123,8 +123,8 @@ step_when_构建制品() {
   done
   local -a args=("$artifact" "$CORE_ROOT")
   case $dockerfile in
-    common/*) args+=("$CORE_ROOT/$dockerfile") ;;
-    *)        args+=("$CORE_STATE_DIR/fixtures/$dockerfile") ;;
+    common/*|docker/*) args+=("$CORE_ROOT/$dockerfile") ;;
+    *)                 args+=("$CORE_STATE_DIR/fixtures/$dockerfile") ;;
   esac
   if [ -n "$image" ]; then args+=(--image "$image"); fi
   if [ -n "$ctype" ]; then args+=(--cache-type "$ctype"); fi

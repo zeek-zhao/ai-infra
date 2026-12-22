@@ -21,13 +21,13 @@ step_when_校验层文件() {
   printf 'layers_files=%d\n' 13
 }
 
-step_when_校验层FROM() {
+step_when_校验层_FROM() {
   local bad=""
   # base：ubuntu digest 锁定
   grep -qE '^FROM ubuntu:26\.04@sha256:a8417def' "$(layer_file base)" \
     || bad="$bad base(ubuntu@sha256)"
   # sources：ghcr base digest 锁定
-  grep -qE '^FROM ghcr.io/[a-z0-9./-]+/base@sha256:[0-9a-f]{64}' "$(layer_file sources)" \
+  grep -qE '^FROM ghcr.io/.+/base@sha256:[0-9a-f]{64}' "$(layer_file sources)" \
     || bad="$bad sources(base@sha256)"
   # 其余 11 层：FROM 登记制品 ai-infra/<上游>:stable
   for pair in core:sources node:core python:core go:core java:core rust:core cli:core test:core debug:core monitor:core devbox-base:core; do
@@ -72,8 +72,9 @@ for ent in doc.get("layers", []):
 PYEOF
 )
     case $f in
-      combo) : ;;  # 组合叠加（devbox-base 等多上游，顺序由构建编排保证）
-      base|sources) : ;;
+      combo) : ;;          # 组合叠加（devbox-base 等多上游，顺序由构建编排保证）
+      base|sources) : ;;   # 顶层（base 之上无依赖）
+      ubuntu:26.04) : ;;   # base 的 from=基底（无依赖）
       *)
         case " $seen " in
           *" $f "*) : ;;

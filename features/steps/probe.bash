@@ -15,6 +15,14 @@ pr_call() { # <args...>
 # ── Given ────────────────────────────────────────────────────────
 step_given_登记表副本已就绪() {
   cp "$CORE_ROOT/config/image-registry.yaml" "$CORE_STATE_DIR/image-registry.yaml"
+  # 阶段 C 已回填部分版本；为确定性测试在副本上重置 node 为占位（占位→探测值语义）
+  python3 - "$CORE_STATE_DIR/image-registry.yaml" <<'PY2'
+import re, sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+s = re.sub(r'(node: ")[^"]*(")', r'\g<1>探测最新(D26)\g<2>', s, count=1)
+open(p, "w", encoding="utf-8").write(s)
+PY2
 }
 
 # ── When ─────────────────────────────────────────────────────────

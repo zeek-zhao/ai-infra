@@ -1,6 +1,6 @@
 # docker/Dockerfile.sources —— 源配置层（阶段 C；需求 v2.0.0 D4/D12/D13）
 # FROM base digest 锁定（ghcr base:stable manifest digest，bld 推送回读）
-FROM ghcr.io/zeek-zhao/base@sha256:sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
 
 ARG APT_MIRROR=""
 ARG PIP_INDEX_URL="https://pypi.org/simple"
@@ -21,3 +21,6 @@ RUN apt-get update \
     && locale-gen en_US.UTF-8 \
     && rm -rf /var/lib/apt/lists/*
 ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+
+# 版本自检冒烟
+RUN bash --version | head -1 && locale -a 2>/dev/null | grep -qi en_US.utf8 && echo locale-ok

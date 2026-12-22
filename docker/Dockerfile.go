@@ -4,8 +4,8 @@ FROM ai-infra/core:stable
 ARG GO_VERSION=1.27.5
 ARG GO_ARCH=linux-amd64
 
-RUN curl -fsSL "https://go.dev/dl/go${GO_VERSION}.${GO_ARCH}.tar.gz" -o /tmp/go.tgz \
-    && curl -fsSL "https://go.dev/dl/go${GO_VERSION}.${GO_ARCH}.tar.gz.sha256" | sha256sum -c - \
+RUN curl -fsSL "https://dl.google.com/go/go${GO_VERSION}.${GO_ARCH}.tar.gz" -o /tmp/go.tgz \
+    && printf '%s  /tmp/go.tgz\n' "$(curl -fsSL "https://dl.google.com/go/go${GO_VERSION}.${GO_ARCH}.tar.gz.sha256")" | sha256sum -c - \
     && rm -rf /usr/local/go \
     && tar -C /usr/local -xzf /tmp/go.tgz \
     && rm -f /tmp/go.tgz

@@ -10,8 +10,7 @@ RUN apt-get update \
     && ./tmp/bats-core/install.sh /usr/local \
     && rm -rf /tmp/bats-core
 
-# pytest 系（python 层已含 pytest/pytest-bdd；此处确保 allure-pytest）
-RUN python3 -m pip install --break-system-packages allure-pytest 2>/dev/null || true
+# pytest 系随 python 层提供（python3-pytest/pytest-bdd/allure-pytest），本层只装 bats/shellcheck
 
 # 冒烟自检
-RUN bats --version && shellcheck --version | head -1 && python3 -m pytest --version
+RUN bats --version && shellcheck --version | head -1

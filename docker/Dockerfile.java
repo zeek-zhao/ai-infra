@@ -4,10 +4,12 @@ FROM ai-infra/core:stable
 ARG GRADLE_VERSION=9.2.0
 ARG MAVEN_VERSION=3.9.12
 
-# 单 JDK 探测安装（25 优先，回退 21；headless）
-RUN set -e; \
-    if apt-cache show openjdk-25-jdk-headless >/dev/null 2>&1; then J=25; else J=21; fi; \
-    apt-get update && apt-get install -y --no-install-recommends "openjdk-${J}-jdk-headless" \
+# 单 JDK 探测安装（25 优先，失败回退 21；headless；D26）
+RUN export DEBIAN_FRONTEND=noninteractive; \
+    mkdir -p /usr/share/man/man1; \
+    apt-get update \
+    && { apt-get install -y --no-install-recommends openjdk-25-jdk-headless \
+         || apt-get install -y --no-install-recommends openjdk-21-jdk-headless; } \
     && rm -rf /var/lib/apt/lists/* \
     && java -version 2>&1 | head -1
 
