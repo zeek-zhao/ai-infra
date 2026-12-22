@@ -1,0 +1,202 @@
+# common/gateway/gateway.sh —— 组件化网关（功能层，shell 权威单实现）
+#
+# 契约：contracts/gateway.yaml（gateway@1.0.0，待需求方确认）。
+# 复用 common/render（rnd_render 片段渲染，幂等）与 common/core（token_get 凭据
+# 零明文引用、事件流），零重复实现。dash 兼容；凭据零明文（清单仅存
+# token_get:<凭据名> 引用）。
+#
+# 启用集 KEY=VALUE：GATEWAY_HOMEPAGE/GATEWAY_TAILSCALE/GATEWAY_EASYTIER/
+# GATEWAY_CLOUDFLARED/GATEWAY_VPN(exit-node|upstream)/SITE_DOMAIN/VPN_UPSTREAM
+
+_here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+TPL_DIR="$_here/../../solutions/gateway/templates"
+# shellcheck source=../core/core.sh
+. "$_here/../core/core.sh"
+
+_gw_var() { # <key> <default>
+  eval "printf '%s' \"\${$1:-$2}\""
+}
+
+# ── gw_render_entries ────────────────────────────────────────────
+gw_render_entries() { # --config F --out O [--services-out S]
+  local cfg="" out="" sout=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --config)       cfg=$2; shift 2 ;;
+      --out)          out=$2; shift 2 ;;
+      --services-out) sout=$2; shift 2 ;;
+      *)              shift ;;
+    esac
+  done
+  if [ -z "$cfg" ] || [ -z "$out" ] || [ ! -f "$cfg" ]; then
+    core_fail CORE-FS-001 "启用集文件不可读: $cfg"
+    return $?
+  fi
+  # 读启用集与变量（SITE_DOMAIN/VPN_UPSTREAM 可覆盖）
+  local site_domain vpn_upstream
+  site_domain=$(_gw_var SITE_DOMAIN "gateway.lan")
+  vpn_upstream=$(_gw_var VPN_UPSTREAM "127.0.0.1:9000")
+  while IFS= read -r line; do
+    case $line in
+      ''|\#*) continue ;;
+      SITE_DOMAIN=*)  site_domain=${line#SITE_DOMAIN=} ;;
+      VPN_UPSTREAM=*) vpn_upstream=${line#VPN_UPSTREAM=} ;;
+    esac
+  done < "$cfg"
+  local en_homepage=false en_tailscale=false en_easytier=false en_cloudflared=false vpn_mode=""
+  while IFS= read -r line; do
+    case $line in
+      GATEWAY_HOMEPAGE=true)  en_homepage=true ;;
+      GATEWAY_TAILSCALE=true) en_tailscale=true ;;
+      GATEWAY_EASYTIER=true)  en_easytier=true ;;
+      GATEWAY_CLOUDFLARED=true) en_cloudflared=true ;;
+      GATEWAY_VPN=*) vpn_mode=${line#GATEWAY_VPN=} ;;
+    esac
+  done < "$cfg"
+  case $vpn_mode in
+    ""|exit-node|upstream) ;;
+    *)
+      core_fail DK-CMP-001 "GATEWAY_VPN 值非法: $vpn_mode（仅 exit-node|upstream）"
+      return $?
+      ;;
+  esac
+  # 渲染变量（同源：片段与 services.yaml 共用）
+  local varsf="$CORE_STATE_DIR/gw-vars.env"
+  {
+    printf 'SITE_DOMAIN=%s\n' "$site_domain"
+    printf 'PORT_HOMEPAGE=3000\n'
+    printf 'VPN_UPSTREAM=%s\n' "$vpn_upstream"
+  } > "$varsf"
+  mkdir -p "$(dirname -- "$out")"
+  local frag="$CORE_STATE_DIR/gw-frag.caddy"
+  # 基线（全关默认=纯局域网 Caddy 基线）
+  rnd_render "$TPL_DIR/caddy/baseline.caddy.tpl" "$varsf" "$frag" >/dev/null
+  # 启用组件片段按固定顺序拼装（BEGIN/END 标记）
+  local comp
+  for comp in tailscale easytier cloudflared vpn homepage; do
+    case $comp in
+      tailscale)   [ "$en_tailscale" = true ] || continue ;;
+      easytier)    [ "$en_easytier" = true ] || continue ;;
+      cloudflared) [ "$en_cloudflared" = true ] || continue ;;
+      vpn)         [ -n "$vpn_mode" ] || continue ;;
+      homepage)    [ "$en_homepage" = true ] || continue ;;
+    esac
+    local tplf="$TPL_DIR/caddy/$comp.caddy.tpl"
+    [ "$comp" = vpn ] && tplf="$TPL_DIR/caddy/vpn-$vpn_mode.caddy.tpl"
+    local frag_out="$CORE_STATE_DIR/gw-frag-$comp.caddy"
+    rnd_render "$tplf" "$varsf" "$frag_out" >/dev/null
+    { printf '\n'; cat "$frag_out"; printf '\n'; } >> "$frag"
+    rm -f "$frag_out"
+  done
+  cp -f "$frag" "$out"
+  rm -f "$frag"
+  # 组件启动清单（凭据零明文：token_get:<凭据名> 引用）
+  local mf="$CORE_STATE_DIR/gw-components.env"
+  : > "$mf"
+  [ "$en_tailscale" = true ] && printf 'TAILSCALE_AUTHKEY_SOURCE=token_get:TS_AUTHKEY\n' >> "$mf"
+  [ "$en_cloudflared" = true ] && printf 'CLOUDFLARED_TOKEN_SOURCE=token_get:CF_KEY\n' >> "$mf"
+  [ -n "$vpn_mode" ] && printf 'VPN_MODE=%s\n' "$vpn_mode" >> "$mf"
+  core_emit_event INFO core.gateway - "入口渲染完成: $out（homepage=$en_homepage tailscale=$en_tailscale easytier=$en_easytier cloudflared=$en_cloudflared vpn=${vpn_mode:-off}）"
+  printf 'entries=%s\n' "$out"
+  if [ -n "$sout" ]; then
+    if [ "$en_homepage" = true ]; then
+      rnd_render "$TPL_DIR/homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
+      printf 'services_out=%s\n' "$sout"
+    else
+      printf 'services_out=\n'
+    fi
+  fi
+  return 0
+}
+
+# ── gw_validate ──────────────────────────────────────────────────
+gw_validate() { # <config>
+  local cfg="${1:-}"
+  if [ -z "$cfg" ] || [ ! -f "$cfg" ]; then
+    core_fail CORE-NET-001 "caddy 二进制或配置不可得: $cfg"
+    return $?
+  fi
+  if ! command -v caddy >/dev/null 2>&1; then
+    core_fail CORE-NET-001 "caddy 二进制不可得（未安装）"
+    return $?
+  fi
+  caddy validate --config "$cfg" >/dev/null 2>&1
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    core_fail DK-CMP-001 "Caddy 配置校验失败: $cfg"
+    return $?
+  fi
+  core_emit_event INFO core.gateway - "Caddy 配置校验通过: $cfg"
+  printf 'validated=%s\n' "$cfg"
+  return 0
+}
+
+# ── gw_component_start / gw_component_stop ───────────────────────
+gw_component_start() { # <component> [config]
+  local comp="${1:-}" cfg="${2:-}"
+  if [ -z "$comp" ]; then
+    printf 'gw_component_start: 组件名缺失\n' >&2
+    return 1
+  fi
+  case $comp in
+    caddy)
+      if [ -z "$cfg" ] || [ ! -f "$cfg" ]; then
+        core_fail CORE-NET-001 "caddy 配置不可得: $cfg"
+        return $?
+      fi
+      /bin/sh "$_here/../gateway/cli.sh" gw_validate "$cfg" >/dev/null
+      rc=$?
+      if [ "$rc" -ne 0 ]; then
+        return "$rc"
+      fi
+      caddy start --config "$cfg" >/dev/null 2>&1
+      rc=$?
+      if [ "$rc" -ne 0 ]; then
+        core_fail CORE-NET-001 "caddy 启动失败"
+        return $?
+      fi
+      core_emit_event INFO core.gateway - "组件已启动: caddy"
+      printf 'component=caddy\npid=%s\n' "$(pgrep -f 'caddy run' | head -n 1)"
+      return 0
+      ;;
+    tailscale|easytier|cloudflared|sing-box)
+      # 真实联机认证留部署时凭据启用（contracts/gateway.yaml 规则 5）；
+      # 凭据经 token_get 零明文引用，此处仅校验二进制可得性
+      if ! command -v "$comp" >/dev/null 2>&1; then
+        core_fail CORE-NET-001 "组件二进制不可得: $comp"
+        return $?
+      fi
+      printf 'component=%s\n' "$comp"
+      return 0
+      ;;
+    *)
+      core_fail CORE-NET-001 "不支持组件: $comp"
+      return $?
+      ;;
+  esac
+}
+
+gw_component_stop() { # <component>
+  local comp="${1:-}"
+  if [ -z "$comp" ]; then
+    printf 'gw_component_stop: 组件名缺失\n' >&2
+    return 1
+  fi
+  case $comp in
+    caddy)
+      caddy stop >/dev/null 2>&1 || true
+      core_emit_event INFO core.gateway - "组件已停止: caddy（幂等）"
+      printf 'component=caddy\n'
+      return 0
+      ;;
+    tailscale|easytier|cloudflared|sing-box)
+      pkill -f "^$comp" 2>/dev/null || true
+      printf 'component=%s\n' "$comp"
+      return 0
+      ;;
+    *)
+      core_fail CORE-NET-001 "不支持组件: $comp"
+      return $?
+      ;;
+  esac
+}
