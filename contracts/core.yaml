@@ -253,7 +253,7 @@ families:
     functions:
 
       - name: token_get
-        status: declared
+        status: implemented
         step: 3
         summary: 读取凭据（env 与 0600 文件双源）
         args:
@@ -267,7 +267,7 @@ families:
         consumers: [deploy, docker]
 
       - name: token_set
-        status: declared
+        status: implemented
         step: 3
         summary: 写入凭据到 0600 文件
         args: [{name: value, required: true, note: "经 stdin"}, {name: file, required: true}]
@@ -280,7 +280,7 @@ families:
         consumers: [deploy]
 
       - name: token_validate
-        status: declared
+        status: implemented
         step: 3
         summary: 校验凭据可用性；返回细分语义码
         args: [{name: value, required: true}, {name: min_length, default: 8}]
@@ -293,7 +293,7 @@ families:
         consumers: [deploy, config, gateway]
 
       - name: token_mask
-        status: declared
+        status: implemented
         step: 3
         summary: 脱敏展示；固定输出 ***
         args: [{name: value, required: true}]
@@ -302,7 +302,7 @@ families:
         consumers: [evt]
 
       - name: token_delete
-        status: declared
+        status: implemented
         step: 3
         summary: 删除凭据文件（补齐旧实现缺失）
         args: [{name: file, required: true}, {name: force, type: bool, default: false}]
@@ -318,7 +318,7 @@ families:
     consumers: [deploy, docker, config]
     functions:
       - name: util_rand
-        status: declared
+        status: implemented
         step: 3
         summary: 稳健随机字符串
         args: [{name: len, default: 16}, {name: charset, default: "a-zA-Z0-9"}]
@@ -335,7 +335,7 @@ families:
         consumers: [preflight, deploy]
 
       - name: util_sanitize
-        status: declared
+        status: implemented
         step: 3
         summary: 字符串净化（主机短名等）
         args: [{name: s}, {name: pattern, default: "[a-z0-9-]"}]
@@ -343,7 +343,7 @@ families:
         consumers: [deploy, backup]
 
       - name: util_retry
-        status: declared
+        status: implemented
         step: 3
         summary: 带退避的重试封装
         args: [{name: cmd, note: "以子命令形式传入"}, {name: max, default: 3}, {name: delay_s, default: 1}]
@@ -363,8 +363,8 @@ families:
     consumers: [evt, report, backup]
     functions:
       - {name: time_now_iso, status: implemented, step: 3, summary: 当前时刻 ISO 8601（本地含时区）, returns: {0: 成功}}
-      - {name: time_to_epoch, status: declared, step: 3, summary: ISO 8601 → Unix 时间戳, returns: {0: 成功, 1: {error: CORE-TIME-001}}}
-      - {name: time_humanize, status: declared, step: 3, summary: 秒数 → 可读时长, returns: {0: 成功}}
+      - {name: time_to_epoch, status: implemented, step: 3, summary: ISO 8601 → Unix 时间戳, returns: {0: 成功, 1: {error: CORE-TIME-001}}}
+      - {name: time_humanize, status: implemented, step: 3, summary: 秒数 → 可读时长, returns: {0: 成功}}
 
   version:
     authority: shell
@@ -396,7 +396,7 @@ families:
     consumers: [deploy, docker]
     functions:
       - name: confirm_or_exit
-        status: declared
+        status: implemented
         step: 4
         summary: 需要确认则询问；非交互且未 --yes 直接以 64 退出
         args: [{name: prompt, required: true}, {name: assume_yes, type: bool, default: false}]
@@ -419,7 +419,7 @@ families:
     functions:
 
       - name: lock_acquire
-        status: declared
+        status: implemented
         step: 4
         summary: 获取命名文件锁（原子 mkdir；持锁信息落锁目录）
         args: [{name: name, type: str, required: true, note: "操作名，形如 deploy / restore"}]
@@ -430,7 +430,7 @@ families:
         consumers: [deploy, restore, backup]
 
       - name: lock_release
-        status: declared
+        status: implemented
         step: 4
         summary: 释放命名文件锁（幂等）
         args: [{name: name, type: str, required: true}]
@@ -445,7 +445,7 @@ families:
     functions:
 
       - name: env_require
-        status: declared
+        status: implemented
         step: 4
         summary: 校验部署根已设置且可写
         args: [{name: deploy_root, type: str, required: false, note: "缺省读环境变量 DEPLOY_ROOT"}]
@@ -463,7 +463,7 @@ families:
     functions:
 
       - name: net_check
-        status: declared
+        status: implemented
         step: 4
         summary: 判定 host:port 可达性；不可达为带码失败
         args: [{name: host, required: true}, {name: port, required: true}, {name: timeout_s, type: int, default: 2}]
