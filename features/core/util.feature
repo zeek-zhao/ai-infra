@@ -74,3 +74,116 @@ Feature: 通用工具
     When 解析版本 v2.5.0 输出为 JSON
     Then 退出码为 0
     And 输出含键 json:code,json:data,json:errors,json:meta,json:ok,json:warnings
+
+  @contract(util_rand, 0)
+  Scenario: 缺省长度与字符集
+    When 生成随机串
+    Then 退出码为 0
+    And 输出键 value 长度为 16 且仅含字母数字
+
+  @contract(util_rand, 0)
+  Scenario: 指定长度与十六进制字符集
+    When 生成随机串 长度为 12 字符集为 十六进制
+    Then 退出码为 0
+    And 输出键 value 长度为 12 且仅含十六进制字符
+
+  @contract(util_rand, 1)
+  Scenario: 随机源不可用时报 CORE-UTIL-001
+    When 注入随机源故障后生成随机串
+    Then 退出码为 1
+    And 语义码为 CORE-UTIL-001
+
+  @contract(util_sanitize, 0)
+  Scenario: 缺省模式净化主机短名
+    When 净化字符串 值为 My_Host.01
+    Then 退出码为 0
+    And 输出键 value 值为 yost01
+
+  @contract(util_sanitize, 0)
+  Scenario: 自定义模式保留指定字符
+    When 净化字符串 值为 My_Host.01 模式为 a-zA-Z0-9._
+    Then 退出码为 0
+    And 输出键 value 值为 My_Host.01
+
+  @contract(util_sanitize, 0)
+  Scenario: 全部字符越界时输出为空
+    When 净化字符串 值为 !!!
+    Then 退出码为 0
+    And 输出键 value 值为空
+
+  @contract(util_retry, 0)
+  Scenario: 首次成功不再重试
+    Given 一个立即成功的任务
+    When 重试任务 上限为 3
+    Then 退出码为 0
+    And 输出键 attempts 值为 1
+
+  @contract(util_retry, 0)
+  Scenario: 第二次尝试成功
+    Given 一个第二次尝试才成功的任务
+    When 重试任务 上限为 3
+    Then 退出码为 0
+    And 输出键 attempts 值为 2
+    And 共尝试了 2 次
+
+  @contract(util_retry, 1)
+  Scenario: 重试耗尽后失败且无语义码
+    Given 一个注定失败的任务
+    When 重试任务 上限为 3
+    Then 退出码为 1
+    And 无语义码
+    And 共尝试了 3 次
+
+  @contract(time_to_epoch, 0)
+  Scenario: UTC 时刻转换为时间戳
+    When 转换时间为时间戳 2026-01-01T00:00:00Z
+    Then 退出码为 0
+    And 输出键 epoch 值为 1767225600
+
+  @contract(time_to_epoch, 0)
+  Scenario: 带时区偏移的时刻转换为时间戳
+    When 转换时间为时间戳 2026-06-01T12:00:00+08:00
+    Then 退出码为 0
+    And 输出键 epoch 值为 1780286400
+
+  @contract(time_to_epoch, 0)
+  Scenario: 缺省时区按 UTC 处理
+    When 转换时间为时间戳 2026-06-01T12:00:00
+    Then 退出码为 0
+    And 输出键 epoch 值为 1780315200
+
+  @contract(time_to_epoch, 1)
+  Scenario: 非法时间格式被拒绝
+    When 转换时间为时间戳 not-a-time
+    Then 退出码为 1
+    And 语义码为 CORE-TIME-001
+
+  @contract(time_humanize, 0)
+  Scenario: 不足一分钟的秒数换算
+    When 换算可读时长 65
+    Then 退出码为 0
+    And 输出键 human 值为 1分钟5秒
+
+  @contract(time_humanize, 0)
+  Scenario: 跨小时的秒数换算
+    When 换算可读时长 3661
+    Then 退出码为 0
+    And 输出键 human 值为 1小时1分钟1秒
+
+  @contract(time_humanize, 0)
+  Scenario: 跨天的秒数换算
+    When 换算可读时长 90061
+    Then 退出码为 0
+    And 输出键 human 值为 1天1小时1分钟1秒
+
+  @contract(time_humanize, 0)
+  Scenario: 零秒换算为零
+    When 换算可读时长 0
+    Then 退出码为 0
+    And 输出键 human 值为 0秒
+
+  @contract(time_humanize, 0)
+  Scenario: 整天换算不产生零单位
+    When 换算可读时长 172800
+    Then 退出码为 0
+    And 输出键 human 值为 2天

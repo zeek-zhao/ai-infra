@@ -52,8 +52,14 @@ def state_ready() -> None:
 
 
 def exit_of_code(code: str) -> int:
-    # 与 contracts/errors.yaml 各码 exit 同步（本层码全部为 1，CONF-001 为 64）
-    return 64 if code == "CONF-001" else 1
+    # 与 contracts/errors.yaml 各码 exit 同步（本层码多为 1；CONF-001=64、CORE-LOCK-001=6、DEPLOY-USR-001=130）
+    if code == "CONF-001":
+        return 64
+    if code == "CORE-LOCK-001":
+        return 6
+    if code == "DEPLOY-USR-001":
+        return 130
+    return 1
 
 
 def source_of_code(code: str) -> str:
@@ -65,6 +71,10 @@ def source_of_code(code: str) -> str:
         ("CORE-UTIL-", "core.util"),
         ("CORE-TIME-", "core.time"),
         ("CORE-VER-", "core.version"),
+        ("CORE-LOCK-", "core.lock"),
+        ("CORE-ENV-", "core.env"),
+        ("CORE-NET-", "core.net"),
+        ("CONF-", "core.confirm"),
         ("DK-", "core.docker"),
         ("DEPLOY-", "deploy.preflight"),
     ]
@@ -860,7 +870,7 @@ def _read_stdin_bytes() -> bytes:
         return data if isinstance(data, bytes) else data.encode("utf-8")
 
 
-def fs_write_atomic(argv):
+def fs_write_atomic(argv, data=None):
     global CORE_JSON_MODE
     args = Args(argv)
     CORE_JSON_MODE = args.json
@@ -878,7 +888,9 @@ def fs_write_atomic(argv):
     except OSError:
         return fail("CORE-FS-001", "目标路径不可写: %s" % directory)
     try:
-        data = _read_stdin_bytes()
+        # data 缺省时读 stdin（CLI 语义）；内部调用（token_set）直接传字节，避免二次读 stdin
+        if data is None:
+            data = _read_stdin_bytes()
         if os.environ.get("CORE_FAULT_WRITE") == "1":
             raise OSError("injected write failure")
         os.write(fd, data)
@@ -1091,6 +1103,174 @@ def fs_temp_cleanup(argv):
 
 
 # ── util / time / version ─────────────────────────────────────────
+# ── auth：凭据（步骤 3）───────────────────────────────────────────
+# 值统一经 stdin 传入，不进 argv；值不写入任何日志与事件。
+# 归一规则（sh/py 一致）：先剥全部 \r，再剥尾部换行（字节级，与 tr/$(cat) 等价）。
+def _token_normalize(data: bytes) -> bytes:
+    return data.replace(b"\r", b"").rstrip(b"\n")
+
+
+def token_get(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    var = args.positional[0] if args.positional else ""
+    if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", var or ""):
+        return fail("CORE-AUTH-001", "凭据变量名非法: %s" % var)
+    file = args.flag("file")
+    source = args.flag("source", "auto")
+    value = b""
+    got = ""
+    if source in ("env", "auto"):
+        raw = os.environ.get(var)
+        if raw is not None:
+            value = _token_normalize(raw.encode("utf-8", "surrogateescape"))
+            if value:
+                got = "env"
+    if not got and source in ("file", "auto") and file:
+        try:
+            with open(file, "rb") as fh:
+                value = _token_normalize(fh.read())
+            if value:
+                got = "file"
+        except OSError:
+            value = b""
+    if not got:
+        return fail("CORE-AUTH-001", "凭据为空: env 与文件双源均未取得值")
+    emit_event("INFO", "core.auth", "-", "凭据已读取: var=%s 来源=%s" % (var, got))   # 值不进日志
+    if args.json:
+        return out_json(
+            True,
+            "CORE-AUTH-000",
+            '{"value":"%s","source":"%s"}'
+            % (json_escape(value.decode("utf-8", "replace")), got),
+            "core.auth",
+        )
+    sys.stdout.buffer.write(b"value=" + value + b"\n")
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def token_set(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    if not args.positional:
+        return fail("CORE-AUTH-002", "目标文件未指定")
+    path = args.positional[0]
+    value = _token_normalize(_read_stdin_bytes())
+    if value.startswith(b"CHANGE_ME_"):
+        return fail("CORE-AUTH-002", "凭据为占位值: CHANGE_ME_*")
+    if len(value) >= 2 and value.startswith(b"<") and value.endswith(b">"):
+        return fail("CORE-AUTH-002", "凭据为占位值: <...>")
+    if len(value) < 8:
+        return fail("CORE-AUTH-003", "凭据长度不足: %d（最短 8）" % len(value))
+    rc = fs_write_atomic([path, "--mode", "0600"], data=value)
+    if rc != 0:
+        return rc   # fs 失败码（如 CORE-FS-002）原样上抛（契约 returns 1.2）
+    emit_event("INFO", "core.auth", "-", "凭据已写入: %s" % path)   # 值不进日志
+    if args.json:
+        return out_json(
+            True,
+            "CORE-AUTH-000",
+            '{"file":"%s","mode":"0600"}' % json_escape(path),
+            "core.auth",
+        )
+    print("file=%s" % path)
+    print("mode=0600")
+    return 0
+
+
+def token_validate(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    min_raw = args.flag("min-length", "8")
+    if not min_raw.isdigit():
+        # 契约未声明该失败；按参数错误裸退 1（errors.yaml exit 1），sh 同
+        print("token_validate: 非法最短长度: %s" % min_raw, file=sys.stderr)
+        return 1
+    min_len = int(min_raw)
+    value = _token_normalize(_read_stdin_bytes())
+    if not value:
+        return fail("CORE-AUTH-001", "凭据为空")
+    if value.startswith(b"CHANGE_ME_"):
+        return fail("CORE-AUTH-002", "凭据为占位值: CHANGE_ME_*")
+    if len(value) >= 2 and value.startswith(b"<") and value.endswith(b">"):
+        return fail("CORE-AUTH-002", "凭据为占位值: <...>")
+    if len(value) < min_len:
+        return fail("CORE-AUTH-003", "凭据长度不足: %d（最短 %d）" % (len(value), min_len))
+    emit_event("INFO", "core.auth", "-", "凭据校验通过（长度 %d）" % len(value))
+    if args.json:
+        return out_json(True, "CORE-AUTH-000", '{"length":%d}' % len(value), "core.auth")
+    print("length=%d" % len(value))
+    return 0
+
+
+def token_mask(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    _read_stdin_bytes()   # 消费输入，内容不使用（长度信息也是泄露）
+    emit_event("INFO", "core.auth", "-", "凭据已脱敏: ***")
+    if args.json:
+        return out_json(True, "CORE-AUTH-000", '{"masked":"***"}', "core.auth")
+    print("masked=***")
+    return 0
+
+
+def token_delete(argv):
+    global CORE_JSON_MODE
+    force = "--force" in argv
+    cleaned = [a for a in argv if a != "--force"]
+    args = Args(cleaned)
+    CORE_JSON_MODE = args.json
+    path = args.positional[0] if args.positional else ""
+    if not path:
+        return fail("CORE-FS-001", "目标文件未指定")
+    if not os.path.exists(path):
+        emit_event("INFO", "core.auth", "-", "凭据文件本不存在: %s" % path)
+        if args.json:
+            return out_json(
+                True,
+                "CORE-AUTH-000",
+                '{"file":"%s","exists":false}' % json_escape(path),
+                "core.auth",
+            )
+        print("file=%s" % path)
+        print("exists=false")
+        return 0
+    if not force:
+        if sys.stdin.isatty():
+            sys.stderr.write("确认删除凭据文件 %s? [y/N] " % path)
+            sys.stderr.flush()
+            ans = ""
+            try:
+                with open("/dev/tty") as fh:
+                    ans = fh.readline().strip()
+            except OSError:
+                ans = ""
+            if ans not in ("y", "Y", "yes", "YES", "Yes"):
+                return fail("DEPLOY-USR-001", "用户中止: 未确认删除 %s" % path)
+        else:
+            return fail("CONF-001", "非交互模式需要确认: 删除 %s（--force 跳过）" % path)
+    try:
+        os.remove(path)
+    except OSError:
+        return fail("CORE-FS-001", "凭据文件删除失败: %s" % path)
+    emit_event("INFO", "core.auth", "-", "凭据文件已删除: %s" % path)
+    if args.json:
+        return out_json(
+            True,
+            "CORE-AUTH-000",
+            '{"file":"%s","exists":false}' % json_escape(path),
+            "core.auth",
+        )
+    print("file=%s" % path)
+    print("exists=false")
+    return 0
+
+
 def util_probe_tcp(argv):
     global CORE_JSON_MODE
     args = Args(argv)
@@ -1154,6 +1334,115 @@ def util_disk_free(argv):
     return 0
 
 
+def util_rand(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    length = args.flag("len", "16")
+    charset = args.flag("charset", "a-zA-Z0-9")
+    if not length.isdigit() or int(length) <= 0:
+        return fail("CORE-UTIL-001", "随机长度非法: %s" % length)
+    need = int(length)
+    if os.environ.get("CORE_FAULT_URANDOM") == "1" or not os.access("/dev/urandom", os.R_OK):
+        return fail("CORE-UTIL-001", "随机源不可用: /dev/urandom")
+    try:
+        rx = re.compile("[^" + charset + "]")
+    except re.error:
+        return fail("CORE-UTIL-001", "随机源不可用: 产出不足（检查字符集语法）")
+    filtered = ""
+    with open("/dev/urandom", "rb") as fh:
+        while len(filtered) < need:
+            chunk = fh.read(4096)
+            if not chunk:
+                break
+            filtered += rx.sub("", chunk.decode("latin-1"))   # 字节级过滤，与 tr -dc 等价
+    value = filtered[:need]
+    if len(value) != need:
+        return fail("CORE-UTIL-001", "随机源不可用: 产出不足（检查字符集语法）")
+    emit_event("INFO", "core.util", "-", "随机串已生成: len=%d" % need)
+    if args.json:
+        return out_json(
+            True,
+            "CORE-UTIL-000",
+            '{"value":"%s","len":%d}' % (json_escape(value), need),
+            "core.util",
+        )
+    print("value=%s" % value)
+    return 0
+
+
+def util_sanitize(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    value = args.positional[0] if args.positional else ""
+    pattern = args.flag("pattern", "[a-z0-9-]")
+    cls = pattern
+    if len(cls) >= 2 and cls.startswith("[") and cls.endswith("]"):
+        cls = cls[1:-1]
+    try:
+        rx = re.compile("[^" + cls + "]")
+    except re.error:
+        return fail("CORE-UTIL-001", "净化字符集非法: %s" % pattern)
+    result = rx.sub("", value)
+    emit_event("INFO", "core.util", "-", "字符串已净化: 保留 %d 字符" % len(result))
+    if args.json:
+        return out_json(
+            True,
+            "CORE-UTIL-000",
+            '{"value":"%s"}' % json_escape(result),
+            "core.util",
+        )
+    print("value=%s" % result)
+    return 0
+
+
+def util_retry(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    max_raw = args.flag("max", "3")
+    delay_raw = args.flag("delay-s", "1")
+    # "--" 分隔符：其后全部作为子命令；未给分隔符时取剩余位置参数
+    if "--" in argv:
+        idx = argv.index("--")
+        head, tail = argv[:idx], argv[idx + 1 :]
+        sub = Args(head)
+        cmd = tail
+    else:
+        cmd = args.positional
+    if not cmd:
+        return fail("CORE-UTIL-001", "重试命令未指定")
+    if not max_raw.isdigit() or int(max_raw) <= 0:
+        return fail("CORE-UTIL-001", "重试上限非法: %s" % max_raw)
+    if not delay_raw.isdigit():
+        return fail("CORE-UTIL-001", "重试间隔非法: %s" % delay_raw)
+    max_n, delay_n = int(max_raw), int(delay_raw)
+    attempts = 0
+    rc = 1
+    while attempts < max_n:
+        attempts += 1
+        # 子命令 stdout 归并到 stderr，保数据流纯净（与 sh "$@" >&2 一致）；
+        # 命令不存在时 sh 得 rc=127，py 以 OSError 对齐
+        try:
+            rc = subprocess.run(cmd, stdout=sys.stderr).returncode
+        except OSError:
+            rc = 127
+        if rc == 0:
+            break
+        if attempts < max_n and delay_n > 0:
+            time.sleep(delay_n * attempts)   # 退避 = delay × 已失败次数
+    if rc == 0:
+        emit_event("INFO", "core.util", "-", "重试成功: 第 %d 次尝试" % attempts)
+        if args.json:
+            return out_json(True, "CORE-UTIL-000", '{"attempts":%d}' % attempts, "core.util")
+        print("attempts=%d" % attempts)
+        return 0
+    # 契约声明：重试耗尽 = 退出 1 且无语义码（非错误结果），事件流仍记录
+    emit_event("INFO", "core.util", "-", "重试耗尽: 共 %d 次" % attempts)
+    return 1
+
+
 def time_now_iso(argv):
     global CORE_JSON_MODE
     args = Args(argv)
@@ -1163,6 +1452,106 @@ def time_now_iso(argv):
     if args.json:
         return out_json(True, "CORE-TIME-000", '{"ts":"%s"}' % ts, "core.time")
     print("ts=%s" % ts)
+    return 0
+
+
+_TIME_RE = re.compile(
+    r"^([0-9]{4})-([0-9]{2})-([0-9]{2})[T ]([0-9]{2}):([0-9]{2}):([0-9]{2})$"
+)
+_TZ_RE = re.compile(r"(Z|[+-][0-9]{2}:[0-9]{2})$")
+
+
+def _days_from_civil(y: int, m: int, d: int) -> int:
+    # Hinnant days_from_civil：1/2 月归前一年；y ≥ 1；与 sh 整除语义一致（正数域）
+    if m <= 2:
+        y -= 1
+    era = y // 400
+    yoe = y - era * 400
+    mp = (m + 9) % 12
+    doy = (153 * mp + 2) // 5 + d - 1
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    return era * 146097 + doe - 719468
+
+
+def time_to_epoch(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    iso = args.positional[0] if args.positional else ""
+    tail = iso
+    tz = ""
+    m = _TZ_RE.search(tail)
+    if m:
+        tz = m.group(1)
+        tail = tail[: len(tail) - len(tz)]
+    base = _TIME_RE.fullmatch(tail)
+    if not base:
+        return fail("CORE-TIME-001", "时间格式无法解析: %s" % iso)
+    y = int(base.group(1))
+    mo = int(base.group(2))
+    d = int(base.group(3))
+    h = int(base.group(4))
+    mi = int(base.group(5))
+    s = int(base.group(6))
+    if (
+        y < 1
+        or not 1 <= mo <= 12
+        or not 1 <= d <= 31
+        or h > 23
+        or mi > 59
+        or s > 59
+    ):
+        return fail("CORE-TIME-001", "时间字段越界: %s" % iso)
+    off = 0
+    if tz and tz != "Z":
+        sign = tz[0]
+        oh = int(tz[1:3])
+        om = int(tz[4:6])
+        off = oh * 3600 + om * 60
+        if sign == "+":
+            off = -off   # UTC = 墙钟 - 偏移
+    days = _days_from_civil(y, mo, d)
+    epoch = days * 86400 + h * 3600 + mi * 60 + s + off
+    emit_event("INFO", "core.time", "-", "时间已转换: %s → %d" % (iso, epoch))
+    if args.json:
+        return out_json(True, "CORE-TIME-000", '{"epoch":%d}' % epoch, "core.time")
+    print("epoch=%d" % epoch)
+    return 0
+
+
+def time_humanize(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    secs = args.positional[0] if args.positional else ""
+    if not secs.isdigit():
+        # 契约仅声明成功返回；非法输入按参数错误裸退 1（errors.yaml exit 1 = 参数/运行错误）
+        print("time_humanize: 非法秒数: %s" % secs, file=sys.stderr)
+        return 1
+    n = int(secs)
+    d, rem = divmod(n, 86400)
+    h, rem2 = divmod(rem, 3600)
+    mi, s = divmod(rem2, 60)
+    out = ""
+    if d:
+        out += "%d天" % d
+    if h:
+        out += "%d小时" % h
+    if mi:
+        out += "%d分钟" % mi
+    if s:
+        out += "%d秒" % s
+    if not out:
+        out = "0秒"
+    emit_event("INFO", "core.time", "-", "时长换算: %s → %s" % (secs, out))
+    if args.json:
+        return out_json(
+            True,
+            "CORE-TIME-000",
+            '{"human":"%s","seconds":%d}' % (json_escape(out), n),
+            "core.time",
+        )
+    print("human=%s" % out)
     return 0
 
 
@@ -1235,6 +1624,149 @@ def ver_parse(argv):
     return 0
 
 
+# ── 横切：确认闸门 / lock / env / net（步骤 4）────────────────────
+def confirm_or_exit(argv):
+    global CORE_JSON_MODE
+    yes = "--yes" in argv
+    cleaned = [a for a in argv if a != "--yes"]
+    args = Args(cleaned)
+    CORE_JSON_MODE = args.json
+    prompt = args.positional[0] if args.positional else ""
+    if not prompt:
+        print("confirm_or_exit: 确认提示缺失", file=sys.stderr)
+        return 1
+    if yes:
+        emit_event("INFO", "core.confirm", "-", "已确认(显式): %s" % prompt)
+        if args.json:
+            return out_json(True, "CONF-000", '{"confirmed":true}', "core.confirm")
+        print("confirmed=true")
+        return 0
+    if sys.stdin.isatty():
+        sys.stderr.write("%s [y/N] " % prompt)
+        sys.stderr.flush()
+        ans = ""
+        try:
+            with open("/dev/tty") as fh:
+                ans = fh.readline().strip()
+        except OSError:
+            ans = ""
+        if ans in ("y", "Y", "yes", "YES", "Yes"):
+            emit_event("INFO", "core.confirm", "-", "已确认(交互): %s" % prompt)
+            if args.json:
+                return out_json(True, "CONF-000", '{"confirmed":true}', "core.confirm")
+            print("confirmed=true")
+            return 0
+        return fail("DEPLOY-USR-001", "用户中止: %s" % prompt)
+    return fail("CONF-001", "非交互模式需要确认: %s（--yes 跳过）" % prompt)
+
+
+def lock_acquire(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    name = args.positional[0] if args.positional else ""
+    if not name:
+        print("lock_acquire: 锁名缺失", file=sys.stderr)
+        return 1
+    lock_dir = os.path.join(STATE, "locks")
+    try:
+        os.makedirs(lock_dir, exist_ok=True)
+    except OSError:
+        return fail("CORE-FS-001", "锁目录不可创建: %s" % lock_dir)
+    lock = os.path.join(lock_dir, name)
+    try:
+        os.mkdir(lock)   # 原子 mkdir：已存在即冲突
+    except OSError:
+        return fail("CORE-LOCK-001", "获取锁失败，已有同名操作在执行: %s" % name)
+    try:
+        with open(os.path.join(lock, "pid"), "w", encoding="utf-8") as fh:
+            fh.write("%d\n" % os.getpid())
+    except OSError:
+        pass
+    emit_event("INFO", "core.lock", "-", "锁已获取: %s（pid=%d）" % (name, os.getpid()))
+    if args.json:
+        return out_json(True, "CORE-LOCK-000", '{"name":"%s"}' % json_escape(name), "core.lock")
+    print("name=%s" % name)
+    return 0
+
+
+def lock_release(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    name = args.positional[0] if args.positional else ""
+    if not name:
+        print("lock_release: 锁名缺失", file=sys.stderr)
+        return 1
+    lock = os.path.join(STATE, "locks", name)
+    if os.path.isdir(lock):
+        shutil.rmtree(lock, ignore_errors=True)
+    emit_event("INFO", "core.lock", "-", "锁已释放或本不存在: %s" % name)
+    if args.json:
+        return out_json(True, "CORE-LOCK-000", '{"name":"%s"}' % json_escape(name), "core.lock")
+    print("name=%s" % name)
+    return 0
+
+
+def env_require(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    root = args.flag("deploy-root")
+    if not root:
+        root = os.environ.get("DEPLOY_ROOT", "")
+    if not root:
+        return fail("CORE-ENV-001", "部署根未设置（--deploy-root 或环境变量 DEPLOY_ROOT）")
+    if not os.path.isdir(root):
+        return fail("CORE-ENV-001", "部署根不存在或非目录: %s" % root)
+    probe = os.path.join(root, ".core-env-probe.%d" % os.getpid())
+    try:
+        fh = open(probe, "x")
+        fh.close()
+    except OSError:
+        return fail("CORE-ENV-001", "部署根不可写: %s" % root)
+    try:
+        os.remove(probe)
+    except OSError:
+        pass
+    emit_event("INFO", "core.env", "-", "部署根可用: %s" % root)
+    if args.json:
+        return out_json(
+            True,
+            "CORE-ENV-000",
+            '{"deploy_root":"%s"}' % json_escape(root),
+            "core.env",
+        )
+    print("deploy_root=%s" % root)
+    return 0
+
+
+def net_check(argv):
+    global CORE_JSON_MODE
+    args = Args(argv)
+    CORE_JSON_MODE = args.json
+    if len(args.positional) < 2:
+        return fail("CORE-NET-001", "目标参数缺失")
+    host, port = args.positional[0], args.positional[1]
+    timeout = args.flag("timeout-s", "2")
+    rc = util_probe_tcp([host, port, "--timeout-s", timeout])
+    if rc == 0:
+        emit_event("INFO", "core.net", "-", "目标可达: %s:%s" % (host, port))
+        if args.json:
+            return out_json(
+                True,
+                "CORE-NET-000",
+                '{"host":"%s","port":%s,"reachable":true}' % (json_escape(host), port),
+                "core.net",
+            )
+        print("host=%s" % host)
+        print("port=%s" % port)
+        print("reachable=true")
+        return 0
+    # 语义层：不通/超时（含 CORE-UTIL-002）归并 CORE-NET-001
+    return fail("CORE-NET-001", "目标不可达: %s:%s" % (host, port))
+
+
 # ── 分发 ─────────────────────────────────────────────────────────
 FUNCTIONS = {
     "evt_emit": evt_emit,
@@ -1257,9 +1789,24 @@ FUNCTIONS = {
     "fs_temp_cleanup": fs_temp_cleanup,
     "util_probe_tcp": util_probe_tcp,
     "util_disk_free": util_disk_free,
+    "util_rand": util_rand,
+    "util_sanitize": util_sanitize,
+    "util_retry": util_retry,
     "time_now_iso": time_now_iso,
+    "time_to_epoch": time_to_epoch,
+    "time_humanize": time_humanize,
     "ver_compare": ver_compare,
     "ver_parse": ver_parse,
+    "token_get": token_get,
+    "token_set": token_set,
+    "token_validate": token_validate,
+    "token_mask": token_mask,
+    "token_delete": token_delete,
+    "confirm_or_exit": confirm_or_exit,
+    "lock_acquire": lock_acquire,
+    "lock_release": lock_release,
+    "env_require": env_require,
+    "net_check": net_check,
 }
 
 

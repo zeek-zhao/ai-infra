@@ -31,10 +31,10 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util" ;;
-  evt|report|fs|util) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net]" >&2
     exit 1
     ;;
 esac

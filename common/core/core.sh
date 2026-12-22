@@ -20,7 +20,8 @@
 #   $CORE_STATE_DIR/parsed/        report.yaml 回读结果（header.env + items/NNNN）
 #
 # 故障注入（仅测试用，sh/py 同协议）：CORE_FAULT_CHMOD=1 → chmod 路径按失败处理；
-# CORE_FAULT_RENAME_EXDEV=1 → rename 按跨文件系统失败处理。
+# CORE_FAULT_RENAME_EXDEV=1 → rename 按跨文件系统失败处理；
+# CORE_FAULT_URANDOM=1 → /dev/urandom 按不可用处理。
 
 CORE_STATE_DIR=${CORE_STATE_DIR:-${TMPDIR:-/tmp}/ai-infra-core}
 CORE_CONTRACT_VERSION="core@1.0.0"
@@ -39,10 +40,12 @@ core_state_ready() {
 }
 
 core_exit_of_code() {
-  # 与 contracts/errors.yaml 各码 exit 同步（本层码全部为 1，CONF-001 为 64）
+  # 与 contracts/errors.yaml 各码 exit 同步（本层码多为 1；CONF-001=64、CORE-LOCK-001=6、DEPLOY-USR-001=130）
   case $1 in
-    CONF-001) printf '64' ;;
-    *)        printf '1' ;;
+    CONF-001)       printf '64' ;;
+    CORE-LOCK-001)  printf '6' ;;
+    DEPLOY-USR-001) printf '130' ;;
+    *)              printf '1' ;;
   esac
 }
 
@@ -55,6 +58,10 @@ core_source_of_code() {
     CORE-UTIL-*) printf 'core.util' ;;
     CORE-TIME-*) printf 'core.time' ;;
     CORE-VER-*)  printf 'core.version' ;;
+    CORE-LOCK-*) printf 'core.lock' ;;
+    CORE-ENV-*)  printf 'core.env' ;;
+    CORE-NET-*)  printf 'core.net' ;;
+    CONF-*)      printf 'core.confirm' ;;
     DK-*)        printf 'core.docker' ;;
     DEPLOY-*)    printf 'deploy.preflight' ;;
     *)           printf 'core' ;;
@@ -806,7 +813,218 @@ fs_temp_cleanup() { # <dir> <prefix> [--json]
   return 0
 }
 
-# ── util / time / version ─────────────────────────────────────────
+# ── auth：凭据（步骤 3）───────────────────────────────────────────
+# 值统一经 stdin 传入，不进 argv（argv 会被 ps 看到）；值不写入任何日志与事件。
+# 归一规则（sh/py 一致）：先剥全部 \r，再剥尾部换行——token_get 文件源、
+# token_set 写入、token_validate 校验共用。
+_core_token_from_stdin() {
+  cat | tr -d '\r'
+}
+
+token_get() { # <var> [--file PATH] [--source env|file|auto] [--json]
+  local var="${1:-}"
+  if [ $# -gt 0 ]; then shift; fi
+  local file="" source="auto" json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --file)   file=$2; shift 2 ;;
+      --source) source=$2; shift 2 ;;
+      --json)   json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  case $var in
+    ''|*[!A-Za-z0-9_]*|[0-9]*)
+      core_fail CORE-AUTH-001 "凭据变量名非法: $var"
+      return $?
+      ;;
+  esac
+  local v="" got=""
+  case $source in
+    env|auto)
+      # set -u 安全：unset 变量取空（eval 内 - 兜底），不入日志
+      eval "v=\${$var-}"
+      # $() 剥尾部换行，tr 剥 \r——与文件源同一归一规则
+      v=$(printf '%s' "$v" | tr -d '\r')
+      [ -n "$v" ] && got=env
+      ;;
+  esac
+  if [ -z "$got" ] && { [ "$source" = file ] || [ "$source" = auto ]; }; then
+    if [ -n "$file" ] && [ -f "$file" ]; then
+      v=$(cat "$file" | tr -d '\r')
+      [ -n "$v" ] && got=file
+    fi
+  fi
+  if [ -z "$got" ]; then
+    core_fail CORE-AUTH-001 "凭据为空: env 与文件双源均未取得值"
+    return $?
+  fi
+  core_emit_event INFO core.auth - "凭据已读取: var=$var 来源=$got"   # 值不进日志
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-AUTH-000 \
+      "{\"value\":\"$(core_json_escape "$v")\",\"source\":\"$got\"}" core.auth
+    return $?
+  fi
+  printf 'value=%s\n' "$v"
+  return 0
+}
+
+token_set() { # <file> [--json]（值经 stdin；写入 0600；不导出环境变量）
+  local file="${1:-}"
+  shift 2>/dev/null
+  local json=0
+  [ "${1:-}" = "--json" ] && json=1
+  if [ -z "$file" ]; then
+    core_fail CORE-AUTH-002 "目标文件未指定"
+    return $?
+  fi
+  local v
+  v=$(_core_token_from_stdin)
+  case $v in
+    CHANGE_ME_*)
+      core_fail CORE-AUTH-002 "凭据为占位值: CHANGE_ME_*"
+      return $?
+      ;;
+    '<'*'>')
+      core_fail CORE-AUTH-002 "凭据为占位值: <...>"
+      return $?
+      ;;
+  esac
+  if [ "${#v}" -lt 8 ]; then
+    core_fail CORE-AUTH-003 "凭据长度不足: ${#v}（最短 8）"
+    return $?
+  fi
+  local rc
+  printf '%s' "$v" | fs_write_atomic "$file" --mode 0600 >/dev/null
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    return "$rc"   # fs 失败码（如 CORE-FS-002）原样上抛（契约 returns 1.2）
+  fi
+  core_emit_event INFO core.auth - "凭据已写入: $file"   # 值不进日志
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-AUTH-000 \
+      "{\"file\":\"$(core_json_escape "$file")\",\"mode\":\"0600\"}" core.auth
+    return $?
+  fi
+  printf 'file=%s\nmode=0600\n' "$file"
+  return 0
+}
+
+token_validate() { # [--min-length N]（值经 stdin；三种失败三个语义码）
+  local min="8" json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --min-length) min=$2; shift 2 ;;
+      --json)       json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  case $min in
+    ''|*[!0-9]*)
+      printf 'token_validate: 非法最短长度: %s\n' "$min" >&2
+      return 1
+      ;;
+  esac
+  local v
+  v=$(_core_token_from_stdin)
+  if [ -z "$v" ]; then
+    core_fail CORE-AUTH-001 "凭据为空"
+    return $?
+  fi
+  case $v in
+    CHANGE_ME_*)
+      core_fail CORE-AUTH-002 "凭据为占位值: CHANGE_ME_*"
+      return $?
+      ;;
+    '<'*'>')
+      core_fail CORE-AUTH-002 "凭据为占位值: <...>"
+      return $?
+      ;;
+  esac
+  if [ "${#v}" -lt "$min" ]; then
+    core_fail CORE-AUTH-003 "凭据长度不足: ${#v}（最短 $min）"
+    return $?
+  fi
+  core_emit_event INFO core.auth - "凭据校验通过（长度 ${#v}）"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-AUTH-000 "{\"length\":${#v}}" core.auth
+    return $?
+  fi
+  printf 'length=%s\n' "${#v}"
+  return 0
+}
+
+token_mask() { # （值经 stdin；恒输出 ***，不保留长度信息）
+  local json=0
+  [ "${1:-}" = "--json" ] && json=1
+  cat >/dev/null   # 消费输入，内容不使用
+  core_emit_event INFO core.auth - "凭据已脱敏: ***"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-AUTH-000 '{"masked":"***"}' core.auth
+    return $?
+  fi
+  printf '%s\n' 'masked=***'
+  return 0
+}
+
+token_delete() { # <file> [--force] [--json]（删除前经确认闸门：非交互未确认 exit 64）
+  local file="${1:-}"
+  shift 2>/dev/null
+  local force=0 json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --force) force=1; shift ;;
+      --json)  json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  if [ -z "$file" ]; then
+    core_fail CORE-FS-001 "目标文件未指定"
+    return $?
+  fi
+  if [ ! -e "$file" ]; then
+    core_emit_event INFO core.auth - "凭据文件本不存在: $file"
+    if [ "$json" = 1 ]; then
+      CORE_JSON_MODE=1 core_envelope 1 CORE-AUTH-000 \
+        "{\"file\":\"$(core_json_escape "$file")\",\"exists\":false}" core.auth
+      return $?
+    fi
+    printf 'file=%s\nexists=false\n' "$file"
+    return 0
+  fi
+  if [ "$force" != 1 ]; then
+    if [ -t 0 ]; then
+      printf '%s' "确认删除凭据文件 $file? [y/N] " >&2
+      local ans=""
+      IFS= read -r ans </dev/tty 2>/dev/null || ans=""
+      case $ans in
+        y|Y|yes|YES|Yes) ;;
+        *)
+          core_fail DEPLOY-USR-001 "用户中止: 未确认删除 $file"
+          return $?
+          ;;
+      esac
+    else
+      core_fail CONF-001 "非交互模式需要确认: 删除 $file（--force 跳过）"
+      return $?
+    fi
+  fi
+  rm -f -- "$file"
+  if [ $? -ne 0 ]; then
+    core_fail CORE-FS-001 "凭据文件删除失败: $file"
+    return $?
+  fi
+  core_emit_event INFO core.auth - "凭据文件已删除: $file"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-AUTH-000 \
+      "{\"file\":\"$(core_json_escape "$file")\",\"exists\":false}" core.auth
+    return $?
+  fi
+  printf 'file=%s\nexists=false\n' "$file"
+  return 0
+}
+
+# ── util / time / version（步骤 3 扩展）──────────────────────────
 util_probe_tcp() { # <host> <port> [--timeout-s N] [--json]
   local host="${1:-}" port="${2:-}"
   if [ $# -ge 2 ]; then shift 2; fi
@@ -970,4 +1188,386 @@ ver_parse() { # <v> [--json]
   fi
   printf 'version=%s\n' "$core"
   return 0
+}
+
+util_rand() { # [--len N] [--charset SET] [--json]（/dev/urandom；字符集为 tr 语法）
+  local len="16" charset="a-zA-Z0-9" json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --len)     len=$2; shift 2 ;;
+      --charset) charset=$2; shift 2 ;;
+      --json)    json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  case $len in
+    ''|*[!0-9]*)
+      core_fail CORE-UTIL-001 "随机长度非法: $len"
+      return $?
+      ;;
+  esac
+  if [ "$len" -le 0 ]; then
+    core_fail CORE-UTIL-001 "随机长度非法: $len"
+    return $?
+  fi
+  if [ "${CORE_FAULT_URANDOM:-0}" = 1 ] || [ ! -r /dev/urandom ]; then
+    core_fail CORE-UTIL-001 "随机源不可用: /dev/urandom"
+    return $?
+  fi
+  local v
+  v=$(tr -dc "$charset" < /dev/urandom 2>/dev/null | head -c "$len")
+  if [ "${#v}" -ne "$len" ]; then
+    core_fail CORE-UTIL-001 "随机源不可用: 产出不足（检查字符集语法）"
+    return $?
+  fi
+  core_emit_event INFO core.util - "随机串已生成: len=$len"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-UTIL-000 \
+      "{\"value\":\"$(core_json_escape "$v")\",\"len\":$len}" core.util
+    return $?
+  fi
+  printf 'value=%s\n' "$v"
+  return 0
+}
+
+util_sanitize() { # <s> [--pattern P] [--json]（删除模式外字符；pattern 为 [类] 或裸类）
+  local s="${1:-}"
+  if [ $# -gt 0 ]; then shift; fi
+  local pattern="[a-z0-9-]" json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --pattern) pattern=$2; shift 2 ;;
+      --json)    json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  local cls="$pattern"
+  case $cls in
+    \[*\]) cls=${cls#\[}; cls=${cls%\]} ;;
+  esac
+  local v
+  v=$(printf '%s' "$s" | tr -dc "$cls" 2>/dev/null)
+  core_emit_event INFO core.util - "字符串已净化: 保留 ${#v} 字符"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-UTIL-000 \
+      "{\"value\":\"$(core_json_escape "$v")\"}" core.util
+    return $?
+  fi
+  printf 'value=%s\n' "$v"
+  return 0
+}
+
+util_retry() { # [--max N] [--delay-s S] -- <cmd...>（退避 = delay×已失败次数；耗尽 exit 1 无语义码）
+  local max="3" delay="1" json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --max)     max=$2; shift 2 ;;
+      --delay-s) delay=$2; shift 2 ;;
+      --json)    json=1; shift ;;
+      --)        shift; break ;;
+      *)         break ;;
+    esac
+  done
+  if [ $# -eq 0 ]; then
+    core_fail CORE-UTIL-001 "重试命令未指定"
+    return $?
+  fi
+  case $max in ''|*[!0-9]*) core_fail CORE-UTIL-001 "重试上限非法: $max"; return $? ;; esac
+  [ "$max" -gt 0 ] || { core_fail CORE-UTIL-001 "重试上限非法: $max"; return $?; }
+  case $delay in ''|*[!0-9]*) core_fail CORE-UTIL-001 "重试间隔非法: $delay"; return $? ;; esac
+  local attempt=0 rc=0
+  while [ "$attempt" -lt "$max" ]; do
+    attempt=$(( attempt + 1 ))
+    "$@" >&2
+    rc=$?
+    if [ "$rc" -eq 0 ]; then
+      break
+    fi
+    if [ "$attempt" -lt "$max" ] && [ "$delay" -gt 0 ]; then
+      sleep $(( delay * attempt ))
+    fi
+  done
+  if [ "$rc" -eq 0 ]; then
+    core_emit_event INFO core.util - "重试成功: 第 $attempt 次尝试"
+    if [ "$json" = 1 ]; then
+      CORE_JSON_MODE=1 core_envelope 1 CORE-UTIL-000 "{\"attempts\":$attempt}" core.util
+      return $?
+    fi
+    printf 'attempts=%s\n' "$attempt"
+    return 0
+  fi
+  # 契约声明：重试耗尽 = 退出 1 且无语义码（非错误结果），事件流仍记录
+  core_emit_event INFO core.util - "重试耗尽: 共 $attempt 次"
+  return 1
+}
+
+_core_un_octal() { # 剥十进制前导零，避免 dash 把 08/09 当八进制（Illegal number）
+  local v=$1
+  case $v in
+    0[0-9]) printf '%s' "${v#0}" ;;
+    *)      printf '%s' "$v" ;;
+  esac
+}
+
+time_to_epoch() { # <iso> [--json]（缺省时区按 UTC；月份天数不校验，双实现一致）
+  local iso="${1:-}"
+  shift 2>/dev/null
+  local json=0
+  [ "${1:-}" = "--json" ] && json=1
+  local tail="$iso" tz=""
+  case $tail in
+    *Z)
+      tz=Z
+      tail=${tail%Z}
+      ;;
+    *[+-][0-9][0-9]:[0-9][0-9])
+      tz=$(printf '%s' "$tail" | grep -Eo '[+-][0-9]{2}:[0-9]{2}$')
+      tail=${tail%"$tz"}
+      ;;
+  esac
+  if ! printf '%s' "$tail" | grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}$'; then
+    core_fail CORE-TIME-001 "时间格式无法解析: $iso"
+    return $?
+  fi
+  local y mo d h mi s
+  y=$(printf '%s'  "$tail" | cut -c1-4)
+  mo=$(_core_un_octal "$(printf '%s' "$tail" | cut -c6-7)")
+  d=$(_core_un_octal "$(printf '%s' "$tail" | cut -c9-10)")
+  h=$(_core_un_octal "$(printf '%s' "$tail" | cut -c12-13)")
+  mi=$(_core_un_octal "$(printf '%s' "$tail" | cut -c15-16)")
+  s=$(_core_un_octal "$(printf '%s' "$tail" | cut -c18-19)")
+  if [ "$y" -lt 1 ] || [ "$mo" -lt 1 ] || [ "$mo" -gt 12 ] \
+     || [ "$d" -lt 1 ] || [ "$d" -gt 31 ] \
+     || [ "$h" -gt 23 ] || [ "$mi" -gt 59 ] || [ "$s" -gt 59 ]; then
+    core_fail CORE-TIME-001 "时间字段越界: $iso"
+    return $?
+  fi
+  local off=0
+  if [ -n "$tz" ] && [ "$tz" != Z ]; then
+    local sign oh om
+    sign=${tz%${tz#?}}
+    oh=$(_core_un_octal "$(printf '%s' "$tz" | cut -c2-3)")
+    om=$(_core_un_octal "$(printf '%s' "$tz" | cut -c5-6)")
+    off=$(( oh * 3600 + om * 60 ))
+    if [ "$sign" = + ]; then
+      off=$(( -off ))   # UTC = 墙钟 - 偏移
+    fi
+  fi
+  # days_from_civil（Hinnant）：1/2 月归入前一年；y ≥ 1；两实现对正数同用整除
+  local yy=$y
+  if [ "$mo" -le 2 ]; then
+    yy=$(( y - 1 ))
+  fi
+  local era=$(( yy / 400 ))
+  local yoe=$(( yy - era * 400 ))
+  local mp=$((( mo + 9 ) % 12 ))
+  local doy=$((( (153 * mp + 2) / 5 ) + d - 1 ))
+  local doe=$(( yoe * 365 + yoe / 4 - yoe / 100 + doy ))
+  local days=$(( era * 146097 + doe - 719468 ))
+  local epoch=$(( days * 86400 + h * 3600 + mi * 60 + s + off ))
+  core_emit_event INFO core.time - "时间已转换: $iso → $epoch"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-TIME-000 "{\"epoch\":$epoch}" core.time
+    return $?
+  fi
+  printf 'epoch=%s\n' "$epoch"
+  return 0
+}
+
+time_humanize() { # <seconds> [--json]（格式：天/小时/分钟/秒，零单位省略，全零为「0秒」）
+  local secs="${1:-}"
+  shift 2>/dev/null
+  local json=0
+  [ "${1:-}" = "--json" ] && json=1
+  case $secs in
+    ''|*[!0-9]*)
+      # 契约仅声明成功返回；非法输入按参数错误裸退 1（errors.yaml exit 1 = 参数/运行错误）
+      printf 'time_humanize: 非法秒数: %s\n' "$secs" >&2
+      return 1
+      ;;
+  esac
+  local d=$(( secs / 86400 ))  rem=$(( secs % 86400 ))
+  local h=$(( rem / 3600 ))    rem2=$(( rem % 3600 ))
+  local mi=$(( rem2 / 60 ))    s=$(( rem2 % 60 ))
+  local out=""
+  [ "$d" -gt 0 ]  && out="${out}${d}天"
+  [ "$h" -gt 0 ]  && out="${out}${h}小时"
+  [ "$mi" -gt 0 ] && out="${out}${mi}分钟"
+  [ "$s" -gt 0 ]  && out="${out}${s}秒"
+  [ -n "$out" ] || out=0秒
+  core_emit_event INFO core.time - "时长换算: $secs → $out"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-TIME-000 \
+      "{\"human\":\"$(core_json_escape "$out")\",\"seconds\":$secs}" core.time
+    return $?
+  fi
+  printf 'human=%s\n' "$out"
+  return 0
+}
+
+# ── 横切：确认闸门 / lock / env / net（步骤 4）────────────────────
+confirm_or_exit() { # <prompt> [--yes] [--json]（0=确认；64=非交互需确认 CONF-001；130=用户拒绝 DEPLOY-USR-001）
+  local prompt="${1:-}"
+  shift 2>/dev/null
+  local yes=0 json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --yes)  yes=1; shift ;;
+      --json) json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  if [ -z "$prompt" ]; then
+    printf 'confirm_or_exit: 确认提示缺失\n' >&2
+    return 1
+  fi
+  if [ "$yes" = 1 ]; then
+    core_emit_event INFO core.confirm - "已确认(显式): $prompt"
+    if [ "$json" = 1 ]; then
+      CORE_JSON_MODE=1 core_envelope 1 CONF-000 '{"confirmed":true}' core.confirm
+      return $?
+    fi
+    printf 'confirmed=true\n'
+    return 0
+  fi
+  if [ -t 0 ]; then
+    printf '%s' "$prompt [y/N] " >&2
+    local ans=""
+    IFS= read -r ans </dev/tty 2>/dev/null || ans=""
+    case $ans in
+      y|Y|yes|YES|Yes)
+        core_emit_event INFO core.confirm - "已确认(交互): $prompt"
+        if [ "$json" = 1 ]; then
+          CORE_JSON_MODE=1 core_envelope 1 CONF-000 '{"confirmed":true}' core.confirm
+          return $?
+        fi
+        printf 'confirmed=true\n'
+        return 0
+        ;;
+      *)
+        core_fail DEPLOY-USR-001 "用户中止: $prompt"
+        return $?
+        ;;
+    esac
+  fi
+  core_fail CONF-001 "非交互模式需要确认: $prompt（--yes 跳过）"
+  return $?
+}
+
+lock_acquire() { # <name> [--json]（原子 mkdir 锁；冲突 CORE-LOCK-001 exit 6）
+  local name="${1:-}"
+  shift 2>/dev/null
+  local json=0
+  [ "${1:-}" = "--json" ] && json=1
+  if [ -z "$name" ]; then
+    printf 'lock_acquire: 锁名缺失\n' >&2
+    return 1
+  fi
+  local dir="$CORE_STATE_DIR/locks"
+  mkdir -p "$dir" 2>/dev/null || {
+    core_fail CORE-FS-001 "锁目录不可创建: $dir"
+    return $?
+  }
+  if ! mkdir "$dir/$name" 2>/dev/null; then
+    core_fail CORE-LOCK-001 "获取锁失败，已有同名操作在执行: $name"
+    return $?
+  fi
+  printf '%s\n' "$$" > "$dir/$name/pid"
+  core_emit_event INFO core.lock - "锁已获取: $name（pid=$$）"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-LOCK-000 \
+      "{\"name\":\"$(core_json_escape "$name")\"}" core.lock
+    return $?
+  fi
+  printf 'name=%s\n' "$name"
+  return 0
+}
+
+lock_release() { # <name> [--json]（幂等：已释放或本不存在均成功）
+  local name="${1:-}"
+  shift 2>/dev/null
+  local json=0
+  [ "${1:-}" = "--json" ] && json=1
+  if [ -z "$name" ]; then
+    printf 'lock_release: 锁名缺失\n' >&2
+    return 1
+  fi
+  local lock="$CORE_STATE_DIR/locks/$name"
+  [ -d "$lock" ] && rm -rf -- "$lock"
+  core_emit_event INFO core.lock - "锁已释放或本不存在: $name"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-LOCK-000 \
+      "{\"name\":\"$(core_json_escape "$name")\"}" core.lock
+    return $?
+  fi
+  printf 'name=%s\n' "$name"
+  return 0
+}
+
+env_require() { # [--deploy-root PATH] [--json]（缺省读 DEPLOY_ROOT；探针文件实测可写）
+  local root="" json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --deploy-root) root=$2; shift 2 ;;
+      --json)        json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  if [ -z "$root" ]; then
+    root=${DEPLOY_ROOT:-}
+  fi
+  if [ -z "$root" ]; then
+    core_fail CORE-ENV-001 "部署根未设置（--deploy-root 或环境变量 DEPLOY_ROOT）"
+    return $?
+  fi
+  if [ ! -d "$root" ]; then
+    core_fail CORE-ENV-001 "部署根不存在或非目录: $root"
+    return $?
+  fi
+  local probe="$root/.core-env-probe.$$"
+  if ! ( : > "$probe" ) 2>/dev/null; then
+    core_fail CORE-ENV-001 "部署根不可写: $root"
+    return $?
+  fi
+  rm -f -- "$probe"
+  core_emit_event INFO core.env - "部署根可用: $root"
+  if [ "$json" = 1 ]; then
+    CORE_JSON_MODE=1 core_envelope 1 CORE-ENV-000 \
+      "{\"deploy_root\":\"$(core_json_escape "$root")\"}" core.env
+    return $?
+  fi
+  printf 'deploy_root=%s\n' "$root"
+  return 0
+}
+
+net_check() { # <host> <port> [--timeout-s N] [--json]（语义层：不通/超时归并 CORE-NET-001）
+  local host="${1:-}" port="${2:-}"
+  if [ $# -ge 2 ]; then shift 2; fi
+  local to="2" json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --timeout-s) to=$2; shift 2 ;;
+      --json)      json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  if [ -z "$host" ] || [ -z "$port" ]; then
+    core_fail CORE-NET-001 "目标参数缺失"
+    return $?
+  fi
+  local rc
+  util_probe_tcp "$host" "$port" --timeout-s "$to"
+  rc=$?
+  if [ "$rc" -eq 0 ]; then
+    core_emit_event INFO core.net - "目标可达: $host:$port"
+    if [ "$json" = 1 ]; then
+      CORE_JSON_MODE=1 core_envelope 1 CORE-NET-000 \
+        "{\"host\":\"$(core_json_escape "$host")\",\"port\":$port,\"reachable\":true}" core.net
+      return $?
+    fi
+    printf 'host=%s\nport=%s\nreachable=true\n' "$host" "$port"
+    return 0
+  fi
+  core_fail CORE-NET-001 "目标不可达: $host:$port"
+  return $?
 }
