@@ -1,0 +1,23 @@
+# docker/Dockerfile.magpie-gw —— 自建候选·双轨恒备（D18；触发条件：官方镜像升级保不住数据）
+FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+
+# magpie 运行时（pip 解析最新并回写登记表；数据/配置全落 /data 卷——升级换镜像不换卷）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/magpie \
+    && /opt/magpie/bin/pip install --no-cache-dir --prefer-binary magpie \
+    && /opt/magpie/bin/pip show magpie | head -2
+
+ENV PATH=/opt/magpie/bin:$PATH \
+    MAGPIE_DATA=/data
+
+COPY common/volume-init /usr/lib/ai-infra/volume-init
+
+VOLUME ["/data"]
+
+EXPOSE 3425 3430
+
+# 冒烟自检（magpie 运行时版本）
+RUN python3 -c "import magpie, importlib.metadata; print('magpie', importlib.metadata.version('magpie'))" \
+    && test -x /usr/lib/ai-infra/volume-init/init.sh

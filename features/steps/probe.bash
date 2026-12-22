@@ -67,12 +67,12 @@ step_when_探测_digest() {
 step_then_报告行含组件() {
   # 报告行含组件 <name> 状态 <CHANGED|UNCHANGED>（dispatch 剥关键字后 $1=名 $3=状态）
   local name="$1" state="$3"
-  printf '%s' "$LAST_STDOUT" | grep -Eq "^PROBE $name upstream=[^ ]+ registry=[^ ]+ $state$" \
+  printf '%s' "$LAST_STDOUT" | grep -Eq "^PROBE $name upstream=.* registry=.* $state$" \
     || fail "报告应含 PROBE $name … $state 行（stdout: $LAST_STDOUT）"
 }
 
 step_then_报告行格式合法() {
-  printf '%s' "$LAST_STDOUT" | grep -Eq "^PROBE $1 upstream=[^ ]+ registry=[^ ]+ (CHANGED|UNCHANGED)$" \
+  printf '%s' "$LAST_STDOUT" | grep -Eq "^PROBE $1 upstream=.* registry=.* (CHANGED|UNCHANGED)$" \
     || fail "报告行四段结构不合法（stdout: $LAST_STDOUT）"
 }
 

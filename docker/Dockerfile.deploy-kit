@@ -1,0 +1,35 @@
+# docker/Dockerfile.deploy-kit —— 部署套件镜像（阶段 D 迁移 docker/ 集中目录；D24/D28）
+#
+# FROM base 按 digest 锁定（AGENTS.md 硬约束 4/5）。
+# 套件侧依赖：python3（编排）、python3-yaml（config/render 生态）、
+# docker CLI + compose 插件（拉起与 PF-06）、git（备份仓通道）。
+FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+
+LABEL org.opencontainers.image.title="ai-infra deploy-kit" \
+      ai-infra.solution=deploy-kit
+
+# docker CLI：官方 apt 仓（26.04 ubuntu 仓无 docker-ce-cli——登记表 alternatives 已注记；
+# compose 插件 ubuntu 仓有）
+RUN install -m 0755 -d /etc/apt/keyrings \
+    && curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc \
+    && chmod a+r /etc/apt/keyrings/docker.asc \
+    && printf 'deb [arch=amd64 signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu resolute stable\n' \
+       > /etc/apt/sources.list.d/docker.list \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+         python3 python3-yaml docker-ce-cli docker-compose-v2 git \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY common /usr/lib/ai-infra/common
+COPY scripts /usr/lib/ai-infra/scripts
+COPY solutions/devbox-ssh /usr/lib/ai-infra/solutions/devbox-ssh
+COPY solutions/deploy-kit/DEPLOY /usr/local/bin/DEPLOY
+RUN chmod 0755 /usr/local/bin/DEPLOY
+
+# 部署根挂载点（非交互全默认即部署到 /root/ai-infra）
+ENV DEPLOY_ROOT=/root/ai-infra
+
+ENTRYPOINT ["/usr/local/bin/DEPLOY"]
+
+# 版本自检冒烟
+RUN docker --version && docker compose version && test -x /usr/local/bin/DEPLOY && git --version

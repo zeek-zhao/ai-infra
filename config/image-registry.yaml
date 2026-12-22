@@ -51,31 +51,41 @@ layers:
 # ── 交付镜像（7；from 链按 D19/D28 修订）─────────────────────────────────
 artifacts:
   - name: devbox-ssh            # 精简版（D28）
-    from: [devbox-base, node, python, go, cli, monitor]   # 组合叠加
+    from: [devbox-base, node, python, go, cli, monitor]   # 组合叠加（多阶段 COPY --from 合并）
+    def: docker/Dockerfile.devbox-ssh
     ports: {ssh: {container: 22, host: 8888, published: true, note: 常驻直映射✅}, ttyd: {container: 7681, host: null, via: gateway}, filebrowser: {container: [8081, 8082], host: null, via: gateway}, dev: {container: 3000, host: null, note: dev 服务预留}}
     volumes: {home_dev: /home/dev, work: {mount: /work, type: bind, host_default: pwd, host_configurable: true, note: D25 用户数据 bind mount 宿主↔容器同路径权限一致}}
   - name: devbox-ssh-plus       # 大而全版（D28：= 精简 + debug）
     from: devbox-ssh
+    def: docker/Dockerfile.devbox-ssh-plus
     ports: {note: 无新增端口}
   - name: devbox-dsh            # ⚠️ D19/D27：FROM devbox-ssh（精简）且无 VPN 端口
     from: devbox-ssh
+    def: docker/Dockerfile.devbox-dsh
     ports: {dsh面板: {container: 8080, host: null, via: gateway}}
+    software: {dsh: "@deepseek-ai/dsh（npm 探测；不可得落骨架——细节留方案里程碑）", playwright: chromium 烘焙}
     note: 无 VPN（10000/10001 已删，D27）
   - name: gateway               # 唯一宿主出口
     from: base
+    def: docker/Dockerfile.gateway
     ports:
       https: {container: 8000, host: 8000, published: true, mode: 局域网直连默认, configurable: true, tunnel_mode: {port: 443, host: 0}}
       vpn: {container: 9999, host: 9999, published: true, mode: 局域网直连默认, configurable: true, tunnel_mode: {port: standard, host: 0}}
-    components: {caddy: "探测最新", tailscale: "探测最新", xray: {version: "探测最新", default: true}, singbox: {version: "探测最新", default: false, note: 可选切换（D21 双装）}, cloudflared: "探测最新", easytier: "探测最新", homepage: {enabled_default: true, note: 进网关即 homepage（D20）}, 其他默认关: true}
+    components: {caddy: "v2.11.9（probe 实测）", tailscale: "v1.106.6（pkgs.tailscale.com stable 通道实测；GitHub tag 1.106.7 领先于 stable 通道）", xray: {version: "v26.9.30（probe 最新 v26.12.22/v26.11.9 本宿主 SIGSEGV，回退上一可用版实测——待核定）", default: true}, singbox: {version: "v1.14.10（probe 实测）", default: false, note: 可选切换（D21 双装）}, cloudflared: "2026.12.2（probe 实测）", easytier: "v2.6.4（probe 实测）", homepage: {enabled_default: true, note: 进网关即 homepage（D20）；多阶段源码构建+node 运行时（重量代价 ~300MB 如实记录）}, 其他默认关: true}
   - name: mcp-gw
     from: base
+    def: docker/Dockerfile.mcp-gw
     ports: {mcp: {container: 8888, host: null, via: gateway}}
-    software: {supergateway: "探测最新", gerrit-mcp-server: "探测最新", mcp-atlassian: "探测最新", github-mcp-server: "探测最新", jenkins-mcp-server: "探测最新"}
+    software: {supergateway: "2.7.0", gerrit-mcp-server: "1.0.8（venv；PyPI 可得性待核定）", mcp-atlassian: "0.23.1（venv）", github_mcp_server: "v2.4.2（release+SHA256；需求初版 v2.1.0 Linux_x86_64 资产 404 缺失，升级待核定）", jenkins_mcp_server: "1.0.3（npm；可得性待核定）", caddy: "v2.11.9", user: 10001}
   - name: magpie-gw
     from: base                  # 自建候选：官方镜像保不住数据才启用（W9 实测）
+    def: docker/Dockerfile.magpie-gw
     ports: {api: {container: 3425, host: null, via: gateway, note: D29 需求方指定}, panel: {container: 3430, host: null, via: gateway}}
+    software: {magpie: "pip 解析最新（PyPI）", volume: /data（升级换镜像不换卷）}
   - name: deploy-kit
     from: base                  # D19：base + docker CLI（官方 apt 仓）
+    def: docker/Dockerfile.deploy-kit
+    software: {docker_cli: "官方 apt 仓（26.04 ubuntu 仓无 docker-ce-cli 实测；登记于 bases.alternatives）", compose_v2: ubuntu 仓}
     ports: {note: 交互式无端口}
 
 # ── mirror ×18（stub Dockerfile FROM+LABEL；nightly 02:20 UTC；只放仓不开发使用侧 D10/D31）──
