@@ -1,0 +1,9 @@
+# docker/Dockerfile.mirror.jira —— mirror 入库 stub（D1/D10/D31：只放仓不开发使用侧）
+# 语义：登记镜像引用载体 + 上游溯源 LABEL；镜像同步由 nightly workflow（crane copy）完成，
+# 本 stub 不构建（无 RUN/COPY）。上游 digest 滚动由 sync workflow 回写登记表。
+FROM docker.io/haxqer/jira:10.7.3
+
+LABEL org.opencontainers.image.source="docker.io/haxqer/jira" \
+      org.opencontainers.image.upstream-digest="floating-tag（W2 首跑回填）" \
+      org.opencontainers.image.sync-date="2026-12-23" \
+      ai-infra.mirror="mirror.jira"

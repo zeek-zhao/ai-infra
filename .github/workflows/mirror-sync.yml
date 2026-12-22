@@ -1,0 +1,102 @@
+# =============================================================================
+# mirror-sync.yml —— mirror ×18 nightly 同步流水线（需求 v2.0.0 D1/D10/W2/W8；D31 AGENTS 硬约束 9 豁免）
+#
+# 语义（D10）：只放仓不开发使用侧——运行配置（账号/端口/插件）全归部署侧 compose+种子。
+# 流程：nightly（UTC 02:20，W8）逐件 crane copy <登记 source> →
+#       ghcr.io/<owner 小写>/ai-infra/mirror.<名>:{stable,stable-<当日>}（retain 3 适用）
+# 幂等：crane digest <source> 与登记表 digest 一致 → SKIP（不重复 copy stable-<日期>）
+# 回写：digest 变更件回写 config/image-registry.yaml（contents:write；变更才提交；
+#       注：main 若受分支保护，此提交需改走 PR——按需求方策略调整）
+# 登录：secrets.GITHUB_TOKEN 同仓包关联自动可写（无需手工 secret）
+# 失败件不阻塞其他件：matrix continue-on-error（逐件隔离）+ 末尾汇总表（summary job）
+# crane 安装：go-containerregistry 官方 release 固定版本 v0.20.3（版本登记：本文件与需求 §4）
+# 主逻辑：scripts/mirror-sync-run.py（真源=登记表；本地 --dry-run 可测）
+# =============================================================================
+name: mirror-sync
+
+on:
+  schedule:
+    - cron: "20 2 * * *"        # W8：nightly UTC 02:20
+  workflow_dispatch:
+    inputs:
+      mirror:
+        description: "单件测试过滤（short 名，如 dnsmasq）；留空=全部 18 件"
+        required: false
+        default: ""
+
+concurrency:
+  group: mirror-sync
+  cancel-in-progress: false
+
+permissions:
+  contents: write               # digest 回写登记表
+  packages: write               # ghcr 推送（GITHUB_TOKEN 同仓包关联自动可写）
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.gen.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: gen
+        run: |
+          echo "matrix=$(python3 -c 'import yaml,json; d=yaml.safe_load(open("config/image-registry.yaml")); print(json.dumps([i["name"].replace("mirror.","") for i in d["mirrors"]["items"]]))')" >> "$GITHUB_OUTPUT"
+
+  sync:
+    needs: parse
+    runs-on: ubuntu-latest
+    continue-on-error: true     # 失败件不阻塞其他件（逐件隔离）
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        name: ${{ fromJSON(needs.parse.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 crane（go-containerregistry v0.20.3 固定版本）
+        run: |
+          curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.20.3/go-containerregistry_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin crane
+          crane version
+
+      - name: ghcr 登录（GITHUB_TOKEN 同仓包关联自动可写）
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: 同步 + 幂等比对 + 回写（scripts/mirror-sync-run.py）
+        env:
+          MIRROR_SUMMARY: /tmp/mirror-results-${{ matrix.name }}.json
+          GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
+          MIRROR_DATE: ${{ github.run_id }}
+        run: |
+          DATE=$(date -u +%Y%m%d)
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          python3 scripts/mirror-sync-run.py \
+            --registry config/image-registry.yaml \
+            --filter "${{ inputs.mirror == '' && matrix.name || inputs.mirror }}" \
+            --dest-owner "$OWNER" --date "$DATE"
+
+      - name: digest 回写登记表（变更才提交）
+        run: |
+          git config user.name "mirror-sync-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          if ! git diff --quiet config/image-registry.yaml; then
+            git add config/image-registry.yaml
+            git commit -m "chore(mirror): nightly digest 回写登记表"
+            git push
+          else
+            echo "登记表无变更（幂等）"
+          fi
+
+  summary:
+    needs: [parse, sync]
+    runs-on: ubuntu-latest
+    if: always()
+    steps:
+      - uses: actions/checkout@v4
+      - name: 汇总表
+        run: |
+          echo "mirror-sync 汇总：18 件逐件隔离运行（continue-on-error），"
+          echo "各件结果见上方 sync job 输出（SKIP=幂等跳过 / SYNC=已同步 / FAIL=digest 不可得或 copy 失败）；"
+          echo "失败件不阻塞其他件；digest 变更件已回写登记表（变更才提交）。"

@@ -1,2 +1,6 @@
 [dbg] key=TAILSCALE_AUTHKEY_SOURCE val=token_get:TS_AUTHKEY LAST_STDOUT=entries=/tmp/core-state.Dlo4wO/caddy.out
 [dbg] key=CLOUDFLARED_TOKEN_SOURCE val=token_get:CF_KEY LAST_STDOUT=entries=/tmp/core-state.HTcjwA/caddy.out
+[dbg] key=TAILSCALE_AUTHKEY_SOURCE val=token_get:TS_AUTHKEY LAST_STDOUT=entries=/tmp/core-state.RR5cpT/caddy.out
+[dbg] key=CLOUDFLARED_TOKEN_SOURCE val=token_get:CF_KEY LAST_STDOUT=entries=/tmp/core-state.IvYxKD/caddy.out
+[dbg] key=TAILSCALE_AUTHKEY_SOURCE val=token_get:TS_AUTHKEY LAST_STDOUT=entries=/tmp/core-state.FYgsau/caddy.out
+[dbg] key=CLOUDFLARED_TOKEN_SOURCE val=token_get:CF_KEY LAST_STDOUT=entries=/tmp/core-state.o6sFbn/caddy.out
