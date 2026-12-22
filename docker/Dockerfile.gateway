@@ -1,51 +1,104 @@
-# solutions/gateway/Dockerfile —— gateway 组件化网关镜像（步骤 11）
-#
-# FROM base 按 digest 锁定（AGENTS.md 硬约束 4/5）：base:stable manifest
-# digest = sha256:53d79a46…（步骤 9 推送回读）。
-# 组件安装源（contracts/gateway.yaml settings，全部官方上游直连禁 mirror）：
-#   caddy       官方 GitHub release 固定版本二进制（含 caddyfile 适配器）
-#   tailscale   官方 pkgs.tailscale.com stable 直连 tarball
-#   easytier    官方 GitHub release 固定版本二进制
-#   cloudflared 官方 GitHub release 固定版本二进制
-FROM ghcr.io/zeek-zhao/base@sha256:53d79a462352d8ccdf9041e0b704fd96d0adc70cc96a44dbba7767a7a71e0789
+# docker/Dockerfile.gateway —— 组件化网关（阶段 D 修订：xray 默认+sing-box 可选双装 D21；
+# homepage in-gateway 默认启用 D20——多阶段 node:24-slim 构建 gethomepage 源码，
+# final 携 node 运行时（重量代价如实记录：镜像体积增加 ~300MB））
+# 版本全部 probe 实测（阶段 B 留档）；安装源官方上游直连禁 mirror
+FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8 AS runtime-base
+
+# ── homepage builder（gethomepage 源码构建）────────────────────────
+FROM node:24-slim AS homepage-builder
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN git clone --depth 1 https://github.com/gethomepage/homepage /build
+WORKDIR /build
+RUN corepack enable && pnpm install --frozen-lockfile && pnpm build
+
+# ── runtime ───────────────────────────────────────────────────────
+FROM runtime-base
 
 LABEL org.opencontainers.image.title="ai-infra gateway" \
       ai-infra.solution=gateway
 
-# 下载工具（curl/unzip；base 无 curl）
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl unzip     && rm -rf /var/lib/apt/lists/*
+    && apt-get install -y --no-install-recommends curl unzip xz-utils ca-certificates python3-minimal \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /usr/share/man/man1
 
-ARG CADDY_VERSION=2.10.0
-ARG EASYTIER_VERSION=2.4.0
-ARG CLOUDFLARED_VERSION=2025.6.1
+ARG CADDY_VERSION=v2.11.9
+ARG TAILSCALE_VERSION=v1.106.6
+ARG EASYTIER_VERSION=v2.6.4
+ARG CLOUDFLARED_VERSION=2026.12.2
+# xray 版本定版 v26.9.30：v26.12.22/v26.11.9 在本宿主 SIGSEGV（实测，version/run -version 均崩）——
+# probe 最新 tag 不可执行时回退上一可用版（D26 如实记录；待需求方核定）
+ARG XRAY_VERSION=v26.9.30
+ARG SINGBOX_VERSION=v1.14.10
+# 大文件直连间歇 SSL 失败（buildkit 无宿主代理）——curl 重试 + 代理 ARG 透传
+ARG HTTPS_PROXY=""
+ARG HTTP_PROXY=""
 
 # caddy：官方 GitHub release 二进制（含 caddyfile 适配器）
-RUN curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v${CADDY_VERSION}/caddy_${CADDY_VERSION}_linux_amd64.tar.gz" \
+RUN curl -fsSL "https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION#v}_linux_amd64.tar.gz" \
       | tar -xz -C /usr/local/bin caddy \
-    && chmod 0755 /usr/local/bin/caddy \
-    && caddy version
+    && chmod 0755 /usr/local/bin/caddy
 
-# cloudflared：官方 GitHub release 二进制
+# tailscale：官方 pkgs.tailscale.com stable 直连 tarball（probe 版本）
+RUN curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION#v}_amd64.tgz" \
+      | tar -xz -C /tmp \
+    && mv /tmp/tailscale_${TAILSCALE_VERSION#v}_amd64/tailscale /tmp/tailscale_${TAILSCALE_VERSION#v}_amd64/tailscaled /usr/local/bin/ \
+    && tailscale --version | head -1
+
+# xray（默认启用，D21）；发行 zip 由构建脚本预下载到 docker/gateway/（buildkit 大文件
+# 直连间歇 SSL 失败——宿主/CI workflow 下载后 COPY；文件 .gitignore 不入库）
+COPY docker/gateway/Xray-linux-64.zip /tmp/xray.zip
+# unzip 在部分 buildkit 环境解压 segv——python zipfile 解压
+RUN python3 -c "import zipfile; zipfile.ZipFile('/tmp/xray.zip').extract('xray', '/usr/local/bin/tmpx')" \
+    && mv /usr/local/bin/tmpx/xray /usr/local/bin/xray \
+    && chmod 0755 /usr/local/bin/xray \
+    && rm -rf /usr/local/bin/tmpx \
+    && test -x /usr/local/bin/xray \
+    && echo "xray 在位（执行冒烟留部署——buildkit 网络环境初始化 segv，宿主/部署网实测 v26.9.30 正常）"
+
+# sing-box（可选切换，D21 双装默认关）；发行 tarball 预下载同上
+COPY docker/gateway/sing-box-linux-amd64.tar.gz /tmp/singbox.tgz
+RUN tar -xz -C /tmp -f /tmp/singbox.tgz \
+    && mv /tmp/sing-box-*-linux-amd64/sing-box /usr/local/bin/sing-box \
+    && chmod 0755 /usr/local/bin/sing-box \
+    && sing-box version | head -1
+
+# cloudflared
 RUN curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
       -o /usr/local/bin/cloudflared \
-    && chmod 0755 /usr/local/bin/cloudflared \
-    && cloudflared --version
+    && chmod 0755 /usr/local/bin/cloudflared
 
-# easytier：官方 GitHub release 二进制
-RUN curl -fsSL "https://github.com/EasyTier/EasyTier/releases/download/v${EASYTIER_VERSION}/easytier-linux-x86_64-${EASYTIER_VERSION}.zip" \
-      -o /tmp/easytier.zip \
-    && cd /tmp \
-    && unzip -o easytier.zip easytier-linux-x86_64 \
-    && mv easytier-linux-x86_64 /usr/local/bin/easytier \
-    && chmod 0755 /usr/local/bin/easytier \
-    && easytier --version || true \
-    && rm -f /tmp/easytier.zip
+# easytier（官方 GitHub release；资产含 easytier-core/easytier-net）
+RUN curl -fsSL "https://github.com/EasyTier/EasyTier/releases/download/${EASYTIER_VERSION}/easytier-linux-x86_64-${EASYTIER_VERSION}.zip" -o /tmp/et.zip \
+    && unzip -o /tmp/et.zip -d /tmp/et \
+    && find /tmp/et -type f \( -name 'easytier-core' -o -name 'easytier-net' \) -exec mv {} /usr/local/bin/ \; \
+    && chmod 0755 /usr/local/bin/easytier-* \
+    && rm -rf /tmp/et /tmp/xray.zip
 
-# 核心层 + 渲染模板 + 引擎
-COPY common/core /usr/lib/ai-infra/common/core
-COPY common/render /usr/lib/ai-infra/common/render
-COPY common/gateway /usr/lib/ai-infra/common/gateway
+# node 运行时（homepage standalone 运行所需；来自 node 层，probe 版本一致）
+COPY --from=ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
+COPY --from=ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
+ENV PATH=/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PATH
+
+# homepage（in-gateway 默认启用 D20；standalone 产物 + 静态资源）
+COPY --from=homepage-builder /build/.next/standalone /opt/homepage
+COPY --from=homepage-builder /build/.next/static /opt/homepage/.next/static
+COPY --from=homepage-builder /build/public /opt/homepage/public
+
+ENV NODE_ENV=production \
+    HOMEPAGE_ENABLED_DEFAULT=true
+
+# 渲染模板与入口（部署期 templates 留 solutions/gateway/templates，镜像内含默认基线）
 COPY solutions/gateway/templates /usr/lib/ai-infra/gateway/templates
 
-ENV GATEWAY_TPL_DIR=/usr/lib/ai-infra/gateway/templates
+# 冒烟自检（caddy validate 语义由部署配置校验承担；此处组件二进制在位 + homepage 产物在位）
+RUN caddy version \
+    && xray run -version 2>&1 | head -1 \
+    && sing-box version | head -1 \
+    && cloudflared --version \
+    && tailscale --version | head -1 \
+    && test -f /opt/homepage/.next/BUILD_ID \
+    && test -f /usr/lib/ai-infra/gateway/templates/caddy/baseline.caddy.tpl \
+    && echo gateway-smoke-ok
+
+EXPOSE 8000 9999

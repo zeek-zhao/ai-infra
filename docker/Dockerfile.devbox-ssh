@@ -1,0 +1,51 @@
+# docker/Dockerfile.devbox-ssh —— devbox 精简版（D28：SSH+ttyd+FileBrowser+monitor+node/python/go+cli）
+# 组合叠加：FROM devbox-base + 多阶段 COPY --from 语言/工具层（同源 core 覆盖安全）；
+# 权衡记录：相比顺序 FROM 重装，COPY 合并零重编译（D4）；层间 tag 引用（CI 阶段 F 推送后 manifest digest 锁定）
+FROM ai-infra/devbox-base:stable
+
+# node 层增量（nodejs + nvm + corepack）
+COPY --from=ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
+COPY --from=ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
+COPY --from=ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
+COPY --from=ai-infra/node:stable /usr/local/bin/npx /usr/local/bin/npx
+COPY --from=ai-infra/node:stable /opt/ai-infra/nvm /opt/ai-infra/nvm
+# python 层增量（apt python 栈 + venv）
+COPY --from=ai-infra/python:stable /usr /usr
+COPY --from=ai-infra/python:stable /opt/ai-infra/venv /opt/ai-infra/venv
+# go 层增量
+COPY --from=ai-infra/go:stable /usr/local/go /usr/local/go
+# cli 层增量（omz/skel/lazyvim/yq/hadolint/vim-gtk3）
+COPY --from=ai-infra/cli:stable /opt/ai-infra /opt/ai-infra
+COPY --from=ai-infra/cli:stable /usr/local/bin/yq /usr/local/bin/yq
+COPY --from=ai-infra/cli:stable /usr/local/bin/hadolint /usr/local/bin/hadolint
+COPY --from=ai-infra/cli:stable /usr /usr
+# monitor 层增量
+COPY --from=ai-infra/monitor:stable /usr /usr
+
+ENV PATH=/usr/local/go/bin:/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PATH
+
+# openssh-server 起服务（core 已装；sshd 运行态配置）
+RUN mkdir -p /run/sshd /home/dev/.ssh \
+    && sed -i 's/^#\?Port .*/Port 22/' /etc/ssh/sshd_config \
+    && grep -q '^Port 22' /etc/ssh/sshd_config \
+    && ssh-keygen -A
+
+# ttyd（Web 终端，apt）+ FileBrowser（官方二进制 ARG 定版）
+ARG FILEBROWSER_VERSION=v2.32.0
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends ttyd \
+    && rm -rf /var/lib/apt/lists/* \
+    && curl -fsSL "https://github.com/filebrowser/filebrowser/releases/download/${FILEBROWSER_VERSION}/linux-amd64-filebrowser.tar.gz" | tar -xz -C /usr/local/bin filebrowser \
+    && chmod 0755 /usr/local/bin/filebrowser \
+    && ttyd --version && filebrowser version
+
+EXPOSE 22 7681 8081 8082 3000
+
+# 冒烟自检（sshd 配置有效 + 三语言版本 + ttyd/filebrowser 在位）
+RUN sshd -t && sshd -T | grep -q '^port 22' \
+    && node --version && python3 --version && go version \
+    && ttyd --version >/dev/null && filebrowser version >/dev/null \
+    && echo devbox-ssh-smoke-ok
+
+# CMD 由 devbox-base ENTRYPOINT 承载（PUID/PGID 归一→模板首启→gosu 降权）
+CMD ["/usr/sbin/sshd", "-D", "-e"]

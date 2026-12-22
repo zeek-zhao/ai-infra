@@ -157,7 +157,11 @@ registry_current() { # <name> → 登记表现值；已回写值剥离「（探�
       return 0 ;;
   esac
   line=$(grep -m1 -- "$name:" "$REGISTRY" || true)
-  q=$(printf '%s' "$line" | grep -oE "$name: \"[^\"]*\"" | head -1 | sed "s/^$name: //;s/\"//g")
+  case $name in
+    xray|singbox)
+      q=$(printf '%s' "$line" | grep -oE "$name: {version: \"[^\"]*\"" | head -1 | grep -oE '\"[^\"]*\"' | tr -d '"') ;;
+    *) q=$(printf '%s' "$line" | grep -oE "$name: \"[^\"]*\"" | head -1 | sed "s/^$name: //;s/\"//g") ;;
+  esac
   [ -n "$q" ] || q=$(printf '%s' "$line" | grep -oE '"[^"]*"' | head -1 | tr -d '"')
   printf '%s' "$q" | sed -e 's/（探测 [0-9-]*）//' -e 's/（探测，D26）//'
 }

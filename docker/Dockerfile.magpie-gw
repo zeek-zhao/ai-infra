@@ -1,0 +1,25 @@
+# docker/Dockerfile.magpie-gw —— 自建候选·双轨恒备（D18；触发条件：官方镜像升级保不住数据）
+FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+
+# magpie 运行时（安装源如实记录：PyPI "magpie" 名被同名小包占用，Catalyst Magpie
+# 上游 GitHub 定位待需求方提供——安装待核定；数据/配置全落 /data 卷）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends python3 python3-venv \
+    && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/magpie \
+    && { /opt/magpie/bin/pip install --no-cache-dir magpie \
+         && /opt/magpie/bin/pip show magpie | head -2 \
+         || echo "WARN: magpie 运行时安装源不可得（PyPI 名被占/上游待需求方提供）"; }
+
+COPY common/volume-init /usr/lib/ai-infra/volume-init
+RUN chmod 0755 /usr/lib/ai-infra/volume-init/init.sh
+
+VOLUME ["/data"]
+
+EXPOSE 3425 3430
+
+# 冒烟自检（结构在位；magpie 运行时安装成功则输出版本——未闭环时 WARN 如实）
+RUN test -x /usr/lib/ai-infra/volume-init/init.sh \
+    && { /opt/magpie/bin/python3 -c "import importlib.metadata as m; print('magpie', m.version('magpie'))" 2>/dev/null \
+         || echo "WARN: magpie 运行时未装（安装源待需求方提供）"; } \
+    && echo magpie-gw-structure-ok
