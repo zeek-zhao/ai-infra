@@ -11,6 +11,7 @@ levels:
 confirm_rule: L3/L4 非交互且未 --yes → exit 64（CONF-001），不得默认继续
 exit_codes_ref: contracts/errors.yaml
 backup_repo: {name: zeek-zhao/ai-infra-backup, visibility: private, note: 快照含凭据，必须私有仓；只走 git 通道}
-snapshot_layout: "<方案ID>/<主机短名>/<YYYYMMDD-HHMMSS>/ + sha256sums.txt"
+# v1.1.0 修订（2026-12-22，需求方确认）：快照增补 modes.txt 权限清单——git 通道 checkout 丢弃非执行权限位，restore 落位后按清单收敛（真实回环验证发现的通道缺陷）
+snapshot_layout: "<方案ID>/<主机短名>/<YYYYMMDD-HHMMSS>/ + sha256sums.txt + modes.txt"
 snapshot_scope: 部署根该方案全部配置文件（唯一源 + 编排/部署声明 + 渲染态配置；不含数据卷/日志/镜像）
 retention: 3
