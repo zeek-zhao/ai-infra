@@ -21,12 +21,14 @@ step_when_校验交付镜像文件() {
 step_when_校验交付镜像_FROM() {
   # 语义：存在 ghcr base digest 锁定或登记制品 ai-infra/<制品>:stable 的 FROM；
   # builder 阶段（node:24-slim 官方预处理）与内部 stage（runtime-base）放行
-  local d bad="" ok_from
+  local d bad="" ok_from builder
   for d in $DELIVERY7; do
-    ok_from=$(grep -cE '^FROM (ghcr\.io/.+@sha256:[0-9a-f]{64}|ai-infra/[a-z0-9-]+:stable)' "$(dl_file "$d")" || true)
-    builder=$(grep -cE '^FROM node:24-slim' "$(dl_file "$d")" || true)
-    if [ "${ok_from:-0}" -eq 0 ]; then
-      fail "交付镜像 $d 缺合格 FROM（需 ghcr base@sha256 或 ai-infra 登记制品 tag）"
+    f=$(dl_file "$d")
+    ok_from=$(grep -cE '^FROM (ghcr\.io/.+@sha256:[0-9a-f]{64}|ai-infra/[a-z0-9-]+:stable|\$\{BUILD_BASE_REF\})' "$f" || true)
+    builder=$(grep -cE '^FROM node:24-slim' "$f" || true)
+    arg_form=$(grep -c 'ARG BUILD_BASE_REF=' "$f" || true)
+    if [ "${ok_from:-0}" -eq 0 ] && [ "${arg_form:-0}" -eq 0 ]; then
+      fail "交付镜像 $d 缺合格 FROM（ghcr base@sha256 / ai-infra 登记制品 tag / ARG BUILD_BASE_REF）"
     fi
   done
   printf 'from_form=ok\n'

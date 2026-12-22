@@ -14,7 +14,10 @@ RUN mkdir -p /opt/dsh/node_modules /opt/dsh/ms-playwright \
          && cp -R node_modules/@deepseek-ai /opt/dsh/node_modules/ \
          || echo "npm: @deepseek-ai/dsh 不可得（骨架占位）"; }
 
-FROM ai-infra/devbox-ssh:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/devbox-ssh:stable
+
+FROM ${BUILD_BASE_REF}
 
 # DSH 差量（npm 运行时继承 devbox-ssh node ✓；chromium 烘焙在 /opt/dsh/ms-playwright）
 COPY --from=dsh-builder /opt/dsh /opt/dsh

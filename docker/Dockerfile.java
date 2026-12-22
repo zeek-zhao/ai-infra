@@ -1,5 +1,8 @@
 # docker/Dockerfile.java —— Java 层（D26：单 JDK 最新稳定，apt 探测 25 有则 25 否则 21，headless）
-FROM ai-infra/core:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/core:stable
+
+FROM ${BUILD_BASE_REF}
 
 ARG GRADLE_VERSION=9.2.0
 ARG MAVEN_VERSION=3.9.12

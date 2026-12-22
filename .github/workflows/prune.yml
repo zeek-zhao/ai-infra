@@ -1,0 +1,80 @@
+# =============================================================================
+# prune.yml —— D3：stable-<yyyymmdd> retain-3 清理（build 成功后 workflow_call +
+# 独立 schedule 兜底每日一次）。GITHUB_TOKEN packages:write delete；按名过滤红线
+# （AGENTS 硬约束 2：禁无过滤全量删）；主逻辑 scripts/prune-list.py 纯函数可离线单测。
+# dry_run 输入默认 false；true 时仅输出将删清单不删除。
+# =============================================================================
+name: prune
+
+on:
+  workflow_call:
+    inputs:
+      dry_run:
+        description: "true=只输出将删清单（不删除）"
+        required: false
+        default: false
+        type: boolean
+      retain:
+        description: "每通道保留最近 N 个 stable-<yyyymmdd>"
+        required: false
+        default: 3
+        type: number
+  schedule:
+    - cron: "40 2 * * *"        # nightly mirror-sync 之后兜底（UTC）
+
+concurrency:
+  group: prune
+  cancel-in-progress: false
+
+permissions:
+  packages: write               # 删除包版本（GITHUB_TOKEN 同仓包权限）
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        # 交付 7 + 缓存 13 = 20 包（mirror 18 件由上游 tag 滚动语义覆盖，retain3 同规
+        # 适用——逐包清理红线：每包按名过滤）
+        name: [base, sources, core, node, python, go, java, rust, cli, test, debug, monitor, devbox-base, devbox-ssh, devbox-ssh-plus, devbox-dsh, gateway, mcp-gw, magpie-gw, deploy-kit]
+    steps:
+      - uses: actions/checkout@v4
+      - name: 安装 crane（go-containerregistry v0.20.3）
+        run: |
+          curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.20.3/go-containerregistry_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin crane
+          crane version
+
+      - name: ghcr 登录（GITHUB_TOKEN）
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: 列 stable-<yyyymmdd> 全量 → prune-list.py 计算删除清单
+        id: calc
+        env:
+          PKG: ai-infra/${{ matrix.name }}
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^stable-[0-9]{8}$' > /tmp/tags.txt || true
+          echo "tags=$(tr '\n' ',' < /tmp/tags.txt | sed 's/,$//')" >> "$GITHUB_OUTPUT"
+          python3 scripts/prune-list.py --tags-file /tmp/tags.txt --retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
+          echo "delete_count=$(grep -c . /tmp/delete.txt || echo 0)" >> "$GITHUB_OUTPUT"
+
+      - name: dry_run 输出将删清单（不删除）
+        if: ${{ inputs.dry_run == true }}
+        run: |
+          echo "dry_run：将删除 ${{ steps.calc.outputs.delete_count }} 个："
+          cat /tmp/delete.txt
+
+      - name: 删除（按名+tag 过滤；保留 stable 滚动与最新 retain 个）
+        if: ${{ inputs.dry_run != true }}
+        env:
+          PKG: ${{ github.repository_owner }}/ai-infra/${{ matrix.name }}
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          while read -r tag; do
+            [ -n "$tag" ] || continue
+            echo "prune: ghcr.io/$OWNER/$PKG::$tag"
+            crane delete "ghcr.io/$OWNER/$PKG:$tag"
+          done < /tmp/delete.txt

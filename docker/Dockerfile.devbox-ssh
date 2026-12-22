@@ -1,7 +1,10 @@
 # docker/Dockerfile.devbox-ssh —— devbox 精简版（D28：SSH+ttyd+FileBrowser+monitor+node/python/go+cli）
 # 组合叠加：FROM devbox-base + 多阶段 COPY --from 语言/工具层（同源 core 覆盖安全）；
 # 权衡记录：相比顺序 FROM 重装，COPY 合并零重编译（D4）；层间 tag 引用（CI 阶段 F 推送后 manifest digest 锁定）
-FROM ai-infra/devbox-base:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/devbox-base:stable
+
+FROM ${BUILD_BASE_REF}
 
 # node 层增量（nodejs + nvm + corepack）
 COPY --from=ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs

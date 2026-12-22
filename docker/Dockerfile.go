@@ -1,5 +1,8 @@
 # docker/Dockerfile.go —— Go 层（D26：probe 最新 stable 实测 go1.27.5；tgz 直装 + SHASUMS 校验）
-FROM ai-infra/core:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/core:stable
+
+FROM ${BUILD_BASE_REF}
 
 ARG GO_VERSION=1.27.5
 ARG GO_ARCH=linux-amd64

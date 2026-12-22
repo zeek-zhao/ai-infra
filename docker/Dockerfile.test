@@ -1,7 +1,10 @@
 # docker/Dockerfile.test —— 测试层（pytest 系 venv + shellcheck + bats 上游 v1.11.1）
 # 偏离 nodes/test.md 说明：apt bats 1.13.0 上市但缺 fail() 等接口（ai-infra conformance 依赖），
 # 改用上游 bats-core v1.11.1 clone 安装（需求方认可范围内如实记录）
-FROM ai-infra/core:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/core:stable
+
+FROM ${BUILD_BASE_REF}
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends shellcheck \
