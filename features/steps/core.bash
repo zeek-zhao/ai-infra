@@ -724,6 +724,43 @@ step_then_共尝试了() {
   [ "$n" = "$1" ] || fail "尝试次数: 期望 $1 实际 ${n:-0}"
 }
 
+# ── Given / When：lock / env / net（步骤 4）──────────────────────
+step_given_已持有同名锁() {
+  core_call lock_acquire deploy
+  [ "$LAST_STATUS" = 0 ] || fail "前置获取锁失败: $LAST_STDERR"
+}
+step_given_部署根目录已就绪() {
+  mkdir -p "$CORE_STATE_DIR/fixtures/deploy-root"
+  chmod 0755 "$CORE_STATE_DIR/fixtures/deploy-root"
+}
+step_given_部署根目录只读() {
+  mkdir -p "$CORE_STATE_DIR/fixtures/readonly-root"
+  chmod 0555 "$CORE_STATE_DIR/fixtures/readonly-root"
+}
+step_given_环境变量已设置部署根() { export DEPLOY_ROOT="$CORE_STATE_DIR/fixtures/deploy-root"; }
+step_given_环境变量中无部署根()   { unset DEPLOY_ROOT || true; }
+
+step_when_获取锁() { core_call lock_acquire "${2:-deploy}"; }   # 获取锁 名为 <name>
+step_when_释放锁() { core_call lock_release "${2:-deploy}"; }
+step_when_校验部署根() {
+  local path=""
+  while [ $# -gt 0 ]; do
+    case $1 in 路径为) path=$2; shift 2 ;; *) shift ;; esac
+  done
+  if [ -n "$path" ]; then
+    core_call env_require --deploy-root "$CORE_STATE_DIR/fixtures/$path"
+  else
+    core_call env_require
+  fi
+}
+step_when_检查目标可达性() {
+  local port="${LISTEN_PORT:-9}"
+  while [ $# -gt 0 ]; do
+    case $1 in 端口为) port=$2; shift 2 ;; *) shift ;; esac
+  done
+  core_call net_check 127.0.0.1 "$port"
+}
+
 # ── Gherkin 解析（run.sh 生成器与 conformance 共用） ─────────────
 # 输出格式：每场景一段：===<feature>::<场景名>，随后 TAG 行与步骤行
 gherkin_scenarios() {
