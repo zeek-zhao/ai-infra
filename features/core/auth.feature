@@ -69,7 +69,7 @@ Feature: 凭据读写
 
   @contract(token_set, 1)
   Scenario: 占位值被拒绝
-    When 写入凭据到文件 文件为 cred3.txt 值为 CHANGE_ME_TOKEN
+    When 写入凭据到文件 文件为 cred3.txt 值为 CHANGE_ME_*
     Then 退出码为 1
     And 语义码为 CORE-AUTH-002
 
@@ -109,7 +109,7 @@ Feature: 凭据读写
 
   @contract(token_validate, 1.1)
   Scenario: 占位凭据被拒绝
-    When 校验凭据值 值为 CHANGE_ME_SECRET
+    When 校验凭据值 值为 CHANGE_ME_*
     Then 退出码为 1
     And 语义码为 CORE-AUTH-002
 
