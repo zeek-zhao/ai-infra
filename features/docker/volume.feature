@@ -7,7 +7,7 @@ Feature: 清理闸门与卷接管保护
   Scenario: 无过滤清理被闸门拒绝
     When 无过滤清理容器
     Then 退出码为 1
-    And 无语义码
+    And 语义码为 DK-RM-001
 
   @contract(dk_rm, 0)
   Scenario: 按标签清理命中容器并打印命中清单
@@ -52,10 +52,10 @@ Feature: 清理闸门与卷接管保护
     Given 已有无标签的测试卷
     When 校验卷接管资格 卷为 无标签卷 期望方案为 devbox-ssh
     Then 退出码为 1
-    And 语义码为 DK-VOL-001
+    And 语义码为 DK-VOL-003
     And 归属已报出
 
-  @contract(dk_volume_check, 1)
+  @contract(dk_volume_check, 1.1)
   Scenario: 方案标签不匹配被拒绝
     Given 已有方案标签不匹配的测试卷
     When 校验卷接管资格 卷为 不匹配卷 期望方案为 devbox-ssh

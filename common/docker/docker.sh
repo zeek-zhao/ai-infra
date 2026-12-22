@@ -68,9 +68,9 @@ dk_rm() { # [--name N] [--label K=V]... [--yes]（闸门：过滤校验→命中
     esac
   done
   if [ -z "$name" ] && [ "$filter_given" != 1 ]; then
-    # 闸门第一步：无过滤删除的能力不存在（无语义码，参数/运行错误 exit 1）
-    printf 'dk_rm: 缺少 name=/label= 过滤——无过滤删除已被闸门拒绝，未执行任何删除\n' >&2
-    return 1
+    # 闸门第一步：无过滤删除的能力不存在（DK-RM-001，需求方 2026-12-22 确认登记）
+    core_fail DK-RM-001 "清理闸门拒绝：缺少 name=/label= 强制过滤条件，未执行任何删除"
+    return $?
   fi
   local ids rc count removed=0 id n
   ids=$(dk_cli ps -aq $filters)
@@ -152,7 +152,7 @@ dk_volume_check() { # <volume> [--solution ID] [--take-over] [--yes]
     printf 'volume=%s\nexists=true\nmanaged=true\nsolution=%s\ntaken_over=false\n' "$vol" "$sol"
     return 0
   fi
-  # 非合规卷：逃生门 = 显式 --take-over + --yes（CONF-001 exit 64），全程记事件流
+  # 非合规细分（需求方 2026-12-22 确认）：标签缺失=DK-VOL-003、归属不符=DK-VOL-001，均报归属
   if [ "$take_over" = 1 ]; then
     if [ "$yes" != 1 ]; then
       core_fail CONF-001 "接管非合规卷 $vol 需显式 --yes 确认"
@@ -162,6 +162,10 @@ dk_volume_check() { # <volume> [--solution ID] [--take-over] [--yes]
     printf 'volume=%s\nexists=true\nmanaged=%s\nsolution=%s\ntaken_over=true\n' "$vol" "$managed" "$sol"
     return 0
   fi
-  core_fail DK-VOL-001 "卷缺少 ai-infra 标签或归属不符: $vol（owner_solution=${sol:-}）"
+  if [ "$managed" != true ]; then
+    core_fail DK-VOL-003 "卷缺少 ai-infra 标签: $vol（owner_solution=${sol:-}）"
+    return $?
+  fi
+  core_fail DK-VOL-001 "卷归属不符（期望 $want_sol）: $vol（owner_solution=$sol）"
   return $?
 }

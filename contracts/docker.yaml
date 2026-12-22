@@ -75,7 +75,7 @@ families:
           - {name: assume_yes, type: bool, default: false, note: "命中超阈值时的显式确认"}
         returns:
           0: 成功；data 含 removed（含无命中幂等 0）
-          1: 无 name=/label= 过滤被闸门拒绝（无语义码——能力不存在，非 docker 执行失败）
+          1: {error: DK-RM-001, note: 缺少 name=/label= 强制过滤，闸门拒绝（需求方 2026-12-22 确认登记，exit 1 不变）}
           1.1: {error: DK-CLI-002, note: 删除执行失败}
           64: {error: CONF-001, note: 命中超阈值且未 --yes}
         note: "前置检查复用 dk_cli，其码（DK-CLI-001/DK-DMN-001/DK-DMN-002）原样透传；命中清单先打印再执行（stdout hit= 行）；强制删除（rm -f，含运行中容器）；全程记事件流"
@@ -102,7 +102,8 @@ families:
           - {name: assume_yes, type: bool, default: false}
         returns:
           0: 通过（data 含 exists/managed/solution/taken_over；卷本不存在视为通过 exists=false）
-          1: {error: DK-VOL-001, note: 缺 ai-infra 标签或归属不符，事件与日志报出 owner_solution（03 §4.1 缺失/不匹配统一用 DK-VOL-001；是否用 DK-VOL-003 细分留需求方定夺）}
+          1: {error: DK-VOL-003, note: 缺 ai-infra 标签，事件与日志报出 owner_solution（需求方 2026-12-22 确认细分）}
+          1.1: {error: DK-VOL-001, note: 归属不符（期望 solution 与卷标签不一致），报出 owner_solution}
           64: {error: CONF-001, note: 非合规卷给了 --take-over 但未 --yes}
         note: "只校验不改写：本地卷标签创建后不可改写，接管=放行+事件留痕，落标签由消费方创建卷时执行；前置检查复用 dk_cli"
         consumers: [volume-init, deploy, backup]
