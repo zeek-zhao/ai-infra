@@ -30,6 +30,7 @@ core_setup() {
   : > "$CORE_STATE_DIR/calls.log"
   chmod 0666 "$CORE_STATE_DIR/calls.log"
   RUN_AS=""; FAULT_ENV=""; STDIN_PAYLOAD=""; LISTEN_PORT=""; LISTEN_PID=""
+  core_retry_target=""
   core_fixtures_init
   core_state_ready_files
   LAST_STATUS=""; LAST_STDOUT=""; LAST_STDERR=""; LAST_CODE="-"
@@ -37,7 +38,7 @@ core_setup() {
 
 core_teardown() {
   if [ -n "${LISTEN_PID:-}" ]; then kill "$LISTEN_PID" 2>/dev/null; fi
-  unset RUN_AS FAULT_ENV STDIN_PAYLOAD
+  unset RUN_AS FAULT_ENV STDIN_PAYLOAD AI_INFRA_TEST_TOKEN DEPLOY_ROOT
   if [ -n "${CORE_STATE_DIR:-}" ]; then rm -rf "$CORE_STATE_DIR"; fi
 }
 
@@ -78,10 +79,13 @@ core_call() {
     pre=(setpriv --reuid 65534 --regid 65534 --clear-groups "${pre[@]}")
   fi
   local payload=${STDIN_PAYLOAD-}
+  local payload_set=0
+  case ${STDIN_PAYLOAD+set} in set) payload_set=1 ;; esac
   STDIN_PAYLOAD=""
   local payload_file=""
   local redir=""
-  if [ -n "$payload" ]; then
+  if [ "$payload_set" = 1 ]; then
+    # 已显式设置（含空串）→ 一律经文件重定向，空值=空标准输入，保证双实现输入确定
     payload_file="$CORE_STATE_DIR/stdin.payload"
     printf '%s' "$payload" > "$payload_file"
     redir="$payload_file"
@@ -532,6 +536,193 @@ step_then_输出键_free_mb_值为正整数() {
   esac
 }
 step_then_输出含键_trace() { step_then_输出含键 "trace"; }
+
+# ── Given：auth（步骤 3，临时目录夹具 + 虚构值）───────────────────
+step_given_环境变量中已有凭据() { export AI_INFRA_TEST_TOKEN=tok-env-12345678; }
+step_given_环境变量中无凭据()   { unset AI_INFRA_TEST_TOKEN || true; }
+step_given_凭据文件已写入合法值() {
+  printf 'tok-file-12345678\n' > "$CORE_STATE_DIR/fixtures/token.file"
+  chmod 0600 "$CORE_STATE_DIR/fixtures/token.file"
+}
+step_given_凭据文件已写入带回车换行的值() {
+  printf 'tok-file-12345678\r\n' > "$CORE_STATE_DIR/fixtures/token-crlf.file"
+  chmod 0600 "$CORE_STATE_DIR/fixtures/token-crlf.file"
+}
+step_given_一个立即成功的任务()         { core_retry_target=1; }
+step_given_一个第二次尝试才成功的任务() { core_retry_target=2; }
+step_given_一个注定失败的任务()         { core_retry_target=999; }
+
+# ── When：auth（token_*，步骤 3）──────────────────────────────────
+step_when_从环境变量读取凭据() {
+  local json=0
+  [ "${1:-}" = 输出为 ] && json=1
+  if [ "$json" = 1 ]; then
+    core_call token_get AI_INFRA_TEST_TOKEN --source env --json
+  else
+    core_call token_get AI_INFRA_TEST_TOKEN --source env
+  fi
+}
+step_when_从文件读回凭据() {
+  local file="token-crlf.file"
+  if [ "${1:-}" = 文件为 ]; then file=$2; fi
+  core_call token_get AI_INFRA_TEST_TOKEN --file "$CORE_STATE_DIR/fixtures/$file" --source file
+}
+step_when_自动读取凭据() {
+  core_call token_get AI_INFRA_TEST_TOKEN --file "$CORE_STATE_DIR/fixtures/token.file" --source auto
+}
+step_when_读取缺失的凭据() {
+  core_call token_get AI_INFRA_TEST_TOKEN --file "$CORE_STATE_DIR/fixtures/missing.token" --source auto
+}
+step_when_写入凭据到文件() {
+  local file="$2" value="$4"
+  STDIN_PAYLOAD=$value
+  core_call token_set "$CORE_STATE_DIR/fixtures/$file"
+}
+step_when_注入权限故障后写入凭据到文件() {
+  local file="$2" value="$4"
+  STDIN_PAYLOAD=$value
+  FAULT_ENV=CORE_FAULT_CHMOD=1
+  core_call token_set "$CORE_STATE_DIR/fixtures/$file"
+  FAULT_ENV=""
+}
+step_when_校验凭据值() {
+  local value="" min="" mode=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      值为空) mode=empty; shift ;;
+      值为)   mode=v; shift ;;
+      最短为) min=$2; shift 2 ;;
+      *) case $mode in v) value="${value:+$value }$1" ;; esac; shift ;;
+    esac
+  done
+  [ "$mode" = empty ] && value=""
+  STDIN_PAYLOAD=$value
+  if [ -n "$min" ]; then
+    core_call token_validate --min-length "$min"
+  else
+    core_call token_validate
+  fi
+}
+step_when_脱敏凭据值() {
+  STDIN_PAYLOAD=$2
+  core_call token_mask
+}
+step_when_删除凭据文件() {
+  local force=0 file="token.file"
+  while [ $# -gt 0 ]; do
+    case $1 in
+      已确认) force=1; shift ;;
+      文件为) file=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [ "$force" = 1 ]; then
+    core_call token_delete "$CORE_STATE_DIR/fixtures/$file" --force
+  else
+    core_call token_delete "$CORE_STATE_DIR/fixtures/$file"
+  fi
+}
+
+# ── When：util / time（步骤 3）────────────────────────────────────
+step_when_生成随机串() {
+  local len="" charset=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      长度为)   len=$2; shift 2 ;;
+      字符集为) charset=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [ "$charset" = 十六进制 ]; then
+    core_call util_rand --len "$len" --charset 0-9a-f
+  elif [ -n "$len" ]; then
+    core_call util_rand --len "$len"
+  else
+    core_call util_rand
+  fi
+}
+step_when_注入随机源故障后生成随机串() {
+  FAULT_ENV=CORE_FAULT_URANDOM=1
+  core_call util_rand --len 8
+  FAULT_ENV=""
+}
+step_when_净化字符串() {
+  local value="" pattern=""
+  while [ $# -gt 0 ]; do
+    case $1 in
+      值为)   value=$2; shift 2 ;;
+      模式为) pattern=$2; shift 2 ;;
+      *) shift ;;
+    esac
+  done
+  if [ -n "$pattern" ]; then
+    core_call util_sanitize "$value" --pattern "$pattern"
+  else
+    core_call util_sanitize "$value"
+  fi
+}
+step_when_重试任务() {
+  local max="3" target=${core_retry_target:-1}
+  while [ $# -gt 0 ]; do
+    case $1 in 上限为) max=$2; shift 2 ;; *) shift ;; esac
+  done
+  local script
+  script=$(printf 'n=$(cat "$CORE_STATE_DIR/attempts" 2>/dev/null || printf 0); n=$((n+1)); printf %%s "$n" > "$CORE_STATE_DIR/attempts"; [ "$n" -ge %d ]' "$target")
+  core_call util_retry --max "$max" --delay-s 0 -- sh -c "$script"
+}
+step_when_转换时间为时间戳() {
+  core_call time_to_epoch "$*"
+}
+step_when_换算可读时长() {
+  core_call time_humanize "$1"
+}
+
+# ── When：confirm（步骤 4）────────────────────────────────────────
+step_when_请求确认() {
+  local yes=0 json=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      已带确认参数) yes=1; shift ;;
+      输出为)       json=1; shift ;;
+      *) shift ;;
+    esac
+  done
+  local -a args=(confirm_or_exit 删除数据卷)
+  [ "$yes" = 1 ] && args+=(--yes)
+  [ "$json" = 1 ] && args+=(--json)
+  core_call "${args[@]}"
+}
+
+# ── Then：步骤 3/4 断言 ───────────────────────────────────────────
+step_then_文件不存在() {
+  local path; path=$(core_fixpath "$2")
+  [ ! -e "$path" ] || fail "文件应不存在: $path"
+}
+step_then_输出键_value_值为()   { core_assert_kv value "$1"; }
+step_then_输出键_value_值为空() { core_assert_kv value ""; }
+step_then_输出键_masked_值为()   { core_assert_kv masked "$1"; }
+step_then_输出键_epoch_值为()   { core_assert_kv epoch "$1"; }
+step_then_输出键_human_值为()   { core_assert_kv human "$1"; }
+step_then_输出键_attempts_值为() { core_assert_kv attempts "$1"; }
+step_then_输出键_value_长度为() {
+  # $1=长度 $4=字符集类（长度为 N 且仅含 <类>）
+  local v cls re
+  v=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^value=//p' | head -n 1)
+  cls="$4"
+  case $cls in
+    字母数字)     re='[A-Za-z0-9]' ;;
+    十六进制字符) re='[0-9a-f]' ;;
+    *) fail "未知字符集类: $cls"; return ;;
+  esac
+  local actual=${#v}
+  [ "$actual" = "$1" ] || fail "长度: 期望 $1 实际 $actual"
+  printf '%s' "$v" | grep -Eq "^${re}{${1}}\$" || fail "字符集不符（期望 ${cls}）: $v"
+}
+step_then_共尝试了() {
+  local n
+  n=$(cat "$CORE_STATE_DIR/attempts" 2>/dev/null || printf 0)
+  [ "$n" = "$1" ] || fail "尝试次数: 期望 $1 实际 ${n:-0}"
+}
 
 # ── Gherkin 解析（run.sh 生成器与 conformance 共用） ─────────────
 # 输出格式：每场景一段：===<feature>::<场景名>，随后 TAG 行与步骤行
