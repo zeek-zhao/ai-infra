@@ -58,7 +58,7 @@ families:
     functions:
 
       - name: evt_emit
-        status: declared
+        status: implemented
         step: 2                  # docs/global/03-核心库需求.md §8 开工顺序
         summary: 产出一条事件（落日志 + 汇入内存事件流）
         args:
@@ -75,7 +75,7 @@ families:
         masking: 必须对 fields 中的凭据类键（token/key/secret/password）自动打码
 
       - name: evt_set_trace
-        status: declared
+        status: implemented
         step: 2
         summary: 设置本次操作的 trace 标识，后续事件自动带上
         args: [{name: trace, type: str, required: false, note: "缺省自动生成 <kind>-<ts>-<rand4>"}]
@@ -83,7 +83,7 @@ families:
         consumers: [preflight, deploy]
 
       - name: evt_capture_begin
-        status: declared
+        status: implemented
         step: 2
         summary: 开始捕获一段事件，用于把某项检查的日志归集到报告条目
         args: [{name: item_id, type: str, required: true}]
@@ -91,7 +91,7 @@ families:
         consumers: [preflight]
 
       - name: evt_capture_end
-        status: declared
+        status: implemented
         step: 2
         summary: 结束捕获，返回该段事件的行号区间（供报告 log_ref）
         args: [{name: item_id, type: str, required: true}]
@@ -101,7 +101,7 @@ families:
         consumers: [preflight]
 
       - name: log_info / log_warn / log_error / log_debug
-        status: declared
+        status: implemented
         step: 2
         summary: evt_emit 的四个便捷壳，避免每个调用点写全参数
         args: [{name: msg, type: str, required: true}, {name: fields, type: map, required: false}]
@@ -120,7 +120,7 @@ families:
     functions:
 
       - name: rpt_init
-        status: declared
+        status: implemented
         step: 2
         summary: 初始化一份报告
         args:
@@ -130,7 +130,7 @@ families:
         consumers: [preflight, deploy]
 
       - name: rpt_item
-        status: declared
+        status: implemented
         step: 2
         summary: 追加一条检查项
         args:
@@ -146,7 +146,7 @@ families:
         consumers: [preflight, verify]
 
       - name: rpt_finish
-        status: declared
+        status: implemented
         step: 2
         summary: 收尾，计算 summary 与 verdict（不由人工填）
         args: []
@@ -158,7 +158,7 @@ families:
         consumers: [preflight, deploy]
 
       - name: rpt_write
-        status: declared
+        status: implemented
         step: 2
         summary: 落盘三份：report.yaml（唯一源）/ report.json / report.md
         args: [{name: out_dir, type: str, required: true}]
@@ -169,7 +169,7 @@ families:
         consumers: [preflight, deploy]
 
       - name: rpt_render_md
-        status: declared
+        status: implemented
         step: 2
         summary: 单独把既有 report.yaml 重新渲染为 Markdown
         args: [{name: yaml_path, type: str, required: true}]
@@ -187,7 +187,7 @@ families:
     functions:
 
       - name: fs_write_atomic
-        status: declared
+        status: implemented
         step: 2
         summary: 原子写入文件（临时文件 → 权限设定 → rename）
         args:
@@ -205,7 +205,7 @@ families:
         consumers: [auth, backup, deploy]
 
       - name: fs_ensure_dir
-        status: declared
+        status: implemented
         step: 2
         summary: 幂等创建目录并收敛权限与属主
         args: [{name: path}, {name: mode, default: "0755"}, {name: owner, required: false}]
@@ -213,7 +213,7 @@ families:
         consumers: [volume-init, deploy, backup]
 
       - name: fs_chown_recursive
-        status: declared
+        status: implemented
         step: 2
         summary: 递归变更属主（PUID:PGID 归一）
         args: [{name: path}, {name: owner, required: true}]
@@ -222,7 +222,7 @@ families:
         consumers: [volume-init]
 
       - name: fs_check_secure
-        status: declared
+        status: implemented
         step: 2
         summary: 校验文件是否满足「含凭据文件必须 0600 且属主正确」
         args: [{name: path, required: true}, {name: expect_owner, required: false}]
@@ -230,7 +230,7 @@ families:
         consumers: [auth, deploy]
 
       - name: fs_temp_cleanup
-        status: declared
+        status: implemented
         step: 2
         summary: 清理指定前缀的残留临时文件
         args: [{name: dir, required: true}, {name: prefix, required: true}]
@@ -326,7 +326,7 @@ families:
         consumers: [deploy, auth]
 
       - name: util_probe_tcp
-        status: declared
+        status: implemented
         step: 3
         summary: TCP 可达性探测（不依赖 bash /dev/tcp，dash 可用）
         args: [{name: host}, {name: port}, {name: timeout_s, default: 2}]
@@ -351,7 +351,7 @@ families:
         consumers: [docker, deploy]
 
       - name: util_disk_free
-        status: declared
+        status: implemented
         step: 3
         summary: 取指定路径所在分区可用空间（MB）
         args: [{name: path}]
@@ -362,7 +362,7 @@ families:
     authority: shell
     consumers: [evt, report, backup]
     functions:
-      - {name: time_now_iso, status: declared, step: 3, summary: 当前时刻 ISO 8601（本地含时区）, returns: {0: 成功}}
+      - {name: time_now_iso, status: implemented, step: 3, summary: 当前时刻 ISO 8601（本地含时区）, returns: {0: 成功}}
       - {name: time_to_epoch, status: declared, step: 3, summary: ISO 8601 → Unix 时间戳, returns: {0: 成功, 1: {error: CORE-TIME-001}}}
       - {name: time_humanize, status: declared, step: 3, summary: 秒数 → 可读时长, returns: {0: 成功}}
 
@@ -372,7 +372,7 @@ families:
     consumers: [volume-init, docker, deploy]
     functions:
       - name: ver_compare
-        status: declared
+        status: implemented
         step: 3
         summary: 语义化版本比较
         args: [{name: a}, {name: b}]
@@ -380,7 +380,7 @@ families:
         note: "退出码恒为 0 表示比较完成；比较结果在 data（-1/0/1）。这是唯一不用退出码表达结果的例外，因为三种结果都属正常"
         consumers: [volume-init, docker]
       - name: ver_parse
-        status: declared
+        status: implemented
         step: 3
         summary: 解析版本，剥离 v 前缀与 -suffix
         args: [{name: v}]
