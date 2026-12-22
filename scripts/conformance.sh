@@ -8,7 +8,7 @@
 #     记录进 calls.log，两份序列必须逐行一致（REQ-CORE-014：任意一方不同即失败）。
 #   - 不一致时打印：哪条场景、哪条元组不一致（diff 视图）。
 #
-# 用法：scripts/conformance.sh [evt|report|fs|util|all]（默认 all）
+# 用法：scripts/conformance.sh [evt|report|fs|util|auth|confirm|lock|env|net|all]（默认 all）
 # 运行环境：基底 ubuntu:26.04 容器（dash / python3 / setpriv 可用）
 set -eu
 
@@ -19,10 +19,10 @@ export CORE_ROOT=$ROOT
 source "$ROOT/features/steps/core.bash"
 
 case "${1:-all}" in
-  all) targets="evt report fs util" ;;
-  evt|report|fs|util) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util]" >&2
+    echo "用法: $0 [evt|report|fs|util|auth|confirm|lock|env|net|all]" >&2
     exit 1
     ;;
 esac

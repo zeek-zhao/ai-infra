@@ -919,6 +919,12 @@ token_validate() { # [--min-length N]（值经 stdin；三种失败三个语义�
       *) shift ;;
     esac
   done
+  case $min in
+    ''|*[!0-9]*)
+      printf 'token_validate: 非法最短长度: %s\n' "$min" >&2
+      return 1
+      ;;
+  esac
   local v
   v=$(_core_token_from_stdin)
   if [ -z "$v" ]; then
