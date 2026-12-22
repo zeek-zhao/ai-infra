@@ -41,9 +41,10 @@ io_rule:
   exit: 由 contracts/errors.yaml 决定，不得自造
 
 api_budget:
-  total_max: 31                 # 五族合计上限，超限必须先删再加
+  total_max: 35                 # 五族合计上限，超限必须先删再加
+  # v1.1.0：步骤 4 lock/env/net 留位，预算 31→35（修订历史见 docs/global/03）
   families: {evt: 5, report: 5, fs: 5, auth: 5, util: 5, time: 3, version: 2, confirm: 1}
-  # 预算口径：evt 按 log 四壳算 1 个预算；合计 31。
+  # 预算口径：evt 按 log 四壳算 1 个预算；合计 35。
 
 # ══════════════════════════════════════════════════════════
 # 族：evt —— 事件与日志
