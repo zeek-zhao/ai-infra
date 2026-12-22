@@ -43,16 +43,26 @@ step_given_已就绪_caddy() {
 
 # ── When ─────────────────────────────────────────────────────────
 step_when_渲染入口() {
-  local out="caddy.out" sout=""
+  local out="caddy.out" sout="" comps=""
+  local pending=""
   while [ $# -gt 0 ]; do
     case $1 in
-      输出为)   out=$2; shift 2 ;;
-      services) shift; sout="$1"; shift ;;
+      输出为)
+        shift
+        if [ "$pending" = services ]; then sout=$1
+        elif [ "$pending" = comps ]; then comps=$1
+        else out=$1
+        fi
+        pending=""
+        shift ;;
+      services) pending=services; shift ;;
+      清单输出为) comps=$2; shift 2 ;;
       *)        shift ;;
     esac
   done
   local -a args=(gw_render_entries --config "$CORE_STATE_DIR/fixtures/gateway-flags.active" --out "$CORE_STATE_DIR/$out")
   if [ -n "$sout" ]; then args+=(--services-out "$CORE_STATE_DIR/$sout"); fi
+  if [ -n "$comps" ]; then args+=(--components-out "$CORE_STATE_DIR/$comps"); fi
   GW_OUT="$CORE_STATE_DIR/$out"
   gw_call "${args[@]}"
 }
@@ -66,11 +76,11 @@ step_when_校验渲染产物() {
 }
 
 step_when_启动组件() {
-  gw_call gw_component_start "$2" "$GW_OUT"
+  gw_call gw_component_start "$1" "$GW_OUT"
 }
 
 step_when_停止组件() {
-  gw_call gw_component_stop "$2"
+  gw_call gw_component_stop "$1"
 }
 
 # ── Then ─────────────────────────────────────────────────────────
@@ -95,13 +105,19 @@ step_then_渲染输出含() {
 
 step_then_清单含凭据引用() {
   # 清单含凭据引用 <KEY> 值为 token_get:<名>
-  local key="$2" val="$4"
+  local key="$1" val="$3"
+  echo "[dbg] key=$key val=$val LAST_STDOUT=$LAST_STDOUT" >> /work/dp-debug.log
+  if [ ! -f "$CORE_STATE_DIR/components.env" ]; then
+    fail "组件清单不存在（components-out 未生效？）"
+  fi
   grep -qF -- "$key=$val" "$CORE_STATE_DIR/components.env" \
-    || fail "组件清单应含 $key=$val（零明文红线）"
+    || fail "组件清单应含 $key=$val（零明文红线）；实际内容：$(cat "$CORE_STATE_DIR/components.env")"
 }
 
 step_then_清单含() {
-  grep -qF -- "$*" "$CORE_STATE_DIR/components.env" || fail "组件清单应含: $*"
+  # 清单含 VPN_MODE 值为 <模式>（KEY=VALUE 断言）
+  grep -qF -- "VPN_MODE=$3" "$CORE_STATE_DIR/components.env" \
+    || fail "组件清单应含 VPN_MODE=$3（实际：$(cat "$CORE_STATE_DIR/components.env" 2>/dev/null)）"
 }
 
 step_then_services_同源生成含() {

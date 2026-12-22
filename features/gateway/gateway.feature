@@ -72,6 +72,7 @@ Feature: 组件化网关与入口联动渲染
 
   @contract(gw_validate, 0)
   Scenario: 渲染产物 caddy validate 通过
+    Given 已就绪 caddy
     Given 网关启用集已就绪 homepage
     When 渲染入口 输出为 caddy.out
     And 校验渲染产物
@@ -79,6 +80,7 @@ Feature: 组件化网关与入口联动渲染
 
   @contract(gw_component_start, 0)
   Scenario: caddy 组件启动（validate 前置 + 后台运行）
+    Given 已就绪 caddy
     Given 网关启用集已就绪 全关
     When 渲染入口 输出为 caddy.out
     And 启动组件 caddy

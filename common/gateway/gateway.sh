@@ -10,6 +10,7 @@
 
 _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 TPL_DIR="$_here/../../solutions/gateway/templates"
+. "$_here/../render/render.sh"
 # shellcheck source=../core/core.sh
 . "$_here/../core/core.sh"
 
@@ -18,13 +19,14 @@ _gw_var() { # <key> <default>
 }
 
 # ── gw_render_entries ────────────────────────────────────────────
-gw_render_entries() { # --config F --out O [--services-out S]
-  local cfg="" out="" sout=""
+gw_render_entries() { # --config F --out O [--services-out S] [--components-out C]
+  local cfg="" out="" sout="" comps_out=""
   while [ $# -gt 0 ]; do
     case $1 in
       --config)       cfg=$2; shift 2 ;;
       --out)          out=$2; shift 2 ;;
-      --services-out) sout=$2; shift 2 ;;
+      --services-out)  sout=$2; shift 2 ;;
+      --components-out) comps_out=$2; shift 2 ;;
       *)              shift ;;
     esac
   done
@@ -91,7 +93,7 @@ gw_render_entries() { # --config F --out O [--services-out S]
   cp -f "$frag" "$out"
   rm -f "$frag"
   # 组件启动清单（凭据零明文：token_get:<凭据名> 引用）
-  local mf="$CORE_STATE_DIR/gw-components.env"
+  local mf="${comps_out:-$CORE_STATE_DIR/gw-components.env}"
   : > "$mf"
   [ "$en_tailscale" = true ] && printf 'TAILSCALE_AUTHKEY_SOURCE=token_get:TS_AUTHKEY\n' >> "$mf"
   [ "$en_cloudflared" = true ] && printf 'CLOUDFLARED_TOKEN_SOURCE=token_get:CF_KEY\n' >> "$mf"
@@ -120,7 +122,7 @@ gw_validate() { # <config>
     core_fail CORE-NET-001 "caddy 二进制不可得（未安装）"
     return $?
   fi
-  caddy validate --config "$cfg" >/dev/null 2>&1
+  caddy validate --config "$cfg" --adapter caddyfile >/dev/null 2>&1
   rc=$?
   if [ "$rc" -ne 0 ]; then
     core_fail DK-CMP-001 "Caddy 配置校验失败: $cfg"
@@ -149,9 +151,11 @@ gw_component_start() { # <component> [config]
       if [ "$rc" -ne 0 ]; then
         return "$rc"
       fi
-      caddy start --config "$cfg" >/dev/null 2>&1
-      rc=$?
-      if [ "$rc" -ne 0 ]; then
+      # 基线全局块 admin off 会禁用 admin API（caddy start/stop 依赖它），
+      # 故用 nohup caddy run 后台化 + 进程名过滤管理（红线合规）
+      nohup caddy run --config "$cfg" --adapter caddyfile >/dev/null 2>&1 &
+      sleep 1
+      if ! pgrep -f 'caddy run' >/dev/null 2>&1; then
         core_fail CORE-NET-001 "caddy 启动失败"
         return $?
       fi
@@ -184,7 +188,7 @@ gw_component_stop() { # <component>
   fi
   case $comp in
     caddy)
-      caddy stop >/dev/null 2>&1 || true
+      pkill -f 'caddy run' 2>/dev/null || true
       core_emit_event INFO core.gateway - "组件已停止: caddy（幂等）"
       printf 'component=caddy\n'
       return 0
