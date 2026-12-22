@@ -1,0 +1,77 @@
+# contracts/backup.yaml
+#
+# backup 契约 —— 功能层（开工顺序步骤 8）：部署根方案配置快照与恢复回环。
+#
+# 规则（违反即返工）：
+#   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
+#   2. 快照布局 / 保留份数 / 备份仓定义引用 contracts/restore.yaml（唯一真源，
+#      本文件不重抄）：布局 <方案ID>/<主机短名>/<YYYYMMDD-HHMMSS>/ + sha256sums.txt；
+#      retention 3；备份仓 zeek-zhao/ai-infra-backup 私有、只走 git 通道。
+#   3. authority: shell，单实现（Q10），无 conformance 节。
+#   4. 坏快照（sha256 校验失败/缺清单/目录不可得）拒绝落位，复用 DEPLOY-BAK-001
+#      （errors.yaml exit 3），不新增码。
+#   5. compose 级 L1/L2 原位还原归 deploy 里程碑（03 §4.2 deploy 行），不在本契约。
+
+contract: backup
+version: 1.0.0
+updated: 2026-12-22
+runtime:
+  shell_target: dash
+  shell_tested_on: [ubuntu:26.04]
+  impl: shell 单实现             # Q10：核心层以外只考权威实现
+
+io_rule:
+  stdout: 数据（snapshot=/files=/latest=/restored= KEY=VALUE）
+  stderr: 人类可读日志与事件（复用 common/core 事件设施）
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+families:
+
+  # ══════════════════════════════════════════════════════
+  # 族：backup —— 快照与恢复
+  # ══════════════════════════════════════════════════════
+  backup:
+    purpose: 部署根该方案全部配置文件的快照（含 sha256 清单）与恢复回环；凭据原值不重随机（restore.yaml L4）
+    authority: shell
+    origin: 新实现（03 §4.2 backup：有实现无需求登记 → 按冻结契约 restore.yaml 落地）
+    consumers: [deploy, restore, backup]
+    functions:
+
+      - name: bak_create
+        status: declared
+        step: 8
+        summary: 创建快照：复制部署根方案目录 → sha256sums.txt → 滚动保留 3 份
+        args:
+          - {name: deploy_root, required: true}
+          - {name: solution, required: true, note: "方案 ID；快照源 = <deploy_root>/<solution>/**"}
+          - {name: backup_root, required: true, note: "--backup-root <目录>：本地快照库根（git 通道由部署流程包装）"}
+        returns:
+          0: 成功；stdout snapshot=<路径> files=<n>；同主机超 3 份自动删最旧
+          1: {error: CORE-FS-001, note: 部署根方案目录不存在或快照复制失败}
+        note: "快照时间戳 YYYYMMDD-HHMMSS；BACKUP_STAMP 环境变量仅测试注入时间戳；sha256sums.txt 由快照目录内相对路径生成，支持含空格路径"
+        consumers: [deploy, restore, backup]
+
+      - name: bak_latest
+        status: declared
+        step: 8
+        summary: 输出该方案该主机最新快照路径
+        args:
+          - {name: solution, required: true}
+          - {name: backup_root, required: true, note: "--backup-root <目录>"}
+        returns:
+          0: 成功；stdout latest=<最新快照路径>（时间戳字典序=时间序）
+          1: 该方案该主机无快照（无语义码，参数/运行错误 exit 1）
+        consumers: [deploy, restore]
+
+      - name: bak_restore
+        status: declared
+        step: 8
+        summary: 快照恢复回环：sha256 全量校验（坏快照拒绝落位）→ cp -a 落位（0600 与凭据原值不重随机）
+        args:
+          - {name: snapshot, required: true, note: "快照目录（本地或备份仓克隆内）"}
+          - {name: target_dir, required: true, note: "落位目标目录（不存在则创建）"}
+        returns:
+          0: 落位完成；stdout restored=<目标> files=<n>；sha256sums.txt 为快照元数据不落位
+          3: {error: DEPLOY-BAK-001, note: 快照目录不可得 / 缺 sha256sums.txt / 校验失败——坏快照拒绝落位（复用登记码 exit 3）}
+        note: "落位用 cp -a：0600 权限与凭据原值 byte 级保留（restore.yaml L4「随机凭据原值不重随机」）；验收=恢复回环 diff -r 全等"
+        consumers: [deploy, restore]

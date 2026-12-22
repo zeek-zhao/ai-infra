@@ -1,0 +1,51 @@
+# contracts/render.yaml
+#
+# render 契约 —— 功能层（开工顺序步骤 8）：模板渲染。
+#
+# 规则（违反即返工）：
+#   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
+#   2. RND-001 为提案新码（errors.yaml 已随本 PR 登记，单列说明）：模板引用了
+#      vars 未提供的变量，既有码（CORE-FS-001=文件不可得、CFG-001=ports schema、
+#      CORE-EVT-001=事件字段缺失）均语义不符；渲染缺变量必须硬失败防止半渲染配置落盘。
+#   3. authority: shell（容器内 entrypoint 渲染场景），单实现（Q10），无 conformance 节。
+#   4. 幂等口径：同输入重复渲染输出 byte 级一致（验收硬指标）。
+
+contract: render
+version: 1.0.0
+updated: 2026-12-22
+runtime:
+  shell_target: dash
+  shell_tested_on: [ubuntu:26.04]
+  impl: shell 单实现             # Q10：核心层以外只考权威实现
+
+io_rule:
+  stdout: 数据（out=<路径>）
+  stderr: 人类可读日志与事件（复用 common/core 事件设施）
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+families:
+
+  # ══════════════════════════════════════════════════════
+  # 族：render —— 模板渲染
+  # ══════════════════════════════════════════════════════
+  render:
+    purpose: "{{VAR}} 模板渲染，同输入 byte 级幂等；Caddy 入口片段模板+变量集联动渲染是核心用例（03 §4.2 render：前作有、新仓丢了）"
+    authority: shell
+    origin: 重写（G-a 拍板：Caddyfile 入口片段模板联动为 render 核心用例）
+    consumers: [deploy, gateway]
+    functions:
+
+      - name: rnd_render
+        status: declared
+        step: 8
+        summary: 模板渲染：{{VAR}} 替换（vars 文件 KEY=VALUE），输出经原子写落盘
+        args:
+          - {name: template_path, required: true}
+          - {name: vars_file, required: true, note: "KEY=VALUE 行；# 注释与空行跳过；KEY 约定 [A-Za-z_][A-Za-z0-9_]*；值可含空格"}
+          - {name: out_path, required: true}
+        returns:
+          0: 成功；out_path 落盘（0644 原子写）；幂等=同输入重复渲染 byte 级一致
+          1: {error: RND-001, note: 渲染变量缺失——模板残留 {{VAR}} 而 vars 未提供（新码提案，备选码均语义不符，见规则 2）}
+          1.1: {error: CORE-FS-001, note: 模板或 vars 文件不存在}
+        note: "值中的 & 与 \\ 已做替换转义；模板约定：值不含 {{VAR}} 形态（不递归展开）；渲染失败不落盘"
+        consumers: [deploy, gateway]
