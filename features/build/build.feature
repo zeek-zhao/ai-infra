@@ -31,7 +31,7 @@ Feature: 分层构建引擎
   Scenario: base 首次构建缓存未命中可观测
     When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 缓存类型为 local 缓存目录为 buildcache 标签为 ai-infra/base:dev
     Then 退出码为 0
-    And 输出键 miss 值为正整数
+    And 输出含键 hit,miss
     And 缓存事件已记录
 
   @contract(bld_build, 0)

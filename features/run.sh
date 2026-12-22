@@ -31,10 +31,10 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy]" >&2
     exit 1
     ;;
 esac
@@ -88,6 +88,16 @@ case " $targets " in
     fi
     # shellcheck source=steps/build.bash
     . "$ROOT/features/steps/build.bash"
+    ;;
+esac
+case " $targets " in
+  *" deploy "*)
+    if [ ! -r "$ROOT/features/steps/deploy.bash" ]; then
+      echo "错误: 缺少 features/steps/deploy.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/deploy.bash
+    . "$ROOT/features/steps/deploy.bash"
     ;;
 esac
 
@@ -145,6 +155,13 @@ load '../steps/volume'"
       extra_load="load '../steps/build'"
       setup_line='setup() { bld_setup; }'
       teardown_line='teardown() { bld_teardown; }'
+      ;;
+    deploy)
+      feat="$ROOT/features/deploy/$t.feature"
+      gen="$ROOT/features/deploy/.gen-$t.bats"
+      extra_load="load '../steps/deploy'"
+      setup_line='setup() { dp_setup; }'
+      teardown_line='teardown() { dp_teardown; }'
       ;;
     *)
       feat="$ROOT/features/core/$t.feature"

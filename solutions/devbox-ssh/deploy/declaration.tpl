@@ -1,0 +1,5 @@
+name={{CONTAINER_NAME}}
+image={{IMAGE_REF}}
+port={{PORT}}
+published={{PUBLISHED}}
+probe={{PROBE}}
