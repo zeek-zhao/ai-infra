@@ -13,7 +13,7 @@
 
 contract: core
 version: 1.0.0
-updated: 2026-12-21
+updated: 2026-12-22
 runtime:
   shell_target: dash            # dash 兼容（支持 local，不支持数组/[[ ]]/进程替换/shopt）
   shell_tested_on: [ubuntu:26.04]   # 单一基底环境：/bin/sh 即 dash；无其他档位；python 验证同基底
@@ -41,9 +41,9 @@ io_rule:
   exit: 由 contracts/errors.yaml 决定，不得自造
 
 api_budget:
-  total_max: 31                 # 五族合计上限，超限必须先删再加
-  families: {evt: 5, report: 5, fs: 5, auth: 5, util: 5, time: 3, version: 2, confirm: 1}
-  # 预算口径：evt 按 log 四壳算 1 个预算；合计 31。
+  total_max: 35                 # 含 lock/env/net 横切新增声明（31→35，待需求方确认，见实现 PR「新增契约声明」节）
+  families: {evt: 5, report: 5, fs: 5, auth: 5, util: 5, time: 3, version: 2, confirm: 1, lock: 2, env: 1, net: 1}
+  # 预算口径：evt 按 log 四壳算 1 个预算；lock/env/net 为步骤 4 横切新增声明。
 
 # ══════════════════════════════════════════════════════════
 # 族：evt —— 事件与日志
@@ -403,6 +403,75 @@ families:
         returns: {0: 用户确认, 64: 非交互需确认, 130: 用户拒绝}
         note: "L3/L4 还原、删卷、删容器、覆盖配置必须走此函数"
         consumers: [deploy, docker]
+
+# ══════════════════════════════════════════════════════════
+# 横切：lock / env / net —— 新增声明，待需求方确认
+#   需求面扩展：三族函数签名与 returns 只消费 contracts/errors.yaml 已登记码
+#   （CORE-LOCK-001 / CORE-ENV-001 / CORE-NET-001），不新增码；
+#   api_budget 随之 31→35（REQ-CORE-001 口径张力，见实现 PR「新增契约声明
+#   待需求方确认」节，由需求方评审定夺）。
+# ══════════════════════════════════════════════════════════
+  lock:
+    purpose: 同名操作互斥（部署/恢复/备份并发防护）；补齐「定义了 exit 6 但无实现」缺口（REQ-CORE-013 缺陷 #6）
+    authority: shell
+    origin: 新增（errors.yaml 已有 CORE-LOCK-001）
+    consumers: [deploy, restore, backup]
+    functions:
+
+      - name: lock_acquire
+        status: declared
+        step: 4
+        summary: 获取命名文件锁（原子 mkdir；持锁信息落锁目录）
+        args: [{name: name, type: str, required: true, note: "操作名，形如 deploy / restore"}]
+        returns:
+          0: 已获取
+          6: {error: CORE-LOCK-001}
+        note: "锁体位于状态目录 locks/<name>；残留锁不自动清理（逃生门：确认无残留进程后删锁目录）"
+        consumers: [deploy, restore, backup]
+
+      - name: lock_release
+        status: declared
+        step: 4
+        summary: 释放命名文件锁（幂等）
+        args: [{name: name, type: str, required: true}]
+        returns: {0: 已释放或本不存在}
+        consumers: [deploy, restore, backup]
+
+  env:
+    purpose: 部署根可用性校验唯一入口（已设置 + 实测可写）
+    authority: shell
+    origin: 新增（errors.yaml 已有 CORE-ENV-001，hint 指向 --deploy-root）
+    consumers: [deploy, preflight]
+    functions:
+
+      - name: env_require
+        status: declared
+        step: 4
+        summary: 校验部署根已设置且可写
+        args: [{name: deploy_root, type: str, required: false, note: "缺省读环境变量 DEPLOY_ROOT"}]
+        returns:
+          0: "部署根可用；data 为 {deploy_root}"
+          1: {error: CORE-ENV-001}
+        note: "可写判定用探针文件实测，不依赖 root 下恒真的 -w"
+        consumers: [deploy, preflight]
+
+  net:
+    purpose: 目标可达性的语义层判定（util_probe_tcp 之上补语义码）
+    authority: shell
+    origin: 新增（errors.yaml 已有 CORE-NET-001）
+    consumers: [deploy, gateway]
+    functions:
+
+      - name: net_check
+        status: declared
+        step: 4
+        summary: 判定 host:port 可达性；不可达为带码失败
+        args: [{name: host, required: true}, {name: port, required: true}, {name: timeout_s, type: int, default: 2}]
+        returns:
+          0: "可达；data 为 {host, port, reachable: true}"
+          1: {error: CORE-NET-001}
+        note: "内部复用 util_probe_tcp；探测超时（CORE-UTIL-002）在本层归并为 CORE-NET-001"
+        consumers: [deploy, gateway]
 
 # ══════════════════════════════════════════════════════════
 # 一致性用例覆盖声明（CI 反查用）
