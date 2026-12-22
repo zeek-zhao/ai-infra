@@ -28,7 +28,7 @@ step_then_缓存事件已记录() {
   printf '%s' "$LAST_STDERR" | grep -q 'HIT=' || fail "事件流应含缓存 HIT 汇总行（stderr: $LAST_STDERR）"
 }
 
-step_then_输出键_digest_以_sha256_开头() {
+step_then_输出键_digest_值以_sha256_开头() {
   local v
   v=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^digest=//p' | head -n 1)
   case $v in

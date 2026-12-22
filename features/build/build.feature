@@ -63,7 +63,7 @@ Feature: 分层构建引擎
 
   @contract(bld_push, 1.1)
   Scenario: tag 纪律违规被拒绝
-    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 标签为 ghcr.io/zeek-zhao/base:latest
+    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 缓存类型为 local 缓存目录为 buildcache-tag 标签为 ghcr.io/zeek-zhao/base:latest
     And 冒烟制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:latest
     And 推送制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:latest 标签为 latest
     Then 退出码为 1
