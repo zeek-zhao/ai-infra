@@ -8,9 +8,9 @@ Feature: 端口唯一真源
   Scenario: 合法真源通过并输出统计
     When 加载端口真源
     Then 退出码为 0
-    And 输出键 schema_version 值为 1
-    And 输出键 entries 值为 8
-    And 输出键 published 值为 7
+    And 输出键 schema_version 值为 2
+    And 输出键 entries 值为 12
+    And 输出键 published 值为 3
 
   @contract(cfg_ports_load, 1)
   Scenario: 缺 schema_version 被拒绝
@@ -34,8 +34,8 @@ Feature: 端口唯一真源
   Scenario: 合法真源无冲突且统计正确
     When 冲突矩阵真源
     Then 退出码为 0
-    And 输出键 entries 值为 8
-    And 输出键 published 值为 7
+    And 输出键 entries 值为 12
+    And 输出键 published 值为 3
     And 输出键 conflicts 值为 0
 
   @contract(cfg_ports_conflicts, 1)

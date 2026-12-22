@@ -1,39 +1,109 @@
-# config/image-registry.yaml —— 基底与制品登记表（唯一事实源）
-schema: image-registry/v1
-updated: 2026-12-21
-registry: ghcr.io/zeek-zhao          # 运行时以 Actions 变量拼装，不写死组织名
-visibility_default: public
+# =============================================================================
+# image-registry.yaml —— 全局登记表 schema v2（需求 v2.0.0 / 图 v9 定稿）
+# 需求导入：docs/global/05-镜像体系需求.md（D1–D31）；交接：docs/global/06-镜像体系交接.md
+# 命名：ghcr.io/zeek-zhao/ai-infra/<节点名>:<tag>；tag 仅 stable / stable-<yyyymmdd>；禁 latest
+# 凭证零入库：一律 CHANGE_ME_* 占位；真值走 Actions secrets / 部署态 0600
+# 推送纪律（D23）：镜像构建推送只经 GitHub Actions；本地/手动推送禁止（push_policy: ci-only）
+# =============================================================================
+schema: image-registry/v2
+updated: 2026-12-23
+registry: ghcr.io/zeek-zhao
+repository: ai-infra
+naming_template: "{{registry}}/{{repository}}/{{name}}:{{tag}}"
+tag_channels: [stable, "stable-<yyyymmdd>"]
+retain: 3
+visibility_default: public        # D22：镜像全公开
+push_policy: ci-only              # D23：只经 GitHub Actions 流水线；本地构建仅测试不入库
+
+credentials:
+  GHCR_PUSH_TOKEN: CHANGE_ME_GHCR_PUSH_TOKEN
+  JENKINS_ADMIN_ID: CHANGE_ME_JENKINS_ADMIN_ID
+  JENKINS_ADMIN_PASSWORD: CHANGE_ME_AUTO
+  LDAP_ADMIN_PASSWORD: CHANGE_ME_AUTO
+  MYSQL_ROOT_PASSWORD: CHANGE_ME_AUTO
+
 bases:
   ubuntu:26.04:
     digest: sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
-    # 步骤 0 实测锁定 2026-12-21（docker pull ubuntu:26.04，宿主 RSZ-ED-SVR147，amd64）
-    software_manifest:
-      os: Ubuntu 26.04.1 LTS
-      codename: resolute
-      arch: amd64
-      sh_to_dash: "/bin/sh -> /usr/bin/dash"
-      builtin_packages: 87
-      builtin_missing: [python3, python3.10, jq, git, curl, wget, tini]
-      builtin_versions:
-        bash: "5.3.9(1)-release"
-        dash: 0.5.12-12ubuntu3
-        locales: [C, C.utf8, POSIX]
-      apt_layer_reference:
-        note: 叠加参考（在基底之上 apt-get install 实测，非基底内置）
-        python3: 3.14.4
-        pyyaml: 6.0.3
-        jq: 1.8.1
-        git: 2.53.0
-        dash: 0.5.12-12ubuntu3   # 基底预装，实测确认未被重装
-      measured_at: 2026-12-21
-      measured_on: RSZ-ED-SVR147
+    note: 2026-12-21 实测锁定（ai-infra）；26.04 下线包实测见 docs/global/nodes/archaeology/03 §7
+    unavailable: [python2, python3-distutils, libncurses5-dev, libncursesw5-dev, iptraf, docker-ce-cli]
+    alternatives: {iptraf: iptraf-ng, docker-ce-cli: docker官方apt仓}
+  magpie-upstream:
+    image: ghcr.io/yetone/magpie
+    digest: sha256:53480f94e20b76c5b86aa40f9fff1b831aa721d20da04313816f2a99d1c0c9ae   # mirror.magpie 参考值，nightly 滚动
+
+# ── 缓存中间层（13，不交付；ci.if_paths 支撑不重编 D4）─────────────────────
+layers:
+  - {name: base,        from: ubuntu:26.04, def: common/base/, software: {dash: 0.5.12, bash: 5.3.9}, env: {PUID: "1000", PGID: "1000", TZ: Asia/Shanghai}}
+  - {name: sources,     from: base,         args: {APT_MIRROR: "", PIP_INDEX_URL: "https://pypi.org/simple", NPM_REGISTRY: "https://registry.npmjs.org", GOPROXY: "https://proxy.golang.org"}, env: {TZ: Asia/Shanghai, LANG: en_US.UTF-8}}
+  - {name: core,        from: sources,      software: {apt_strong: "见 docs/global/nodes/core.md（~45件）", apt_optional_probe: [silversearcher-ag, multitail, ncdu]}}
+  - {name: node,        from: core,         software: {node: "探测最新(D26)", nvm: "探测最新", pnpm: true, yarn: true}}
+  - {name: python,      from: core,         software: {python3: "3.14.4（ai-infra 实测；非蓝本 3.14.3）", quality_tools: "见 docs/global/nodes/python.md"}}
+  - {name: go,          from: core,         software: {go: "最新 stable（探测，D26）"}}
+  - {name: java,        from: core,         software: {jdk: "单 JDK 最新稳定版（探测，D26）", gradle: "探测最新", maven: "探测最新"}}
+  - {name: rust,        from: core,         software: {rustup_profile: minimal}}
+  - {name: cli,         from: core,         software: {omz_plugins: "全经典集", vim: full+vim-plug经典插件, lazyvim: starter模板, yq: "探测最新", hadolint: "探测最新", allure: "探测最新"}}
+  - {name: test,        from: core,         software: {bats: "探测最新", pytest: true, pytest-bdd: true, allure-pytest: true, shellcheck: true}}
+  - {name: debug,       from: core,         software: {debug_tools: "gdb/valgrind/strace/ltrace/clang系 — 见 docs/global/nodes/debug.md"}}
+  - {name: monitor,     from: core,         software: {monitor_tools: "htop/iftop/iotop/atop/nmon/sysstat/ncdu/lsof/psmisc"}}
+  - {name: devbox-base, from: core,         def: layers/devbox-base/, software: {volume_init: ai-infra复用}, template_seeds: [/opt/ai-infra/skel, /opt/ai-infra/seed], preserve: [.zsh_history, .gitconfig, .ssh/, .nvm/, .oh-my-zsh/custom/, .vim/, lazyvim数据]}
+
+# ── 交付镜像（7；from 链按 D19/D28 修订）─────────────────────────────────
 artifacts:
-  - {name: base,            from: ubuntu:26.04,    def: common/base/,                 tags: [stable, stable-<yyyymmdd>], retain: 3}
-  - {name: gateway,         from: base,            def: solutions/gateway/,           tags: [stable, stable-<yyyymmdd>], retain: 3, note: Caddy+tailscaled+easytier+cloudflared+vpn+homepage，组件默认全关}
-  - {name: deploy-kit,      from: base,            def: solutions/deploy-kit/,        tags: [stable, stable-<yyyymmdd>], retain: 3, note: 单一套件装全部}
-  - {name: devbox-ssh,      from: base,            def: solutions/devbox-ssh/,        tags: [stable, stable-<yyyymmdd>], retain: 3, note: 精简版仅 SSH}
-  - {name: devbox-ssh-plus, from: devbox-ssh,      def: solutions/devbox-ssh-plus/,   tags: [stable, stable-<yyyymmdd>], retain: 3, note: +ttyd 7681 +FileBrowser 8081/8082}
-  - {name: devbox-dsh,      from: devbox-ssh-plus, def: solutions/devbox-dsh/,        tags: [stable, stable-<yyyymmdd>], retain: 3}
-  - {name: magpie-gw,       from: upstream,        def: solutions/magpie-gw/,         tags: [stable, stable-<yyyymmdd>], retain: 3, note: 唯一上游镜像例外，不叠 base}
-  - {name: mcp-gw,          from: base,            def: solutions/mcp-gw/,            tags: [stable, stable-<yyyymmdd>], retain: 3}
-cache_rule: 缓存走 <artifact>-cache:buildkit 独立引用，不占业务 tag
+  - name: devbox-ssh            # 精简版（D28）
+    from: [devbox-base, node, python, go, cli, monitor]   # 组合叠加
+    ports: {ssh: {container: 22, host: 8888, published: true, note: 常驻直映射✅}, ttyd: {container: 7681, host: null, via: gateway}, filebrowser: {container: [8081, 8082], host: null, via: gateway}, dev: {container: 3000, host: null, note: dev 服务预留}}
+    volumes: {home_dev: /home/dev, work: {mount: /work, type: bind, host_default: pwd, host_configurable: true, note: D25 用户数据 bind mount 宿主↔容器同路径权限一致}}
+  - name: devbox-ssh-plus       # 大而全版（D28：= 精简 + debug）
+    from: devbox-ssh
+    ports: {note: 无新增端口}
+  - name: devbox-dsh            # ⚠️ D19/D27：FROM devbox-ssh（精简）且无 VPN 端口
+    from: devbox-ssh
+    ports: {dsh面板: {container: 8080, host: null, via: gateway}}
+    note: 无 VPN（10000/10001 已删，D27）
+  - name: gateway               # 唯一宿主出口
+    from: base
+    ports:
+      https: {container: 8000, host: 8000, published: true, mode: 局域网直连默认, configurable: true, tunnel_mode: {port: 443, host: 0}}
+      vpn: {container: 9999, host: 9999, published: true, mode: 局域网直连默认, configurable: true, tunnel_mode: {port: standard, host: 0}}
+    components: {caddy: "探测最新", tailscale: "探测最新", xray: {version: "探测最新", default: true}, singbox: {version: "探测最新", default: false, note: 可选切换（D21 双装）}, cloudflared: "探测最新", easytier: "探测最新", homepage: {enabled_default: true, note: 进网关即 homepage（D20）}, 其他默认关: true}
+  - name: mcp-gw
+    from: base
+    ports: {mcp: {container: 8888, host: null, via: gateway}}
+    software: {supergateway: "探测最新", gerrit-mcp-server: "探测最新", mcp-atlassian: "探测最新", github-mcp-server: "探测最新", jenkins-mcp-server: "探测最新"}
+  - name: magpie-gw
+    from: base                  # 自建候选：官方镜像保不住数据才启用（W9 实测）
+    ports: {api: {container: 3425, host: null, via: gateway, note: D29 需求方指定}, panel: {container: 3430, host: null, via: gateway}}
+  - name: deploy-kit
+    from: base                  # D19：base + docker CLI（官方 apt 仓）
+    ports: {note: 交互式无端口}
+
+# ── mirror ×18（stub Dockerfile FROM+LABEL；nightly 02:20 UTC；只放仓不开发使用侧 D10/D31）──
+mirrors:
+  schedule: "20 2 * * *"        # W8
+  workflow: .github/workflows/mirror-sync.yml
+  homepage_note: 已移入 gateway（D17/D20），独立 mirror 撤销
+  items:
+    - {name: mirror.jenkins,            source: docker.io/jenkins/jenkins:lts-jdk21}
+    - {name: mirror.jenkinsfile-runner, source: docker.io/jenkins/jenkinsfile-runner:<W2>}
+    - {name: mirror.caddy,              source: docker.io/library/caddy:2.10.0}
+    - {name: mirror.gerrit,             source: docker.io/gerritcodereview/gerrit:3.12.2}
+    - {name: mirror.jira,               source: docker.io/haxqer/jira:10.7.3, note: 第三方镜像，GHCR 可见性待斟酌}
+    - {name: mirror.confluence,         source: docker.io/haxqer/confluence:9.5.3}
+    - {name: mirror.ldap,               source: docker.io/osixia/openldap:<W2>}
+    - {name: mirror.ldapadmin,          source: docker.io/osixia/phpldapadmin:<W2>}
+    - {name: mirror.nexus3,             source: docker.io/sonatype/nexus3:3.86.2-alpine}
+    - {name: mirror.mysql,              source: docker.io/library/mysql:8.0}
+    - {name: mirror.nginx,              source: docker.io/library/nginx:<W2>}
+    - {name: mirror.tomcat,             source: docker.io/library/tomcat:11.0}
+    - {name: mirror.opengrok,           source: docker.io/opengrok/docker:1.14.0}
+    - {name: mirror.portainer,          source: docker.io/portainer/portainer-ce:lts}
+    - {name: mirror.cgit,               source: docker.io/emarcs/nginx-cgit:<W2>}
+    - {name: mirror.gitweb,             source: docker.io/fraoustin/gitweb:1.23}
+    - {name: mirror.dnsmasq,            source: docker.io/jpillora/dnsmasq:<W2>}
+    - {name: mirror.magpie,             source: ghcr.io/yetone/magpie:<滚动digest>}
+  rules: [首跑实测digest回写本表, digest不变幂等跳过, retain3适用, homepage已移入gateway撤销, 镜像同步体系白名单放行（D31，AGENTS硬约束9例外）]
+
+prune:
+  rule: 每tag通道保留最新3个stable-<yyyymmdd>，stable滚动（D3）
+  job: 发布成功后按名称/标签过滤删除（清理红线：禁无过滤全量删；本地/手动推送禁止 D23）

@@ -25,8 +25,11 @@ except ImportError:  # pragma: no cover
     sys.exit(1)
 
 REQUIRED_FIELDS = ("solution", "service", "port", "protocol", "published", "loopback")
+# schema v2（需求 v2.0.0 D29）：host_port=宿主发布端口；host null=不经宿主（gateway 反代/隧道 0 映射）
+# published: true 时 host_port 必为 1-65535 整数（校验器强制）
+OPTIONAL_INT_FIELDS = ("host_port",)
 PROTOCOLS = ("tcp", "udp")
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 SRC = "core.config"
 
@@ -76,6 +79,16 @@ def load_doc(path):
             flag_v = entry.get(flag)
             if flag_v is not None and not isinstance(flag_v, bool):
                 violations.append({"type": "field_type", "detail": "第 %d 条目 %s 非布尔: %r" % (i, flag, flag_v)})
+        for field in OPTIONAL_INT_FIELDS:
+            hv = entry.get(field)
+            if hv is None:
+                continue
+            if isinstance(hv, bool) or not isinstance(hv, int):
+                violations.append({"type": "field_type", "detail": "第 %d 条目 %s 非整数: %r" % (i, field, hv)})
+            elif not 1 <= hv <= 65535:
+                violations.append({"type": "field_type", "detail": "第 %d 条目 %s 越界: %r" % (i, field, hv)})
+        if entry.get("published") is True and entry.get("host_port") is None:
+            violations.append({"type": "field_missing", "detail": "第 %d 条目 published=true 缺 host_port（schema v2 强制）" % i})
     return doc, violations
 
 
@@ -126,8 +139,14 @@ def cfg_ports_conflicts(argv):
         for port in sorted(by_port):
             group = by_port[port]
             if len(group) > 1:
-                names = "|".join("%s/%s" % (g["solution"], g["service"]) for g in group)
-                rows.append(("duplicate_port", str(port), names))
+                # 运行冲突判定（schema v2）：同方案栈（共享 netns）或任一 published
+                # （宿主端口域）才算冲突；跨方案栈 host null 容器端口不计（netns 隔离，
+                # 例：gateway homepage 3000 与 devbox-ssh dev 3000——需求 v2.0.0 有意并存）
+                same_stack = len(set(g.get("solution") for g in group)) < len(group)
+                any_pub = any(g.get("published") is True for g in group)
+                if same_stack or any_pub:
+                    names = "|".join("%s/%s" % (g["solution"], g["service"]) for g in group)
+                    rows.append(("duplicate_port", str(port), names))
             pub = [g for g in group if g.get("published") is True]
             if len(pub) > 1:
                 names = "|".join("%s/%s" % (g["solution"], g["service"]) for g in pub)
