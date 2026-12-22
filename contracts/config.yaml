@@ -1,0 +1,67 @@
+# contracts/config.yaml
+#
+# config 契约 —— 功能层（开工顺序步骤 7）：ports.yaml 端口唯一真源。
+#
+# 规则（违反即返工）：
+#   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
+#   2. CFG-001 为需求方提案新码（errors.yaml 已随本 PR 登记，单列说明）：
+#      既有码无「配置 schema 校验失败」语义（DK-CMP-001 为 compose 专用），
+#      schema 拒绝需要机器可读码供 deploy/CI 聚合判断。
+#   3. authority: python（03 §5.3：config 属宿主/套件侧），单实现（Q10），
+#      无 conformance 节。
+#   4. 通用 YAML 读写 API（注释保留写回）不在本步：注释保留需 ruamel 类依赖，
+#      配置变更主通道是渲染链（步骤 8）——此边界已单列 PR 待确认节。
+#   5. cfg_ports_conflicts 的「有冲突 exit 1」是检查结果（供 CI 门禁），
+#      非 docker/运行错误，无语义码（同 util_probe_tcp 不通、util_retry 耗尽先例）。
+
+contract: config
+version: 1.0.0
+updated: 2026-12-22
+runtime:
+  python_min: "3.10"
+  python_deps: [pyyaml]           # PyYAML 6.0.3 已实测（config/image-registry.yaml 叠加参考）
+  impl: python 单实现             # Q10：核心层以外只考权威实现
+
+io_rule:
+  stdout: 数据（KEY=VALUE 统计与冲突矩阵行）
+  stderr: 人类可读日志与事件（复用 common/core 事件设施）
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+settings:
+  schema_version: 1               # ports.yaml 唯一真源 schema 版本
+  entry_fields: [solution, service, port, protocol, published, loopback]   # 条目必填字段（note 可选）
+  protocols: [tcp, udp]
+
+families:
+
+  # ══════════════════════════════════════════════════════
+  # 族：ports —— 端口唯一真源
+  # ══════════════════════════════════════════════════════
+  ports:
+    purpose: ports.yaml schema 校验（机器可读字段完备性，修缺陷 #2「备注不可读」）与冲突矩阵（同号双源、loopback/published 撞车，修缺陷 #1/#3）
+    authority: python
+    origin: 重写（03 §4.2 config、§6 缺陷 #1/#2/#3）
+    consumers: [render, deploy, verify]
+    functions:
+
+      - name: cfg_ports_load
+        status: declared
+        step: 7
+        summary: 解析 ports.yaml 并做 schema 校验（schema_version 必填；条目必填字段与类型）
+        args: [{name: path, required: true}]
+        returns:
+          0: 成功；stdout 数据 schema_version=<n> entries=<n> published=<n>
+          1: {error: CFG-001, note: schema 校验失败（缺 schema_version / 条目缺必填字段 / 类型或取值非法），违规明细入事件流}
+        note: "条目必填字段 = solution/service/port/protocol/published/loopback（note 可选）；port 为 1-65535 整数；protocol ∈ tcp/udp；published/loopback 为布尔——字段机器可读，不再依赖中文备注（修缺陷 #2）"
+        consumers: [cfg_ports_conflicts, render, deploy, verify]
+
+      - name: cfg_ports_conflicts
+        status: declared
+        step: 7
+        summary: 冲突矩阵与统计：同号多服务、同号双 published、loopback+published 同 true、schema 违规清单；exit 0/1 供 CI 门禁
+        args: [{name: path, required: true}]
+        returns:
+          0: 无冲突；stdout 统计 entries=<n> published=<n> conflicts=0
+          1: 有冲突或 schema 失败；stdout 先统计后矩阵行 conflict=<类型> port=<端口> detail=<明细>（检查结果非错误，无语义码）
+        note: "矩阵类型：duplicate_port（同端口多条目，含 published:false——缺陷 #1 的 8082 双源形态）、published_duplicate（同端口多条目且均 published）、loopback_published（单条目 loopback 与 published 同 true）、schema（load 的违规清单）"
+        consumers: [deploy, verify]

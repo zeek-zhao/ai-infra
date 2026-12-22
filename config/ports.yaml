@@ -1,0 +1,66 @@
+# config/ports.yaml —— 端口唯一真源（机器可读首版）
+#
+# 规则：
+#   - 本文件是全部方案端口的唯一事实源；新增/变更端口只改这里，禁止散落定义。
+#   - schema 见 contracts/config.yaml：schema_version 必填；条目必填
+#     solution/service/port/protocol/published/loopback（note 可选，仅供人读）。
+#   - 字段机器可读——「默认不发布」等语义一律走 published 字段，不写中文备注（修缺陷 #2）。
+#   - 校验与冲突矩阵：python3 common/config/ports.py cfg_ports_load|cfg_ports_conflicts <本文件>。
+schema_version: 1
+ports:
+  - solution: gateway
+    service: homepage
+    port: 3000
+    protocol: tcp
+    published: true
+    loopback: false
+    note: 导航首页（gateway）
+  - solution: devbox-ssh
+    service: sshd
+    port: 2222
+    protocol: tcp
+    published: false
+    loopback: false
+    note: SSH 管理入口；仅容器网络内访问，不发布宿主
+  - solution: devbox-ssh-plus
+    service: ttyd
+    port: 7681
+    protocol: tcp
+    published: true
+    loopback: false
+    note: Web 终端
+  - solution: devbox-ssh-plus
+    service: filebrowser-data
+    port: 8081
+    protocol: tcp
+    published: true
+    loopback: false
+    note: FileBrowser 数据视图（可写）
+  - solution: devbox-ssh-plus
+    service: filebrowser-system
+    port: 8082
+    protocol: tcp
+    published: true
+    loopback: false
+    note: FileBrowser 系统视图（只读）；单源定死 8082，消除「Caddy ask」双源歧义（修缺陷 #1）
+  - solution: magpie-gw
+    service: api
+    port: 8000
+    protocol: tcp
+    published: true
+    loopback: false
+    note: magpie API
+  - solution: magpie-gw
+    service: panel
+    port: 3430
+    protocol: tcp
+    published: true
+    loopback: false
+    note: magpie 面板
+  - solution: mcp-gw
+    service: mcp
+    port: 8888
+    protocol: tcp
+    published: true
+    loopback: false
+    note: MCP 网关

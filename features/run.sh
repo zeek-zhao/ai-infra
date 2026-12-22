@@ -31,15 +31,15 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume init" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init config" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config]" >&2
     exit 1
     ;;
 esac
 
-# docker / volume 组步骤按需加载（cli/volume/init 目标，含 all）
+# docker / volume / config 组步骤按需加载（cli/volume/init/config 目标，含 all）
 case " $targets " in
   *" cli "*|*" volume "*|*" init "*)
     if [ ! -r "$ROOT/features/steps/docker.bash" ]; then
@@ -58,6 +58,16 @@ case " $targets " in
     fi
     # shellcheck source=steps/volume.bash
     . "$ROOT/features/steps/volume.bash"
+    ;;
+esac
+case " $targets " in
+  *" config "*)
+    if [ ! -r "$ROOT/features/steps/config.bash" ]; then
+      echo "错误: 缺少 features/steps/config.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/config.bash
+    . "$ROOT/features/steps/config.bash"
     ;;
 esac
 
@@ -87,6 +97,13 @@ for t in $targets; do
 load '../steps/volume'"
       setup_line='setup() { volume_setup; }'
       teardown_line='teardown() { volume_teardown; }'
+      ;;
+    config)
+      feat="$ROOT/features/config/$t.feature"
+      gen="$ROOT/features/config/.gen-$t.bats"
+      extra_load="load '../steps/config'"
+      setup_line='setup() { config_setup; }'
+      teardown_line='teardown() { config_teardown; }'
       ;;
     *)
       feat="$ROOT/features/core/$t.feature"
