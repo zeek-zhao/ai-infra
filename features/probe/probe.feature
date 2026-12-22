@@ -14,7 +14,7 @@ Feature: version-probe 版本探测与回写
     When 探测版本 离线
     Then 退出码为 0
     And 报告行含组件 caddy 状态 CHANGED
-    And 报告行含组件 go 状态 CHANGED
+    And 报告行含 go 状态 CHANGED
 
   @contract(pr_probe_report, 0)
   Scenario: 报告行四段结构（组件/上游/现值/状态）
@@ -30,7 +30,7 @@ Feature: version-probe 版本探测与回写
     And 登记表已回写 node
     When 再次探测版本 离线 回写
     Then 退出码为 0
-    And 报告行含组件 node 状态 UNCHANGED
+    And 报告行含 node 状态 UNCHANGED
     And 两次回写零 diff
 
   @contract(pr_probe_digest, 0)

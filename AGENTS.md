@@ -21,7 +21,7 @@
 | `features/` | BDD 场景（实现期建立） |
 | `common/base/` | 基底镜像唯一定义 |
 | `solutions/<方案ID>/` | 7 方案 |
-| `scripts/` | 自检与 CI 辅助（实现期建立） |
+| `scripts/` | 自检与 CI 辅助：`scripts/version-probe`（组件版本/浮动 tag digest 探测与登记表回写，D26/W2；`scripts/version-probe.d/fixtures/` 离线夹具） |
 | `.github/workflows/` | CI（镜像构建推送唯一通道，D23） |
 
 ## 3 编排与并行

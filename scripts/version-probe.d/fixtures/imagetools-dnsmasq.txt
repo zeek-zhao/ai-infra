@@ -1,0 +1,3 @@
+Name:      docker.io/library/dnsmasq:stable
+Digest:    sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+MediaType: application/vnd.docker.distribution.manifest.list.v2+json

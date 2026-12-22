@@ -1,0 +1,3 @@
+Name:      docker.io/library/portainer:stable
+Digest:    sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+MediaType: application/vnd.docker.distribution.manifest.list.v2+json
