@@ -5,10 +5,11 @@ Feature: 快照与恢复回环
   恢复 cp -a 保 0600 与凭据原值（restore.yaml L4「随机凭据原值不重随机」）
 
   @contract(bak_create, 0)
-  Scenario: 快照创建含 sha256 清单与原相对结构
+  Scenario: 快照创建含 sha256 与权限清单及原相对结构
     When 创建快照
     Then 退出码为 0
     And 快照含文件 sha256sums.txt
+    And 快照含文件 modes.txt
     And 快照含文件 app.conf
     And 快照含文件 conf/main.yaml
 

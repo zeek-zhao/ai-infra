@@ -150,7 +150,7 @@ step_then_最新快照含() {
 }
 
 step_then_目标与快照全等() {
-  diff -r --exclude=sha256sums.txt "$BACKUP_SNAP" "$CORE_STATE_DIR/fixtures/target" \
+  diff -r --exclude=sha256sums.txt --exclude=modes.txt "$BACKUP_SNAP" "$CORE_STATE_DIR/fixtures/target" \
     || fail "恢复后目标与快照不一致"
 }
 

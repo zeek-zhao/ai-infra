@@ -48,7 +48,7 @@ families:
         returns:
           0: 成功；stdout snapshot=<路径> files=<n>；同主机超 3 份自动删最旧
           1: {error: CORE-FS-001, note: 部署根方案目录不存在或快照复制失败}
-        note: "快照时间戳 YYYYMMDD-HHMMSS；BACKUP_STAMP 环境变量仅测试注入时间戳；sha256sums.txt 由快照目录内相对路径生成，支持含空格路径"
+        note: "快照时间戳 YYYYMMDD-HHMMSS；BACKUP_STAMP 环境变量仅测试注入时间戳；sha256sums.txt 与 modes.txt（权限清单）由快照目录内相对路径生成，支持含空格路径；modes.txt 动机：git 通道只保留可执行位，0600 凭据经推送/克隆后由 restore 按清单收敛权限"
         consumers: [deploy, restore, backup]
 
       - name: bak_latest
@@ -71,7 +71,7 @@ families:
           - {name: snapshot, required: true, note: "快照目录（本地或备份仓克隆内）"}
           - {name: target_dir, required: true, note: "落位目标目录（不存在则创建）"}
         returns:
-          0: 落位完成；stdout restored=<目标> files=<n>；sha256sums.txt 为快照元数据不落位
+          0: 落位完成；stdout restored=<目标> files=<n>；sha256sums.txt 与 modes.txt 为快照元数据不落位，落位后按 modes.txt 收敛权限（0600 经 git 通道不丢失）
           3: {error: DEPLOY-BAK-001, note: 快照目录不可得 / 缺 sha256sums.txt / 校验失败——坏快照拒绝落位（复用登记码 exit 3）}
         note: "落位用 cp -a：0600 权限与凭据原值 byte 级保留（restore.yaml L4「随机凭据原值不重随机」）；验收=恢复回环 diff -r 全等"
         consumers: [deploy, restore]

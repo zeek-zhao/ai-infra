@@ -61,12 +61,21 @@ bak_create() { # <deploy_root> <solution> --backup-root DIR
     core_fail CORE-FS-001 "快照复制失败: $root/$sol → $snap"
     return $?
   fi
-  # sha256 清单：快照目录内相对路径逐行生成（支持含空格路径）
-  (cd "$snap" && find . -type f ! -name sha256sums.txt | LC_ALL=C sort \
+  # sha256 清单 + 权限清单：快照目录内相对路径逐行生成（支持含空格路径）。
+  # modes.txt 的动机：git 通道只保留可执行位——0600 凭据经推送/克隆后会变 0644，
+  # restore 依据 modes.txt 落位后重新收敛权限（restore.yaml L4「0600 与凭据原值」）。
+  (cd "$snap" && find . -type f ! -name sha256sums.txt ! -name modes.txt | LC_ALL=C sort \
     | while IFS= read -r f; do sha256sum "$f"; done > "$snap/sha256sums.txt")
   rc=$?
   if [ "$rc" -ne 0 ] || [ ! -f "$snap/sha256sums.txt" ]; then
     core_fail CORE-FS-001 "sha256 清单生成失败: $snap"
+    return $?
+  fi
+  (cd "$snap" && find . -type f ! -name sha256sums.txt ! -name modes.txt -printf '%m %P\n' \
+    | LC_ALL=C sort -k 2 > "$snap/modes.txt")
+  rc=$?
+  if [ "$rc" -ne 0 ] || [ ! -f "$snap/modes.txt" ]; then
+    core_fail CORE-FS-001 "权限清单生成失败: $snap"
     return $?
   fi
   # 滚动保留 3（restore.yaml retention）：同方案同主机，删最旧
@@ -81,7 +90,7 @@ bak_create() { # <deploy_root> <solution> --backup-root DIR
     done
   fi
   local files
-  files=$(find "$snap" -type f ! -name sha256sums.txt | grep -c . || true)
+  files=$(find "$snap" -type f ! -name sha256sums.txt ! -name modes.txt | grep -c . || true)
   core_emit_event INFO core.backup - "快照已创建: $snap（files=$files）"
   printf 'snapshot=%s\nfiles=%s\n' "$snap" "$files"
   return 0
@@ -142,7 +151,14 @@ bak_restore() { # <snapshot> <target_dir>
     core_fail CORE-FS-001 "快照落位失败: $snap → $target"
     return $?
   fi
-  rm -f -- "$target/sha256sums.txt"
+  rm -f -- "$target/sha256sums.txt" "$target/modes.txt"
+  # 依据 modes.txt 收敛权限（git 通道不保留 0600，落位后按清单重新 chmod）
+  if [ -f "$snap/modes.txt" ]; then
+    while read -r mode rel; do
+      [ -n "$rel" ] || continue
+      chmod -- "$mode" "$target/$rel"
+    done < "$snap/modes.txt"
+  fi
   local files
   files=$(find "$target" -type f | grep -c . || true)
   core_emit_event INFO core.backup - "恢复落位完成: $target（files=$files，凭据原值不重随机）"
