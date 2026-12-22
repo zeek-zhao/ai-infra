@@ -1,5 +1,0 @@
-── 运行场景组: mirror（IMPL=sh）──
-1..3
-ok 1 mirror::18 份 stub 在位且结构合规
-ok 2 mirror::workflow 关键段在位
-ok 3 mirror::登记表 mirrors 18 件对齐
