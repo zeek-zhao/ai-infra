@@ -31,10 +31,10 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe nodes delivery" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|nodes|delivery) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe nodes delivery mirror" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|nodes|delivery|mirror) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|nodes|delivery]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|nodes|delivery|mirror]" >&2
     exit 1
     ;;
 esac
@@ -108,6 +108,16 @@ case " $targets " in
     fi
     # shellcheck source=steps/delivery.bash
     . "$ROOT/features/steps/delivery.bash"
+    ;;
+esac
+case " $targets " in
+  *" mirror "*)
+    if [ ! -r "$ROOT/features/steps/mirror.bash" ]; then
+      echo "错误: 缺少 features/steps/mirror.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/mirror.bash
+    . "$ROOT/features/steps/mirror.bash"
     ;;
 esac
 case " $targets " in
@@ -200,6 +210,13 @@ load '../steps/volume'"
       feat="$ROOT/features/delivery/$t.feature"
       gen="$ROOT/features/delivery/.gen-$t.bats"
       extra_load="load '../steps/delivery'"
+      setup_line='setup() { core_setup; }'
+      teardown_line='teardown() { core_teardown; }'
+      ;;
+    mirror)
+      feat="$ROOT/features/mirror/$t.feature"
+      gen="$ROOT/features/mirror/.gen-$t.bats"
+      extra_load="load '../steps/mirror'"
       setup_line='setup() { core_setup; }'
       teardown_line='teardown() { core_teardown; }'
       ;;
