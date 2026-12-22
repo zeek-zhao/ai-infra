@@ -31,10 +31,10 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build]" >&2
     exit 1
     ;;
 esac
@@ -78,6 +78,16 @@ case " $targets " in
     fi
     # shellcheck source=steps/render-backup.bash
     . "$ROOT/features/steps/render-backup.bash"
+    ;;
+esac
+case " $targets " in
+  *" build "*)
+    if [ ! -r "$ROOT/features/steps/build.bash" ]; then
+      echo "错误: 缺少 features/steps/build.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/build.bash
+    . "$ROOT/features/steps/build.bash"
     ;;
 esac
 
@@ -128,6 +138,13 @@ load '../steps/volume'"
       extra_load="load '../steps/render-backup'"
       setup_line='setup() { rb_setup; }'
       teardown_line='teardown() { rb_teardown; }'
+      ;;
+    build)
+      feat="$ROOT/features/build/$t.feature"
+      gen="$ROOT/features/build/.gen-$t.bats"
+      extra_load="load '../steps/build'"
+      setup_line='setup() { bld_setup; }'
+      teardown_line='teardown() { bld_teardown; }'
       ;;
     *)
       feat="$ROOT/features/core/$t.feature"
