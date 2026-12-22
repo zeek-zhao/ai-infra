@@ -1,0 +1,111 @@
+# contracts/gateway.yaml
+#
+# gateway 契约 —— 功能层（开工顺序步骤 11，收官）：组件化网关与入口联动渲染。
+#
+# 规则（违反即返工）：
+#   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
+#   2. 错误码复用 errors.yaml（CORE-NET-001/DK-CMP-001/CORE-FS-001 等）——零新增码。
+#   3. authority: shell，单实现（Q10），无 conformance 节。
+#   4. 组件安装源清单（全部官方上游直连、禁 mirror；版本为建议值待需求方核定）：
+#      caddy       ← 官方 GitHub release 固定版本二进制
+#      tailscale   ← 官方 pkgs.tailscale.com stable apt 仓库
+#      easytier    ← 官方 GitHub release 固定版本二进制
+#      cloudflared ← 官方 GitHub release 固定版本二进制
+#      sing-box    ← 官方 GitHub release 固定版本二进制（vpn 形态②上游选型提案，需求方定夺）
+#   5. homepage 形态提案：gateway compose 栈双容器（gateway 主容器 + gethomepage
+#      官方镜像独立容器），卡片数据 services.yaml 由 gateway 路由渲染同源生成。
+
+contract: gateway
+version: 1.0.0
+updated: 2026-12-22
+runtime:
+  shell_target: dash
+  shell_tested_on: [ubuntu:26.04]
+  impl: shell 单实现             # Q10：核心层以外只考权威实现
+
+io_rule:
+  stdout: 数据（entries=/out=/services_out=/component= KEY=VALUE）
+  stderr: 人类可读日志与事件（复用 common/core 事件设施）
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+settings:
+  caddy_version: "2.10.0"         # 建议值，待需求方核定
+  tailscale_version: "1.84.3"     # 建议值，待需求方核定
+  easytier_version: "2.4.0"       # 建议值，待需求方核定
+  cloudflared_version: "2025.6.1" # 建议值，待需求方核定
+  singbox_version: "1.12.0"       # vpn 形态②上游选型提案，待需求方定夺
+  homepage_image: "ghcr.io/gethomepage/homepage:latest"  # 形态提案，待需求方核定
+
+families:
+
+  # ══════════════════════════════════════════════════════
+  # 族：render —— 入口联动渲染（启用集 → Caddy 配置 + 组件清单 + homepage services）
+  # ══════════════════════════════════════════════════════
+  render:
+    purpose: 问卷启用集联动渲染：全关默认=纯局域网 Caddy 基线；启用组件即拼装对应入口片段；homepage 同源生成 services.yaml（G-a 核心）
+    authority: shell
+    origin: 新增（G-a：Caddy 入口片段模板联动为 render 核心用例的 gateway 落地）
+    consumers: [gw_component_start, deploy, user]
+    functions:
+
+      - name: gw_render_entries
+        status: declared
+        step: 11
+        summary: 按启用集拼装 Caddy 入口配置（幂等）+ 组件启动清单（凭据经 token_get 引用）+ homepage services.yaml
+        args:
+          - {name: config, required: true, note: "启用集 KEY=VALUE：GATEWAY_HOMEPAGE/GATEWAY_TAILSCALE/GATEWAY_EASYTIER/GATEWAY_CLOUDFLARED/GATEWAY_VPN(exit-node|upstream)/SITE_DOMAIN/VPN_UPSTREAM"}
+          - {name: out, required: true, note: "Caddy 配置输出路径"}
+          - {name: services_out, required: false, note: "--services-out <路径>：homepage services.yaml（启用 homepage 时生成）"}
+          - {name: components_out, required: false, note: "--components-out <路径>：组件启动清单（凭据以 token_get:<名> 引用，零明文）"}
+        returns:
+          0: 成功；渲染幂等（同输入 byte 级一致）；输出含各启用组件 BEGIN/END 片段标记
+          1: {error: CORE-FS-001, note: 启用集文件不可读或输出目录不可写}
+          1.1: {error: DK-CMP-001, note: GATEWAY_VPN 值非法（仅 exit-node|upstream）}
+        note: "凭据零明文：authkey/token 只以 token_get 引用形式（token_get:<凭据名>）写入组件清单，不落明文；
+               片段标记 =「# BEGIN <组件>」/「# END <组件>」；全关默认输出纯局域网 Caddy 基线配置"
+        consumers: [gw_component_start, deploy, user]
+
+      - name: gw_validate
+        status: declared
+        step: 11
+        summary: caddy validate 校验渲染产物（镜像内或宿主 caddy 二进制）
+        args:
+          - {name: config, required: true}
+        returns:
+          0: 配置有效
+          1: {error: DK-CMP-001, note: Caddy 配置校验失败（复用 compose 渲染校验码语义）}
+          1.1: {error: CORE-NET-001, note: caddy 二进制不可得（复用网络不可达码语义，待需求方认可）}
+        consumers: [deploy, user]
+
+  # ══════════════════════════════════════════════════════
+  # 族：component —— 组件进程生命周期（进程级）
+  # ══════════════════════════════════════════════════════
+  component:
+    purpose: 组件进程级 start/stop（caddy 直接支持；tailscale/easytier/cloudflared/sing-box 真实联机认证留部署时凭据启用）
+    authority: shell
+    origin: 新增（组件开关验收：启用即联动渲染 Caddy 入口）
+    consumers: [deploy, user]
+    functions:
+
+      - name: gw_component_start
+        status: declared
+        step: 11
+        summary: 启动组件进程（caddy：validate 前置 + 后台运行；凭据经 token_get，零明文）
+        args:
+          - {name: component, required: true, note: "caddy | tailscale | easytier | cloudflared | sing-box"}
+          - {name: config, required: true, note: "渲染产物路径（caddy 用）或组件启动声明"}
+        returns:
+          0: 组件进程已启动
+          1: {error: CORE-NET-001, note: 组件二进制不可得或不支持}
+        consumers: [deploy, user]
+
+      - name: gw_component_stop
+        status: declared
+        step: 11
+        summary: 停止组件进程（按组件名；幂等）
+        args:
+          - {name: component, required: true}
+        returns:
+          0: 组件进程已停止（或本不在运行，幂等）
+          1: {error: CORE-NET-001, note: 组件二进制不可得或不支持}
+        consumers: [deploy, user]
