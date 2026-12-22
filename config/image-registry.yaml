@@ -34,19 +34,19 @@ bases:
 
 # ── 缓存中间层（13，不交付；ci.if_paths 支撑不重编 D4）─────────────────────
 layers:
-  - {name: base,        from: ubuntu:26.04, def: common/base/, software: {dash: 0.5.12, bash: 5.3.9}, env: {PUID: "1000", PGID: "1000", TZ: Asia/Shanghai}}
+  - {name: base,        from: ubuntu:26.04, def: docker/Dockerfile.base, software: {dash: 0.5.12, bash: 5.3.9}, env: {PUID: "1000", PGID: "1000", TZ: Asia/Shanghai}}
   - {name: sources,     from: base,         args: {APT_MIRROR: "", PIP_INDEX_URL: "https://pypi.org/simple", NPM_REGISTRY: "https://registry.npmjs.org", GOPROXY: "https://proxy.golang.org"}, env: {TZ: Asia/Shanghai, LANG: en_US.UTF-8}}
-  - {name: core,        from: sources,      software: {apt_strong: "见 docs/global/nodes/core.md（~45件）", apt_optional_probe: [silversearcher-ag, multitail, ncdu]}}
-  - {name: node,        from: core,         software: {node: "探测最新(D26)", nvm: "探测最新", pnpm: true, yarn: true}}
-  - {name: python,      from: core,         software: {python3: "3.14.4（ai-infra 实测；非蓝本 3.14.3）", quality_tools: "见 docs/global/nodes/python.md"}}
-  - {name: go,          from: core,         software: {go: "最新 stable（探测，D26）"}}
-  - {name: java,        from: core,         software: {jdk: "单 JDK 最新稳定版（探测，D26）", gradle: "探测最新", maven: "探测最新"}}
-  - {name: rust,        from: core,         software: {rustup_profile: minimal}}
-  - {name: cli,         from: core,         software: {omz_plugins: "全经典集", vim: full+vim-plug经典插件, lazyvim: starter模板, yq: "探测最新", hadolint: "探测最新", allure: "探测最新"}}
-  - {name: test,        from: core,         software: {bats: "探测最新", pytest: true, pytest-bdd: true, allure-pytest: true, shellcheck: true}}
-  - {name: debug,       from: core,         software: {debug_tools: "gdb/valgrind/strace/ltrace/clang系 — 见 docs/global/nodes/debug.md"}}
-  - {name: monitor,     from: core,         software: {monitor_tools: "htop/iftop/iotop/atop/nmon/sysstat/ncdu/lsof/psmisc"}}
-  - {name: devbox-base, from: core,         def: layers/devbox-base/, software: {volume_init: ai-infra复用}, template_seeds: [/opt/ai-infra/skel, /opt/ai-infra/seed], preserve: [.zsh_history, .gitconfig, .ssh/, .nvm/, .oh-my-zsh/custom/, .vim/, lazyvim数据]}
+  - {name: core,        from: sources,      def: docker/Dockerfile.core,          software: {apt_strong: "见 docs/global/nodes/core.md（~45件已装全）"}, note: 单 RUN 合层+no-install-recommends+清 man/docs}
+  - {name: node,        from: core,         def: docker/Dockerfile.node,          software: {node: "v24.11.0 (Jod LTS，probe 实测 D26)", nvm: "v0.40.3", pnpm: corepack, yarn: corepack}, note: SHASUMS256 强制校验}
+  - {name: python,      from: core,         def: docker/Dockerfile.python,        software: {python3: "3.14.4（apt 实测；venv 优先）", quality_tools: "pytest/pytest-bdd/black/ruff/mypy/isort"}}
+  - {name: go,          from: core,         def: docker/Dockerfile.go,            software: {go: "1.27.5（probe 实测 stable，D26）"}, note: tgz 直装+sha256 校验}
+  - {name: java,        from: core,         def: docker/Dockerfile.java,          software: {jdk: "单 JDK 最新稳定（构建期 apt 探测 25 否则 21，headless，D26）", gradle: "9.2.0(ARG)", maven: "3.9.12(ARG)"}}
+  - {name: rust,        from: core,         def: docker/Dockerfile.rust,          software: {rustup_profile: minimal, rustc: "1.92.0（probe 实测）"}}
+  - {name: cli,         from: core,         def: docker/Dockerfile.cli,           software: {omz_plugins: "全经典集", vim: full+vim-plug经典插件, lazyvim: starter模板, yq: "v4.55.1（probe 实测）", hadolint: "v2.17.0（probe 实测）", allure: "不装——无 GitHub release 且需 node/java 运行时；随 java 层/部署期提供（待需求方核定）"}, note: 模板 skel=docker/cli/skel}
+  - {name: test,        from: core,         def: docker/Dockerfile.test,          software: {bats: "v1.11.1（上游 clone；偏离 nodes/test.md：apt bats 缺 fail()）", pytest系: 随python层, bats: "v1.11.1（上游 clone；偏离 nodes/test.md：apt bats 缺 fail()）", shellcheck: true}}
+  - {name: debug,       from: core,         def: docker/Dockerfile.debug,         software: {debug_tools: "gdb/valgrind/strace/ltrace/clang系"}}
+  - {name: monitor,     from: core,         def: docker/Dockerfile.monitor,       software: {monitor_tools: "htop/iftop/iotop/atop/nmon/sysstat/ncdu/lsof/psmisc"}}
+  - {name: devbox-base, from: core,         def: docker/Dockerfile.devbox-base,   software: {volume_init: ai-infra复用（vi_plan/vi_apply）, gosu: "1.17(apt)"}, template_seeds: [/opt/ai-infra/skel, /opt/ai-infra/lazyvim-starter], preserve: [.zsh_history, .gitconfig, .ssh/, .nvm/, .oh-my-zsh/custom/, .vim/, lazyvim数据], note: skel 模板来自 cli 层（docker/cli/skel）；FROM core（上游 cli 模板经 COPY 共享）}
 
 # ── 交付镜像（7；from 链按 D19/D28 修订）─────────────────────────────────
 artifacts:

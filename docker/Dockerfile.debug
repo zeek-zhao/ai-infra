@@ -1,0 +1,11 @@
+# docker/Dockerfile.debug —— 调试层（nodes/debug.md）
+FROM ai-infra/core:stable
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      gdb valgrind strace ltrace lsof binutils \
+      clang clangd clang-format llvm \
+    && rm -rf /var/lib/apt/lists/*
+
+# 冒烟自检
+RUN gdb --version | head -1 && valgrind --version && strace --version | head -1

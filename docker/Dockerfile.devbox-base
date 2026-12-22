@@ -1,0 +1,25 @@
+# docker/Dockerfile.devbox-base —— devbox 基座（模板种子 + volume-init 计划式 + entrypoint + 双卷）
+FROM ai-infra/core:stable
+
+ARG GOSU_VERSION=1.17
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends gosu \
+    && rm -rf /var/lib/apt/lists/* \
+    && gosu nobody true
+
+# 模板种子（来自 cli 层模板：omz 定制/vim/LazyVim；volume-init 首启按 preserve 计划铺入）
+COPY docker/cli/skel /opt/ai-infra/skel
+COPY docker/devbox-base/preserve.txt /opt/ai-infra/preserve.txt
+COPY common/volume-init /usr/lib/ai-infra/volume-init
+COPY docker/devbox-base/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/lib/ai-infra/volume-init/init.sh
+
+ENV PUID=1000 PGID=1000
+
+VOLUME ["/home/dev", "/work"]
+
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+
+# 版本自检冒烟
+RUN gosu nobody true && bash --version | head -1

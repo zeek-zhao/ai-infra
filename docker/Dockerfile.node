@@ -1,0 +1,26 @@
+# docker/Dockerfile.node —— Node.js 层（D26：NODE 24 LTS probe 实测 v24.11.0 Jod；SHASUMS 强制校验）
+FROM ai-infra/core:stable
+
+ARG NODE_VERSION=v24.11.0
+ARG NODE_ARCH=linux-x64
+
+RUN curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/node-${NODE_VERSION}-${NODE_ARCH}.tar.xz" -o /tmp/node-${NODE_VERSION}-${NODE_ARCH}.tar.xz \
+    && curl -fsSL "https://nodejs.org/dist/${NODE_VERSION}/SHASUMS256.txt" -o /tmp/SHASUMS256.txt \
+    && cd /tmp && grep "node-${NODE_VERSION}-${NODE_ARCH}.tar.xz" SHASUMS256.txt | sha256sum -c - \
+    && mkdir -p /usr/local/lib/nodejs \
+    && tar -xJf /tmp/node-${NODE_VERSION}-${NODE_ARCH}.tar.xz -C /usr/local/lib/nodejs \
+    && ln -sf /usr/local/lib/nodejs/node-${NODE_VERSION}-${NODE_ARCH}/bin/node /usr/local/bin/node \
+    && ln -sf /usr/local/lib/nodejs/node-${NODE_VERSION}-${NODE_ARCH}/bin/npm /usr/local/bin/npm \
+    && ln -sf /usr/local/lib/nodejs/node-${NODE_VERSION}-${NODE_ARCH}/bin/npx /usr/local/bin/npx \
+    && rm -f /tmp/node-${NODE_VERSION}-${NODE_ARCH}.tar.xz /tmp/SHASUMS256.txt
+
+# nvm（模板化安装到 /opt，用户 HOME 由 volume-init 按模板铺）
+ENV NVM_VERSION=v0.40.3
+RUN git clone --depth 1 --branch ${NVM_VERSION} https://github.com/nvm-sh/nvm.git /opt/ai-infra/nvm \
+    && rm -rf /opt/ai-infra/nvm/.git
+
+# pnpm / yarn（corepack 随 node 分发）
+RUN corepack enable || npm install -g corepack
+
+# 冒烟自检
+RUN node --version && npm --version

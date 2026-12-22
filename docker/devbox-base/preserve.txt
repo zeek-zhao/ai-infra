@@ -1,0 +1,8 @@
+.zsh_history
+.gitconfig
+.ssh/
+.nvm/
+.oh-my-zsh/custom/
+.vim/
+.lazy/
+.local/share/lazyvim/

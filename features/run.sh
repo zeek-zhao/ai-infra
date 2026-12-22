@@ -31,10 +31,10 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe nodes" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|nodes) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|nodes]" >&2
     exit 1
     ;;
 esac
@@ -88,6 +88,16 @@ case " $targets " in
     fi
     # shellcheck source=steps/probe.bash
     . "$ROOT/features/steps/probe.bash"
+    ;;
+esac
+case " $targets " in
+  *" nodes "*)
+    if [ ! -r "$ROOT/features/steps/layers.bash" ]; then
+      echo "错误: 缺少 features/steps/layers.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/layers.bash
+    . "$ROOT/features/steps/layers.bash"
     ;;
 esac
 case " $targets " in
@@ -166,6 +176,13 @@ load '../steps/volume'"
       feat="$ROOT/features/probe/$t.feature"
       gen="$ROOT/features/probe/.gen-$t.bats"
       extra_load="load '../steps/probe'"
+      setup_line='setup() { core_setup; }'
+      teardown_line='teardown() { core_teardown; }'
+      ;;
+    nodes)
+      feat="$ROOT/features/nodes/$t.feature"
+      gen="$ROOT/features/nodes/.gen-$t.bats"
+      extra_load="load '../steps/layers'"
       setup_line='setup() { core_setup; }'
       teardown_line='teardown() { core_teardown; }'
       ;;

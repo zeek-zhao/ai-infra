@@ -1,0 +1,19 @@
+# docker/Dockerfile.core —— 系统工具层（~45 件一次装全；需求 D12/D15；nodes/core.md 权威）
+# FROM sources（登记制品；层间本地 tag 引用——manifest digest 锁定随 CI 阶段 F 首推完成）
+FROM ai-infra/sources:stable
+
+# 全体系唯一系统包面：单 RUN 合层 + --no-install-recommends + 清 man/docs/locale 清单
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      build-essential git curl wget openssh-server sshpass jq ripgrep fzf tmux \
+      zsh procps net-tools iproute2 rsync file unzip zip xz-utils tini \
+      ca-certificates less tree lsof psmisc acl attr dos2unix xxd \
+      bash-completion man-db cmake pkg-config libssl-dev zlib1g-dev \
+      libffi-dev libncurses-dev iputils-ping dnsutils netcat-openbsd \
+      traceroute bzip2 p7zip-full lz4 pigz sqlite3 \
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/share/man /usr/share/doc \
+    && find /usr/share/locale -mindepth 1 -maxdepth 1 ! -name 'en_US' -exec rm -rf {} + 2>/dev/null || true
+
+# 冒烟自检（版本命令结构）
+RUN git --version && jq --version && tmux -V

@@ -1,0 +1,10 @@
+# docker/Dockerfile.monitor —— 监控层（9 件）
+FROM ai-infra/core:stable
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      htop iftop iotop atop nmon sysstat ncdu lsof psmisc \
+    && rm -rf /var/lib/apt/lists/*
+
+# 冒烟自检
+RUN htop --version | head -1 && iostat -V | head -1 && ncdu --version | head -1

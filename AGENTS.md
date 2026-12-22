@@ -36,7 +36,7 @@
 1. **密钥零入库**：真实凭证不入代码、样例、文档、镜像层、日志、提交说明；样例只允许 `CHANGE_ME_*` 或 `<...>` 占位；样例区 `docs/global/secret-examples/`。
 2. **清理红线**：容器/网络/卷清理命令必须按名称或标签过滤，严禁无过滤全量删除。
 3. **诚实性**：未实际执行不得写「已通过 / 已验证」，结论必须来自真实命令输出。
-4. **公共能力唯一实现**：base 层内容只允许出现在 `common/base/`；方案 `FROM` 只能引用 base 或 `image-registry.yaml` 登记的下游制品。
+4. **公共能力唯一实现**：全部 Dockerfile 集中顶层 `docker/`（`Dockerfile.<节点名>`，D24/D28），构建上下文=仓库根；共享库唯一实现放 `common/`（COPY 用仓根路径）；部署期文件留 `solutions/<方案ID>/deploy/`；方案 `FROM` 只能引用 base 或 `image-registry.yaml` 登记的下游制品。
 5. **基底实测前不写 FROM**：`ubuntu:26.04` digest 经开工步骤 0 实测锁定 `image-registry.yaml` 后，才允许任何 Dockerfile 引用。
 6. **需求先行**：`git tag req-frozen/*` 打上之前不启动实现开发。
 7. **配置唯一源 + 随机生成**：每方案一个配置事实源；可随机凭据部署时自动生成落 0600；部署态配置不入库。

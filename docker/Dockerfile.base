@@ -25,3 +25,6 @@ RUN apt-get update \
 COPY common/core /usr/lib/ai-infra/core
 
 ENTRYPOINT ["/bin/sh", "-c"]
+
+# 版本自检冒烟
+RUN bash --version | head -1 && dash -c "echo dash-ok"

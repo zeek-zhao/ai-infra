@@ -1,0 +1,22 @@
+# docker/Dockerfile.python —— Python 层（apt 3.14.x 实测 3.14.4；venv 优先；质量工具集 nodes/python.md）
+FROM ai-infra/core:stable
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends \
+      python3 python3-venv python3-pip python3-dev \
+      python3-pytest python3-pytest-bdd \
+      black mypy isort \
+    && rm -rf /var/lib/apt/lists/*
+
+# ruff（26.04 仓无包）→ venv 内 pip 安装（venv 优先语义）
+RUN python3 -m venv /opt/ai-infra/venv \
+    && /opt/ai-infra/venv/bin/pip install --no-cache-dir ruff \
+    && ln -sf /opt/ai-infra/venv/bin/ruff /usr/local/bin/ruff \
+    && python3 --version && python3 -m pytest --version 2>&1 | head -1
+
+# venv 优先（PEP 668 外部管理环境；项目 venv 由用户/方案建立）
+ENV PIP_BREAK_SYSTEM_PACKAGES=0 \
+    PIP_INDEX_URL="https://pypi.org/simple"
+
+# 冒烟自检
+RUN python3 --version && pip3 --version

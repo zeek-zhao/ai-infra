@@ -1,0 +1,11 @@
+" ai-infra vim 模板（经典配置 + vim-plug）
+set nocompatible
+filetype plugin indent on
+syntax on
+set number ruler backspace=2 history=1000 undofile
+call plug#begin('~/.vim/plugged')
+Plug 'tpope/vim-sensible'
+Plug 'tpope/vim-fugitive'
+Plug 'preservim/nerdtree'
+Plug 'itchyny/lightline.vim'
+call plug#end()

@@ -17,7 +17,7 @@ Feature: 分层构建引擎
 
   @contract(bld_build, 1.1)
   Scenario: 缓存引用命中业务 tag 被拒绝
-    When 构建制品 制品为 base Dockerfile 为 common/base/Dockerfile 缓存引用为 base
+    When 构建制品 制品为 base Dockerfile 为 docker/Dockerfile.base 缓存引用为 base
     Then 退出码为 1
     And 语义码为 DK-BLD-002
 
@@ -29,21 +29,21 @@ Feature: 分层构建引擎
 
   @contract(bld_build, 0)
   Scenario: base 首次构建缓存未命中可观测
-    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 缓存类型为 local 缓存目录为 buildcache 标签为 ai-infra/base:dev
+    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 docker/Dockerfile.base 缓存类型为 local 缓存目录为 buildcache 标签为 ai-infra/base:dev
     Then 退出码为 0
     And 输出含键 hit,miss
     And 缓存事件已记录
 
   @contract(bld_build, 0)
   Scenario: base 二次构建缓存 HIT 可观测
-    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 缓存类型为 local 缓存目录为 buildcache 标签为 ai-infra/base:dev
+    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 docker/Dockerfile.base 缓存类型为 local 缓存目录为 buildcache 标签为 ai-infra/base:dev
     Then 退出码为 0
     And 输出键 hit 值为正整数
     And 缓存事件已记录
 
   @contract(bld_smoke, 0)
   Scenario: 冒烟通过写校验凭证
-    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 缓存类型为 local 缓存目录为 buildcache 标签为 ai-infra/base:dev
+    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 docker/Dockerfile.base 缓存类型为 local 缓存目录为 buildcache 标签为 ai-infra/base:dev
     And 冒烟制品 制品为 base 镜像为 ai-infra/base:dev
     Then 退出码为 0
     And 输出键 smoke_cred 值非空
@@ -63,7 +63,7 @@ Feature: 分层构建引擎
 
   @contract(bld_push, 1.1)
   Scenario: tag 纪律违规被拒绝
-    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 缓存类型为 local 缓存目录为 buildcache-tag 标签为 ghcr.io/zeek-zhao/base:latest
+    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 docker/Dockerfile.base 缓存类型为 local 缓存目录为 buildcache-tag 标签为 ghcr.io/zeek-zhao/base:latest
     And 冒烟制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:latest
     And 推送制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:latest 标签为 latest
     Then 退出码为 1
@@ -72,7 +72,7 @@ Feature: 分层构建引擎
   @contract(bld_push, 0)
   Scenario: 冒烟通过后真实推送 ghcr stable（含缓存独立引用）
     Given 已登录 ghcr
-    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 common/base/Dockerfile 标签为 ghcr.io/zeek-zhao/base:stable
+    When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 docker/Dockerfile.base 标签为 ghcr.io/zeek-zhao/base:stable
     And 冒烟制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:stable
     And 推送制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:stable 标签为 stable
     Then 退出码为 0
