@@ -1,0 +1,152 @@
+# features/steps/deploy.bash —— 部署套件步骤（依赖 steps/core.bash 已加载）
+#
+# 被测入口：common/deploy/cli.sh（python 编排 + shell 入口）。
+# 环境要求：docker.sock（真实拉起 devbox 容器于宿主 daemon）、ghcr 登录
+# （devbox 镜像 FROM 私有 base）。teardown 按容器名过滤清理（红线合规）。
+
+DP_CONTAINER="devbox-ssh-e2e"
+DP_LISTEN_PID=""
+
+dp_setup() {
+  core_setup
+  local fx="$CORE_STATE_DIR/fixtures"
+  mkdir -p "$fx"
+  printf '%s\n' \
+    'SOLUTION=devbox-ssh' \
+    'CONTAINER_NAME=devbox-ssh-e2e' \
+    'IMAGE_REF=ai-infra/devbox-ssh:e2e' \
+    'PORT=2222' \
+    'PUBLISHED=false' \
+    'PROBE=bash -c "(exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null"' \
+    > "$fx/devbox-ssh.env"
+  cat > "$fx/devbox-ssh-fail.env" <<'EOF'
+SOLUTION=devbox-ssh
+CONTAINER_NAME=devbox-ssh-e2e
+IMAGE_REF=ai-infra/devbox-ssh:e2e
+PORT=2222
+PUBLISHED=false
+PROBE=false
+EOF
+  : > "$fx/missing.env"
+  DP_LISTEN_PID=""
+}
+
+dp_teardown() {
+  if [ -n "${DP_LISTEN_PID:-}" ]; then kill "$DP_LISTEN_PID" 2>/dev/null || true; fi
+  docker rm -f "$DP_CONTAINER" >/dev/null 2>&1 || true
+  core_teardown
+}
+
+dp_call() { # <fn> [args...]
+  local f=$1; shift
+  local -a pre=(env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8)
+  if [ -n "${payload_file:-}" ]; then :; fi
+  if [ -n "${redir:-}" ]; then :; fi
+  run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/deploy/cli.sh" "$f" "$@"
+  core_record "$f"
+}
+
+# ── Given ────────────────────────────────────────────────────────
+step_given_已登录_ghcr() {
+  if [ ! -r /secrets/token ]; then
+    fail "凭据文件不可读（需挂载 /home/jenkins/.zeek/.secrets:/secrets:ro）"
+  fi
+  local tok
+  tok=$(grep '^GH_TOKEN:' /secrets/token | awk '{print $2}' | tr -d '"')
+  [ -n "$tok" ] || fail "凭据文件缺 GH_TOKEN"
+  printf '%s' "$tok" | docker login ghcr.io -u zeek-zhao --password-stdin >/dev/null 2>&1 \
+    || fail "ghcr 登录失败"
+}
+
+step_given_devbox_镜像已构建() {
+  docker build -q -t ai-infra/devbox-ssh:e2e "$CORE_ROOT/solutions/devbox-ssh" >/dev/null \
+    || fail "devbox 镜像构建失败"
+}
+
+step_given_部署答案文件已就绪() {
+  # 部署答案文件已就绪 [探针为 永假]
+  local src="$CORE_STATE_DIR/fixtures/devbox-ssh.env"
+  [ "${2:-}" = 永假 ] && src="$CORE_STATE_DIR/fixtures/devbox-ssh-fail.env"
+  cp "$src" "$CORE_STATE_DIR/fixtures/answers.env"
+}
+
+step_given_端口已被占用() {
+  # 端口已被占用 端口为 N（python3 监听 127.0.0.1:N）
+  local port="$2"
+  python3 -c "import socket,time
+s = socket.socket()
+s.bind(('127.0.0.1', $port))
+s.listen(5)
+time.sleep(600)" &
+  DP_LISTEN_PID=$!
+  local i=0
+  while [ "$i" -lt 50 ]; do
+    python3 -c "import socket
+s = socket.socket()
+try:
+    s.connect(('127.0.0.1', $port))
+    exit(0)
+except OSError:
+    exit(1)" && break
+    sleep 0.2
+    i=$((i + 1))
+  done
+  [ "$i" -lt 50 ] || fail "端口 $port 监听未就绪"
+}
+
+# ── When ─────────────────────────────────────────────────────────
+step_when_执行部署() {
+  # 部署根为 D [配置为 F] [跳过预检]
+  local root="$CORE_STATE_DIR/deploy-root" config="" skip=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      部署根为) root=$2; shift 2 ;;
+      配置为)   config=$2; shift 2 ;;
+      跳过预检) skip=1; shift ;;
+      *)        shift ;;
+    esac
+  done
+  mkdir -p "$root"
+  local -a args=(deploy_suite_run --deploy-root "$root")
+  if [ -n "$config" ]; then args+=(--config "$CORE_STATE_DIR/fixtures/$config"); fi
+  [ "$skip" = 1 ] && args+=(--skip-preflight)
+  d_call "${args[@]}"
+}
+
+step_when_再次执行部署() {
+  step_when_执行部署 "$@"
+}
+
+# ── Then ─────────────────────────────────────────────────────────
+step_then_容器在跑() {
+  # 容器在跑 容器名 <name>
+  local st
+  st=$(docker inspect -f '{{.State.Running}}' "$2" 2>/dev/null) \
+    || fail "容器不存在: $2"
+  [ "$st" = true ] || fail "容器未在运行: $2（$st）"
+}
+
+step_then_容器不存在() {
+  if docker inspect "$2" >/dev/null 2>&1; then
+    fail "容器应已移除: $2"
+  fi
+}
+
+step_then_探针响应() {
+  # 探针响应 端口为 N（容器内 TCP 探测）
+  docker exec "$DP_CONTAINER" bash -c 'exec 3<>/dev/tcp/127.0.0.1/2222' >/dev/null 2>&1 \
+    || fail "容器内 2222 探测失败"
+}
+
+step_then_报告三份落部署根() {
+  local d="$CORE_STATE_DIR/deploy-root" f
+  for f in report.yaml report.json report.md; do
+    [ -s "$d/$f" ] || fail "报告缺失或为空: $d/$f"
+  done
+}
+
+step_then_回滚快照存在() {
+  local n
+  n=$(find "$CORE_STATE_DIR/deploy-root/backups" -mindepth 3 -maxdepth 3 -type d 2>/dev/null | grep -c . || true)
+  [ "$n" -ge 1 ] || fail "回滚快照应存在（deploy-root/backups/<方案>/<主机>/<时间戳>）"
+}

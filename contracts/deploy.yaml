@@ -1,0 +1,65 @@
+# contracts/deploy.yaml
+#
+# deploy 契约 —— 功能层整合里程碑（开工顺序步骤 10）：部署套件编排。
+#
+# 规则（违反即返工）：
+#   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
+#   2. 编排者原则：一切能力复用既有模块（preflight/render/config/backup/docker/core rpt），
+#      禁止重复实现（03 §4.1 分层判据）。
+#   3. authority: python（套件侧编排，03 §5.3）+ shell 入口（cli.sh 启动器）；
+#      单实现（Q10），无 conformance 节。
+#   4. 错误码全部复用 errors.yaml DEPLOY-*（CFG-001/PF-001/VER-001/VER-002/USR-001）
+#      与 DK-CLI-002——零新增码。
+#   5. answers 文件格式 KEY=VALUE（首版字段见 deploy_suite_run note）；
+#      非交互默认值：deploy_root=~/ai-infra、solution=devbox-ssh、image=
+#      ghcr.io/zeek-zhao/devbox-ssh:stable、port=2222（config/ports.yaml 真源）、
+#      published=false、probe=bash TCP 探测。
+
+contract: deploy
+version: 1.0.0
+updated: 2026-12-22
+runtime:
+  python_min: "3.10"
+  impl: python 编排 + shell 入口（cli.sh 启动器；Q10：单实现）
+
+io_rule:
+  stdout: 编排进度数据行（answers=/snapshot=/container= 等）
+  stderr: 人类可读日志与事件（复用 common/core 事件设施）
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+families:
+
+  # ══════════════════════════════════════════════════════
+  # 族：suite —— 部署套件编排
+  # ══════════════════════════════════════════════════════
+  suite:
+    purpose: 离线拉起一个方案：配置定位 → 预检 → 渲染 → 拉起 → 自检（失败回滚）→ 报告三份落部署根
+    authority: python
+    origin: 新增（03 §4.2 deploy 行、§8 步骤 10 整合里程碑）
+    consumers: [user]
+    functions:
+
+      - name: deploy_suite_run
+        status: declared
+        step: 10
+        summary: 六步编排：配置定位 → preflight → 渲染（幂等复验）→ 拉起 → 自检（失败回滚）→ 报告
+        args:
+          - {name: config, required: false, note: "--config <answers 文件 KEY=VALUE>；提供但不可读→CFG-001"}
+          - {name: deploy_root, required: false, note: "--deploy-root <目录>；缺省 ~/ai-infra"}
+          - {name: solution, required: false, note: "--solution <方案ID>；缺省 devbox-ssh"}
+          - {name: image, required: false, note: "--image <ref>；缺省 ghcr.io/zeek-zhao/devbox-ssh:stable"}
+          - {name: port, required: false, note: "--port <n>；缺省 2222（config/ports.yaml 真源）"}
+          - {name: skip_preflight, type: bool, default: false, note: "--skip-preflight"}
+        returns:
+          0: 部署成功（容器在跑、探针 PASS、报告三份落部署根、verdict=PASSED）
+          2: {error: DEPLOY-CFG-001, note: 配置来源全部落空（显式 --config 不可读，或声明渲染失败）}
+          1: {error: DEPLOY-PF-001, note: preflight 存在阻断项（--skip-preflight 可跳）}
+          4: {error: DEPLOY-VER-001, note: 自检失败→停容器+pre-restore 快照回滚成功}
+          5: {error: DEPLOY-VER-002, note: 自检失败且回滚亦失败}
+          130: {error: DEPLOY-USR-001, note: SIGINT 用户中止（尽力回滚后退出）}
+          1: {error: DK-CLI-002, note: 拉起/探测 docker 命令失败（经 dk_cli 透传）}
+        note: "渲染幂等复验=编排内同一声明渲染两遍逐字节比对（同一计划函数，承缺陷 #4 语义）；
+               回滚快照由 bak_create/bak_restore（pre-restore 快照，restore.yaml 布局）；
+               报告经 core rpt_init/rpt_item/rpt_finish/rpt_write 三份落 <deploy_root>/；
+               自检探针=部署声明 probe 字段（方案自带，devbox-ssh 为 2222 TCP 探测）"
+        consumers: [user]

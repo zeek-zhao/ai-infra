@@ -1,0 +1,5 @@
+#!/bin/sh
+# devbox-ssh sshd 初始化（构建期兜底 + 运行期可复用）
+set -eu
+mkdir -p /run/sshd
+[ -f /etc/ssh/ssh_host_rsa_key ] || ssh-keygen -A
