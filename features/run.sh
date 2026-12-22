@@ -2,8 +2,8 @@
 # features/run.sh —— BDD 场景运行器（bats 驱动）
 #
 # 用法:
-#   ./features/run.sh all              # 全部场景
-#   ./features/run.sh evt|report|fs|util
+#   ./features/run.sh all              # 全部场景（core + docker）
+#   ./features/run.sh evt|report|fs|util|auth|confirm|lock|env|net|cli|volume
 #
 # 环境变量:
 #   IMPL=sh|py    被测实现（默认 sh；py 为镜像实现）
@@ -31,11 +31,23 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume]" >&2
     exit 1
+    ;;
+esac
+
+# docker 组步骤按需加载（cli/volume 目标，含 all）
+case " $targets " in
+  *" cli "*|*" volume "*)
+    if [ ! -r "$ROOT/features/steps/docker.bash" ]; then
+      echo "错误: 缺少 features/steps/docker.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/docker.bash
+    . "$ROOT/features/steps/docker.bash"
     ;;
 esac
 
@@ -50,21 +62,36 @@ trap cleanup EXIT
 
 rc=0
 for t in $targets; do
-  feat="$ROOT/features/core/$t.feature"
+  case $t in
+    cli|volume)
+      feat="$ROOT/features/docker/$t.feature"
+      gen="$ROOT/features/docker/.gen-$t.bats"
+      setup_line='setup() { docker_setup; }'
+      teardown_line='teardown() { docker_teardown; }'
+      ;;
+    *)
+      feat="$ROOT/features/core/$t.feature"
+      gen="$ROOT/features/core/.gen-$t.bats"
+      setup_line='setup() { core_setup; }'
+      teardown_line='teardown() { core_teardown; }'
+      ;;
+  esac
   if [ ! -f "$feat" ]; then
     echo "错误: 场景文件不存在: $feat" >&2
     exit 1
   fi
-  gen="$ROOT/features/core/.gen-$t.bats"
   gen_files="$gen_files $gen"
+  extra_load=""
+  case $t in cli|volume) extra_load="load '../steps/docker'" ;; esac
   {
-    gherkin_scenarios "$t" "$feat" | awk '
+    gherkin_scenarios "$t" "$feat" | awk -v setup_line="$setup_line" -v teardown_line="$teardown_line" -v extra_load="$extra_load" '
       BEGIN {
         print "load \x27../steps/core\x27"
+        if (extra_load != "") print extra_load
         print "bats_require_minimum_version 1.5.0"
         print ""
-        print "setup() { core_setup; }"
-        print "teardown() { core_teardown; }"
+        print setup_line
+        print teardown_line
       }
       /^===/ {
         if (name != "") print "}"

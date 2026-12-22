@@ -250,7 +250,11 @@ codes:
   - code: DK-VOL-003
     exit: 1
     message: 卷缺少本项目标签
-    hint: 按 docs/规范/docker命名规范.md 补 ai-docker.* 标签
+    hint: 按 docs/global/04-文档规范.md 的命名约定补 ai-infra.* 标签
+  - code: DK-RM-001
+    exit: 1
+    message: 清理闸门拒绝：缺少强制过滤条件
+    hint: dk_rm 必须携带 name= 或 label= 过滤，严禁无过滤删除
   - code: DK-NET-001
     exit: 1
     message: 网络名冲突或属性不符
