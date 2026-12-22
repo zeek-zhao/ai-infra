@@ -15,8 +15,13 @@ rb_setup() {
   RB_HOST=$(hostname -s)
   local base="$CORE_STATE_DIR/fixtures"
   mkdir -p "$base/tpl" "$base/deploy/devbox-ssh/conf"
-  # render 夹具：Caddy 入口片段
-  printf '%s\n' '{{SITE}} {' $'\t'tls internal $'\t'reverse_proxy 127.0.0.1:{{PORT}} '}' > "$base/tpl/caddy.caddy"
+  # render 夹具：Caddy 入口片段（逐行写，避免 printf 多参逐行打印拆行）
+  {
+    printf '%s\n' '{{SITE}} {'
+    printf '\ttls internal\n'
+    printf '\treverse_proxy 127.0.0.1:{{PORT}}\n'
+    printf '%s\n' '}'
+  } > "$base/tpl/caddy.caddy"
   printf 'SITE=home.example.test\nPORT=3000\n' > "$base/tpl/vars.env"
   printf 'PORT=3000\n' > "$base/tpl/missing.env"
   # backup 夹具：0600 凭据假值（无害样例串）+ 子目录
