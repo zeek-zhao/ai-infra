@@ -27,21 +27,19 @@ PORT=2222
 PUBLISHED=false
 PROBE=false
 EOF
-  : > "$fx/missing.env"
   DP_LISTEN_PID=""
 }
 
 dp_teardown() {
+  echo "$CORE_STATE_DIR" > /tmp/last-state.txt
   if [ -n "${DP_LISTEN_PID:-}" ]; then kill "$DP_LISTEN_PID" 2>/dev/null || true; fi
   docker rm -f "$DP_CONTAINER" >/dev/null 2>&1 || true
   core_teardown
 }
 
-dp_call() { # <fn> [args...]
+d_call() { # <fn> [args...]
   local f=$1; shift
   local -a pre=(env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8)
-  if [ -n "${payload_file:-}" ]; then :; fi
-  if [ -n "${redir:-}" ]; then :; fi
   run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/deploy/cli.sh" "$f" "$@"
   core_record "$f"
 }
@@ -96,11 +94,11 @@ except OSError:
 
 # ── When ─────────────────────────────────────────────────────────
 step_when_执行部署() {
-  # 部署根为 D [配置为 F] [跳过预检]
+  # 部署根为 <相对名> [配置为 F] [跳过预检]（相对名拼接 CORE_STATE_DIR）
   local root="$CORE_STATE_DIR/deploy-root" config="" skip=0
   while [ $# -gt 0 ]; do
     case $1 in
-      部署根为) root=$2; shift 2 ;;
+      部署根为) root="$CORE_STATE_DIR/$2"; shift 2 ;;
       配置为)   config=$2; shift 2 ;;
       跳过预检) skip=1; shift ;;
       *)        shift ;;

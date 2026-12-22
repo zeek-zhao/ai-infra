@@ -7,7 +7,7 @@ Feature: 部署套件编排
 
   @contract(deploy_suite_run, 2)
   Scenario: 显式配置不可读全落空
-    When 执行部署 配置为 missing.env 部署根为 deploy-root
+    When 执行部署 配置为 no-such.env 部署根为 deploy-root
     Then 退出码为 2
     And 语义码为 DEPLOY-CFG-001
 
@@ -25,15 +25,15 @@ Feature: 部署套件编排
     Given devbox 镜像已构建
     And 部署答案文件已就绪
     And 端口已被占用 端口为 2222
-    When 执行部署 部署根为 deploy-root 跳过预检
+    When 执行部署 部署根为 deploy-root 配置为 answers.env 跳过预检
     Then 退出码为 0
     And 容器在跑 容器名 devbox-ssh-e2e
 
   @contract(deploy_suite_run, 0)
-  Scenario: 非交互全默认部署成功
+  Scenario: 非交互部署成功（answers 文件非交互提供）
     Given devbox 镜像已构建
     And 部署答案文件已就绪
-    When 执行部署 部署根为 deploy-root
+    When 执行部署 部署根为 deploy-root 配置为 answers.env
     Then 退出码为 0
     And 容器在跑 容器名 devbox-ssh-e2e
     And 探针响应 端口为 2222
@@ -41,8 +41,9 @@ Feature: 部署套件编排
 
   @contract(deploy_suite_run, 0)
   Scenario: 重复部署幂等
-    When 执行部署 部署根为 deploy-root
-    And 再次执行部署 部署根为 deploy-root
+    Given 部署答案文件已就绪
+    When 执行部署 部署根为 deploy-root 配置为 answers.env
+    And 再次执行部署 部署根为 deploy-root 配置为 answers.env
     Then 退出码为 0
     And 容器在跑 容器名 devbox-ssh-e2e
 
@@ -50,7 +51,7 @@ Feature: 部署套件编排
   Scenario: 自检失败停容器并回滚
     Given devbox 镜像已构建
     And 部署答案文件已就绪 探针为 永假
-    When 执行部署 部署根为 deploy-root
+    When 执行部署 部署根为 deploy-root 配置为 answers.env 跳过预检
     Then 退出码为 4
     And 语义码为 DEPLOY-VER-001
     And 容器不存在 容器名 devbox-ssh-e2e

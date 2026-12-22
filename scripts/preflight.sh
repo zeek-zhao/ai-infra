@@ -113,7 +113,8 @@ else
     pf02_detail="docker $server 低于最低要求 $docker_min（DK-DMN-002）"
     pf02_fix="升级 Docker Engine 至 $docker_min 以上后重试"
   fi
-  compose_ver=$(docker compose version --short 2>/dev/null | sed 's/^v//' | head -n 1)
+  # Debian 系 compose 版本串带构建后缀（如 2.40.3+ds1-0ubuntu1）：剥 +后缀再比较
+  compose_ver=$(docker compose version --short 2>/dev/null | sed -e 's/^v//' -e 's/+[^ ]*$//' | head -n 1)
   if [ -n "$compose_ver" ]; then
     cmpc=$(ver_compare "$compose_ver" "$compose_min" | sed -n 's/^compare=//p')
     if [ "$cmpc" = "-1" ]; then

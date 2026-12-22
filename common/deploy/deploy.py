@@ -1,0 +1,353 @@
+#!/usr/bin/env python3
+# common/deploy/deploy.py —— deploy 部署套件编排（python 权威，步骤 10）
+#
+# 契约：contracts/deploy.yaml（deploy@1.0.0，待需求方确认）。
+# 编排者原则：一切能力复用既有模块——preflight/render/backup/docker/core rpt
+# 经各自 CLI 子进程调用，零重复实现（03 §4.1）。
+#
+# 六步编排（deploy_suite_run）：
+#   ① 配置定位：--config || 部署根既有 <solution>.env || 备份（本地快照）恢复
+#      || 内建默认（非交互）；显式 --config 不可读 → DEPLOY-CFG-001 exit 2
+#   ② preflight（--skip-preflight 可跳）：阻断 → DEPLOY-PF-001 exit 1
+#   ③ 渲染（rnd_render ×2 幂等逐字节比对——承缺陷 #4 语义）：失败 → CFG-001 exit 2
+#   ④ pre-restore 快照（bak_create）→ 拉起（dk_cli run -d）
+#   ⑤ 自检（部署声明 probe）：失败 → 停容器 + bak_restore 回滚 →
+#      VER-001 exit 4（回滚成功）/ VER-002 exit 5（回滚失败）
+#   ⑥ 报告（core rpt_* 三份）落部署根
+# SIGINT → 尽力停容器 → DEPLOY-USR-001 exit 130。
+#
+# answers：KEY=VALUE 文件；非交互默认值见 contracts/deploy.yaml rule 5。
+
+import os
+import signal
+import subprocess
+import sys
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(BASE))
+
+CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
+RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
+DOCKER_CLI = os.path.join(ROOT, "common", "docker", "cli.sh")
+BACKUP_CLI = os.path.join(ROOT, "common", "backup", "cli.sh")
+PREFLIGHT = os.path.join(ROOT, "scripts", "preflight.sh")
+
+sys.path.insert(0, os.path.join(ROOT, "common", "core"))
+import core  # noqa: E402  —— 复用事件流与统一出口
+
+SRC = "deploy.suite"
+
+EXIT_CFG = 2
+EXIT_PF = 1
+EXIT_VER_OK = 4
+EXIT_VER_FAIL = 5
+EXIT_USR = 130
+
+CONTAINER = ""          # 当前方案容器名（SIGINT 回滚用）
+REPORT_ITEMS = []       # (id, name, status, fix, detail)
+
+
+def _sh(args, capture=False):
+    return subprocess.run(args, capture_output=capture, text=True)
+
+
+def emit(level, msg):
+    core.emit_event(level, SRC, "-", msg)
+
+
+def read_answers(path):
+    ans = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.strip("\r\n")
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            ans[k.strip()] = v
+    return ans
+
+
+def report_add(iid, name, status, fix="", detail=""):
+    REPORT_ITEMS.append((iid, name, status, fix, detail))
+
+
+def report_write(deploy_root, solution):
+    """经 core rpt_* 三份落部署根（尽力而为，失败不改变编排退出码）。"""
+    try:
+        host = os.uname().nodename
+        core_cli = ["/bin/sh", CORE_CLI]
+        _sh(core_cli + ["rpt_init", "deploy", "--solution", solution, "--host", host])
+        for iid, name, status, fix, detail in REPORT_ITEMS:
+            args = ["rpt_item", iid, name, status]
+            if status == "FAIL":
+                args += ["--fix", fix or "见事件流"]
+            if detail:
+                args += ["--detail", detail]
+            _sh(core_cli + args)
+        _sh(core_cli + ["rpt_finish"])
+        _sh(core_cli + ["rpt_write", deploy_root])
+    except Exception as exc:  # noqa: BLE001
+        emit("WARN", "报告写出失败: %s" % exc)
+
+
+def stop_container(name):
+    """停并移除方案容器（尽力而为）。"""
+    try:
+        _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "rm", "-f", name], capture=True)
+    except Exception:
+        pass
+
+
+def on_sigint(signum, frame):
+    emit("WARN", "SIGINT 用户中止：尽力回滚")
+    if CONTAINER:
+        stop_container(CONTAINER)
+    report_write(os.path.expanduser("~/ai-infra"), "devbox-ssh")
+    core.fail("DEPLOY-USR-001", "用户中止（SIGINT）")
+    sys.exit(EXIT_USR)
+
+
+# ── 各步实现 ──────────────────────────────────────────────────────
+def do_config_locate(argv):
+    """① 配置定位。返回 (answers, deploy_root, skip_pf) 或 (None, code)。"""
+    deploy_root = os.path.expanduser("~/ai-infra")
+    solution = "devbox-ssh"
+    image = "ghcr.io/zeek-zhao/devbox-ssh:stable"
+    port = "2222"
+    config_path = None
+    skip_pf = False
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "--config":
+            config_path = argv[i + 1]
+            i += 2
+        elif a == "--deploy-root":
+            deploy_root = os.path.expanduser(argv[i + 1])
+            i += 2
+        elif a == "--solution":
+            solution = argv[i + 1]
+            i += 2
+        elif a == "--image":
+            image = argv[i + 1]
+            i += 2
+        elif a == "--port":
+            port = argv[i + 1]
+            i += 2
+        elif a == "--skip-preflight":
+            skip_pf = True
+            i += 1
+        else:
+            i += 1
+    os.makedirs(deploy_root, exist_ok=True)
+    os.environ["CORE_STATE_DIR"] = os.path.join(deploy_root, ".state")
+    core.state_ready()
+
+    answers = {
+        "SOLUTION": solution,
+        "CONTAINER_NAME": solution,
+        "PORT": port,
+        "PUBLISHED": "false",
+        "IMAGE_REF": image,
+        "PROBE": 'bash -c "(exec 3<>/dev/tcp/127.0.0.1/%s) 2>/dev/null"' % port,
+    }
+    if config_path is not None:
+        if not os.path.isfile(config_path):
+            return None, EXIT_CFG, skip_pf, deploy_root, solution, "config"
+        answers.update(read_answers(config_path))
+        return answers, 0, skip_pf, deploy_root, solution, "config"
+    existing = os.path.join(deploy_root, solution + ".env")
+    if os.path.isfile(existing):
+        answers.update(read_answers(existing))
+        return answers, 0, skip_pf, deploy_root, solution, "deploy-root"
+    # 备份（本地快照）恢复路径
+    r = _sh(["/bin/sh", BACKUP_CLI, "bak_latest", solution,
+             "--backup-root", os.path.join(deploy_root, "backups")], capture=True)
+    latest = ""
+    for line in (r.stdout or "").splitlines():
+        if line.startswith("latest="):
+            latest = line[len("latest="):]
+    if latest:
+        tmp = os.path.join(deploy_root, ".restore")
+        _sh(["/bin/sh", BACKUP_CLI, "bak_restore", latest, tmp], capture=True)
+        envf = os.path.join(tmp, solution + ".env")
+        if os.path.isfile(envf):
+            answers.update(read_answers(envf))
+            return answers, 0, skip_pf, deploy_root, solution, "backup"
+    # 全部默认（非交互）
+    return answers, 0, skip_pf, deploy_root, solution, "defaults"
+
+
+def do_preflight(deploy_root, answers):
+    r = _sh(["/bin/sh", PREFLIGHT,
+             "--deploy-root", deploy_root,
+             "--port", answers["PORT"]])
+    return r.returncode == 0
+
+
+def do_render(solution, deploy_root, answers):
+    """渲染声明两遍并逐字节比对。返回 (decl 路径, None) 或 (None, 失败消息)。"""
+    tpl = os.path.join(ROOT, "solutions", solution, "deploy", "declaration.tpl")
+    if not os.path.isfile(tpl):
+        return None, "声明模板缺失: %s" % tpl
+    work = os.path.join(deploy_root, ".state", "render")
+    os.makedirs(work, exist_ok=True)
+    outs = []
+    for i in (1, 2):
+        out = os.path.join(work, "declaration.%d.env" % i)
+        r = _sh(["/bin/sh", RENDER_CLI, "rnd_render", tpl,
+                 answers.get("ANSWERS_FILE", os.path.join(deploy_root, ".state", "answers.env")),
+                 out])
+        if r.returncode != 0:
+            return None, "渲染失败（rc=%d）" % r.returncode
+        outs.append(out)
+    with open(outs[0], "rb") as a, open(outs[1], "rb") as b:
+        if a.read() != b.read():
+            return None, "渲染幂等复验失败（两遍输出不一致）"
+    return outs[0], None
+
+
+def parse_declaration(path):
+    decl = {}
+    with open(path, encoding="utf-8") as fh:
+        for line in fh:
+            line = line.rstrip("\n")
+            if not line or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            decl[k.strip()] = v
+    return decl
+
+
+# ── deploy_suite_run ─────────────────────────────────────────────
+def deploy_suite_run(argv):
+    global CONTAINER
+    signal.signal(signal.SIGINT, on_sigint)
+
+    answers, code, skip_pf, deploy_root, solution, cfg_src = do_config_locate(argv)
+    if answers is None:
+        core.fail("DEPLOY-CFG-001", "配置来源全部落空（显式 --config 不可读）")
+        return EXIT_CFG
+    container = answers.get("CONTAINER_NAME") or solution
+    CONTAINER = container
+    emit("INFO", "配置来源: %s（solution=%s container=%s）" % (cfg_src, solution, container))
+    print("answers=%s" % cfg_src)
+
+    # ② preflight
+    if not skip_pf:
+        ok = do_preflight(deploy_root, answers)
+        if ok:
+            report_add("PF", "部署前预检", "PASS", detail="preflight 全部 PASS")
+        else:
+            report_add("PF", "部署前预检", "FAIL",
+                       fix="按 preflight 报告 FAIL 项处理，或 --skip-preflight 强制继续",
+                       detail="preflight 存在阻断项")
+            report_write(deploy_root, solution)
+            core.fail("DEPLOY-PF-001", "预检存在阻断项（--skip-preflight 可跳过）")
+            return EXIT_PF
+    else:
+        report_add("PF", "部署前预检", "SKIP", detail="--skip-preflight 跳过")
+
+    # ③ 渲染（幂等复验）
+    answers_env = os.path.join(deploy_root, ".state", "answers.env")
+    os.makedirs(os.path.dirname(answers_env), exist_ok=True)
+    with open(answers_env, "w", encoding="utf-8") as fh:
+        for k in sorted(answers):
+            fh.write("%s=%s\n" % (k, answers[k]))
+    answers["ANSWERS_FILE"] = answers_env
+    decl, err = do_render(solution, deploy_root, answers)
+    if decl is None:
+        report_add("RND", "声明渲染", "FAIL", fix="检查部署声明模板与答案", detail=err)
+        report_write(deploy_root, solution)
+        core.fail("DEPLOY-CFG-001", "声明渲染失败: %s" % err)
+        return EXIT_CFG
+    report_add("RND", "声明渲染", "PASS", detail="幂等复验通过")
+    declkv = parse_declaration(decl)
+    print("declaration=%s" % decl)
+
+    # pre-restore 快照（restore.yaml 布局）
+    sol_dir = os.path.join(deploy_root, solution)
+    os.makedirs(sol_dir, exist_ok=True)
+    r = _sh(["/bin/sh", BACKUP_CLI, "bak_create", deploy_root, solution,
+             "--backup-root", os.path.join(deploy_root, "backups")], capture=True)
+    snap = ""
+    for line in (r.stdout or "").splitlines():
+        if line.startswith("snapshot="):
+            snap = line[len("snapshot="):]
+    if r.returncode != 0 or not snap:
+        report_add("SNAP", "pre-restore 快照", "FAIL", fix="检查部署根可写", detail="bak_create 失败")
+        report_write(deploy_root, solution)
+        core.fail("CORE-FS-001", "pre-restore 快照创建失败")
+        return 1
+    report_add("SNAP", "pre-restore 快照", "PASS", detail=snap)
+    print("snapshot=%s" % snap)
+
+    # ④ 拉起（替换式：先删同名旧容器，重复部署幂等）
+    stop_container(declkv["name"])
+    run_args = ["run", "-d", "--name", declkv["name"]]
+    if declkv.get("published") == "true":
+        run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
+    run_args.append(declkv["image"])
+    r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
+    if r.returncode != 0:
+        report_add("RUN", "拉起容器", "FAIL", fix="检查镜像与参数（dk_cli 事件流）")
+        report_write(deploy_root, solution)
+        core.fail("DK-CLI-002", "拉起失败: %s" % declkv["image"])
+        return 1
+    report_add("RUN", "拉起容器", "PASS", detail=declkv["name"])
+    emit("INFO", "已拉起: %s" % declkv["name"])
+    print("container=%s" % declkv["name"])
+
+    # ⑤ 自检（部署声明 probe；失败回滚）
+    probe = declkv.get("probe") or "true"
+    probe_cmd = ["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "bash", "-c", probe]
+    r = _sh(probe_cmd, capture=True)
+    if r.returncode == 0:
+        report_add("VERIFY", "自检探针", "PASS", detail=declkv.get("probe"))
+    else:
+        report_add("VERIFY", "自检探针", "FAIL",
+                   fix="按探针输出修复后重试；回滚快照见报告 artifacts",
+                   detail="探针失败: %s" % declkv.get("probe"))
+        stop_container(declkv["name"])
+        rb = _sh(["/bin/sh", BACKUP_CLI, "bak_restore", snap, sol_dir], capture=True)
+        if rb.returncode == 0:
+            report_add("ROLLBACK", "回滚", "PASS", detail="容器已停 + 快照已恢复")
+            report_write(deploy_root, solution)
+            core.fail("DEPLOY-VER-001", "自检失败，已成功回滚")
+            return EXIT_VER_OK
+        report_add("ROLLBACK", "回滚", "FAIL", fix="立即人工介入，使用 L4 从备份仓重建")
+        report_write(deploy_root, solution)
+        core.fail("DEPLOY-VER-002", "自检失败且回滚失败")
+        return EXIT_VER_FAIL
+
+    # ⑥ 报告三份
+    report_write(deploy_root, solution)
+    emit("INFO", "部署成功: solution=%s container=%s" % (solution, declkv["name"]))
+    print("report=%s" % os.path.join(deploy_root, "report.yaml"))
+    return 0
+
+
+FUNCTIONS = {
+    "deploy_suite_run": deploy_suite_run,
+}
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("用法: deploy.py <function> [args...]", file=sys.stderr)
+        return 1
+    deploy_root0 = os.path.expanduser(
+        os.environ.get("DEPLOY_ROOT_DIR") or os.path.join(os.path.expanduser("~"), "ai-infra"))
+    os.makedirs(deploy_root0, exist_ok=True)
+    os.environ["CORE_STATE_DIR"] = os.path.join(deploy_root0, ".state")
+    core.state_ready()
+    func = sys.argv[1]
+    handler = FUNCTIONS.get(func)
+    if handler is None:
+        print("未知函数: %s" % func, file=sys.stderr)
+        return 127
+    return handler(sys.argv[2:]) or 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -23,4 +23,5 @@ RUN chmod 0755 /usr/local/bin/sshd-init
 
 EXPOSE 2222
 
-CMD ["/usr/sbin/sshd", "-D", "-e"]
+# 覆盖 base 的 ENTRYPOINT（/bin/sh -c）：sshd 必须前台运行，否则容器秒退
+ENTRYPOINT ["/usr/sbin/sshd", "-D", "-e"]
