@@ -108,7 +108,7 @@ jobs:
 
       - name: CHANGE_ME placeholders only in secret-examples
         run: |
-          hits="$(grep -rInE --exclude-dir=.git --exclude='*.md' --exclude='config/image-registry.yaml' -- 'CHANGE_ME_[A-Za-z0-9_]+' . 2>/dev/null | grep -vE '^\./docs/global/secret-examples/' || true)"
+          hits="$(grep -rInE --exclude-dir=.git --exclude='*.md' --exclude='image-registry.yaml' -- 'CHANGE_ME_[A-Za-z0-9_]+' . 2>/dev/null | grep -vE '^\./docs/global/secret-examples/' || true)"
           if [ -n "${hits}" ]; then
             echo "${hits}"
             echo "::error::CHANGE_ME_ 占位符出现在 secret-examples 之外的文件。修复建议: 占位样例只能放在 docs/global/secret-examples/ 下；真实值一律走凭据注入，不入库"
