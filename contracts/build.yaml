@@ -4,9 +4,9 @@
 #
 # 规则（违反即返工）：
 #   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
-#   2. 错误码复用 errors.yaml 已登记码（DK-BLD-001/002/003、DK-CLI-002），
-#      不新增码；FROM 未锁 digest / tag 纪律违规为参数级闸门，裸退 1（先例：
-#      dk_rm 闸门、cfg tag 纪律——需求方若要专码再议）。
+#   2. 错误码复用 errors.yaml 已登记码（DK-BLD-001/002/003/004、DK-CLI-002）；
+#      DK-BLD-004（FROM 未锁 digest 闸门）为需求方 2026-12-22 确认登记；
+#      tag 纪律违规仍为参数级闸门裸退 1（是否专码再议）。
 #   3. authority: shell（容器内 entrypoint/CI 构建场景），单实现（Q10），
 #      无 conformance 节。
 #   4. 缓存引用默认派生 <artifact>-cache:buildkit（AGENTS.md 9 / image-registry
@@ -55,7 +55,7 @@ families:
           1: {error: DK-BLD-001, note: context 或 dockerfile 缺失}
           1.1: {error: DK-BLD-002, note: 显式缓存引用命中业务 tag（不以 -cache:buildkit 结尾）}
           1.2: {error: DK-CLI-002, note: buildx 构建失败（经 dk_cli 透传）}
-          1.3: FROM 行未锁定 @sha256 digest（参数级策略闸门，无语义码——是否专码留需求方）
+          1.3: {error: DK-BLD-004, note: "FROM 行未锁定 @sha256 digest（参数级策略闸门转统一出口；需求方 2026-12-22 确认登记）"}
         note: "FROM 行逐条正则校验 ^FROM <x>@sha256:[0-9a-f]{64}$（多阶段全查）；缓存 type=registry 引用=<registry>/<artifact>-cache:buildkit（由 --image 派生 registry 前缀）、type=local 用 --cache-dir"
         consumers: [bld_smoke, bld_push, deploy, ci]
 

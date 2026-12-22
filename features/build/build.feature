@@ -13,7 +13,7 @@ Feature: 分层构建引擎
   Scenario: FROM 未锁定 digest 被闸门拒绝
     When 构建制品 制品为 base Dockerfile 为 Dockerfile.unpinned
     Then 退出码为 1
-    And 无语义码
+    And 语义码为 DK-BLD-004
 
   @contract(bld_build, 1.1)
   Scenario: 缓存引用命中业务 tag 被拒绝

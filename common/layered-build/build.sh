@@ -64,8 +64,8 @@ bld_build() { # <artifact> <context> <dockerfile> [--image I] [--cache-type loca
         case $rest in
           *@sha256:[0-9a-f]*) ;;
           *)
-            printf 'bld_build: FROM 行未锁定 digest: %s\n' "$t" >&2
-            return 1
+            core_fail DK-BLD-004 "FROM 行未锁定 digest: $t（须带 @sha256，AGENTS.md 硬约束 5 闸门）"
+            return $?
             ;;
         esac
         ;;

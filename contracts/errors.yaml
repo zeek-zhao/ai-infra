@@ -253,6 +253,10 @@ codes:
     exit: 1
     message: 推送缺少校验凭证
     hint: 先跑冒烟测试并生成 verify 凭证，红不入库
+  - code: DK-BLD-004
+    exit: 1
+    message: FROM 引用未锁 digest
+    hint: 镜像内 FROM ubuntu:26.04 必须带 @sha256:a8417def…（config/image-registry.yaml 登记值），AGENTS.md 硬约束 5 闸门
 
   # ── docker：volume / network / compose ────────────────
   - code: DK-VOL-001
