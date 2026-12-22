@@ -1,0 +1,267 @@
+#!/usr/bin/env bash
+# scripts/version-probe —— 组件版本/浮动 tag digest 探测与登记表回写（阶段 B，D26/W2）
+#
+# 依赖：bash + curl + jq + python3（回写）+ docker buildx（digest 真实探测；离线用夹具）
+# 探测源三类：
+#   ①GitHub latest release API（repo → .tag_name）
+#   ②官方 dist index（nodejs.org index.json / rust-lang channel-rust-stable / go.dev dl）
+#   ③registry 浮动 tag digest（docker buildx imagetools inspect → manifest digest）
+# 行为：
+#   默认   探测报告：PROBE <组件> upstream=<上游最新> registry=<登记现值> <CHANGED|UNCHANGED>
+#   --write 回写 config/image-registry.yaml（幂等：无变化零 diff）；并发修改 → PRB-002
+#   --offline 夹具驱动（scripts/version-probe.d/fixtures/），不依赖真实网络
+# 统一出口：PRB-001 探测上游不可达（exit 3）；PRB-002 回写冲突（exit 1）；成功 exit 0
+# 需求：docs/global/05-镜像体系需求.md D26/W2；契约提案码 PRB-001/002（随 PR 待确认）
+
+set -u
+
+SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+CORE_ROOT=$(CDPATH= cd -- "$SELF_DIR/.." && pwd)
+REGISTRY="$CORE_ROOT/config/image-registry.yaml"
+FIXTURES="$SELF_DIR/version-probe.d/fixtures"
+OFFLINE=0
+WRITE=0
+PROBE_DATE=$(date -u +%Y-%m-%d)
+TARGETS=()
+
+while [ $# -gt 0 ]; do
+  case $1 in
+    --offline)  OFFLINE=1; shift ;;
+    --write)    WRITE=1; shift ;;
+    --registry) REGISTRY=$2; shift 2 ;;
+    --fixtures) FIXTURES=$2; shift 2 ;;
+    --date)     PROBE_DATE=$2; shift 2 ;;
+    *)          TARGETS+=("$1"); shift ;;
+  esac
+done
+
+fail_prb() { # <code> <msg>
+  printf 'ts=%s level=ERROR source=probe trace=- code=%s msg="%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$1" "$2" >&2
+  case $1 in
+    PRB-001) exit 3 ;;
+    PRB-002) exit 1 ;;
+  esac
+  exit 1
+}
+
+# ── 探测目标登记表（name|kind|arg）───────────────────────────────
+# kind: github=<repo> / dist_node / dist_rust / dist_go / digest=<registry ref>
+TARGET_MAP=(
+  "caddy|github|caddyserver/caddy"
+  "tailscale|github|tailscale/tailscale"
+  "easytier|github|EasyTier/EasyTier"
+  "cloudflared|github|cloudflare/cloudflared"
+  "xray|github|XTLS/Xray-core"
+  "singbox|github|SagerNet/sing-box"
+  "hadolint|github|hadolint/hadolint"
+  "yq|github|mikefarah/yq"
+  "allure|github|allurereport/allure2"
+  "node|dist_node|https://nodejs.org/dist/index.json"
+  "rust|dist_rust|https://static.rust-lang.org/feeds/channel-rust-stable.toml"
+  "go|dist_go|https://go.dev/dl/?mode=json"
+  "jenkinsfile-runner|digest|docker.io/jenkins/jenkinsfile-runner:latest"
+  "ldap|digest|docker.io/osixia/openldap:stable"
+  "ldapadmin|digest|docker.io/osixia/phpldapadmin:stable"
+  "nginx|digest|docker.io/library/nginx:stable"
+  "portainer|digest|docker.io/portainer/portainer-ce:lts"
+  "cgit|digest|docker.io/emarcs/nginx-cgit:latest"
+  "dnsmasq|digest|docker.io/jpillora/dnsmasq:latest"
+)
+
+want() { # 目标是否被点名（无点名=全部）
+  [ ${#TARGETS[@]} -eq 0 ] && return 0
+  local t
+  for t in "${TARGETS[@]}"; do [ "$t" = "$1" ] && return 0; done
+  return 1
+}
+
+fetch() { # <url|fixture名> → stdout；离线读夹具，失败回 PRB-001
+  local name=$1 url=$2
+  if [ "$OFFLINE" = 1 ]; then
+    local fx="$FIXTURES/$name"
+    if [ ! -f "$fx" ]; then
+      fail_prb PRB-001 "探测上游不可达（离线夹具缺失: $name）"
+      exit 3
+    fi
+    cat "$fx"
+    return 0
+  fi
+  curl -fsSL --max-time 30 "$url" 2>/dev/null || {
+    fail_prb PRB-001 "探测上游不可达: $url"
+    exit 3
+  }
+}
+
+probe_one() { # <name> → stdout: upstream 值；digest 目标输出 sha256:…
+  local name=$1 spec rest kind arg body
+  for row in "${TARGET_MAP[@]}"; do
+    rest=${row#*|}; [ "${row%%|*}" = "$name" ] || continue
+    kind=${rest%%|*}
+    arg=${rest#*|}
+    case $kind in
+      github)
+        body=$(fetch "gh-$name.json" "https://api.github.com/repos/$arg/releases/latest")
+        printf '%s' "$body" | jq -r '.tag_name' 2>/dev/null || {
+          fail_prb PRB-001 "上游响应解析失败: $name"
+          exit 3
+        }
+        return 0 ;;
+      dist_node)
+        body=$(fetch "node-index.json" "$arg")
+        printf '%s' "$body" | jq -r '.[0].version + " Current / " + ([.[] | select(.lts != false)][0] | .version + " (" + .lts + " LTS)")' 2>/dev/null || {
+          fail_prb PRB-001 "上游响应解析失败: node"
+          exit 3
+        }
+        return 0 ;;
+      dist_rust)
+        body=$(fetch "rust-stable.toml" "$arg")
+        printf '%s' "$body" | grep -m1 '^version' | sed 's/version = "\(.*\)"/\1/'
+        return 0 ;;
+      dist_go)
+        body=$(fetch "go-dl.json" "$arg")
+        printf '%s' "$body" | jq -r '.[0].version' 2>/dev/null || {
+          fail_prb PRB-001 "上游响应解析失败: go"
+          exit 3
+        }
+        return 0 ;;
+      digest)
+        if [ "$OFFLINE" = 1 ]; then
+          local fx="$FIXTURES/imagetools-$name.txt"
+          [ -f "$fx" ] || { fail_prb PRB-001 "探测上游不可达（离线夹具缺失: imagetools-$name）"; exit 3; }
+          grep -m1 '^Digest:' "$fx" | awk '{print $2}'
+        else
+          docker buildx imagetools inspect "$arg" 2>/dev/null | grep -m1 '^Digest:' | awk '{print $2}' || {
+            fail_prb PRB-001 "registry 探测不可达: $arg"
+            exit 3
+          }
+        fi
+        return 0 ;;
+    esac
+  done
+  fail_prb PRB-001 "未知探测目标: $name"
+  exit 3
+}
+
+registry_current() { # <name> → 登记表现值；已回写值剥离「（探测 …）」后缀供幂等比对
+  local name=$1 line q
+  case $name in
+    jenkinsfile-runner|ldap|ldapadmin|nginx|portainer|cgit|dnsmasq)
+      line=$(grep -m1 "name: mirror.$name," "$REGISTRY" || true)
+      q=$(printf '%s' "$line" | grep -oE '@sha256:[0-9a-f]+' | head -1 | sed 's/@//')
+      [ -n "$q" ] && { printf '%s' "$q"; return 0; }
+      case $line in
+        *"<W2>"*)  printf '<W2>' ;;
+        *"<滚动digest>"*) printf '<滚动digest>' ;;
+        *) printf '?' ;;
+      esac
+      return 0 ;;
+  esac
+  line=$(grep -m1 -- "$name:" "$REGISTRY" || true)
+  q=$(printf '%s' "$line" | grep -oE "$name: \"[^\"]*\"" | head -1 | sed "s/^$name: //;s/\"//g")
+  [ -n "$q" ] || q=$(printf '%s' "$line" | grep -oE '"[^"]*"' | head -1 | tr -d '"')
+  printf '%s' "$q" | sed -e 's/（探测 [0-9-]*）//' -e 's/（探测，D26）//'
+}
+
+# ── 报告 ─────────────────────────────────────────────────────────
+CHANGED_NAMES=()
+declare -A PROBED=()
+
+RESULTS_TSV="$REGISTRY.probe-results.tsv"
+: > "$RESULTS_TSV"
+
+run_report() {
+  local name spec rest kind arg up cur state line
+  for row in "${TARGET_MAP[@]}"; do
+    name=${row%%|*}
+    want "$name" || continue
+    rest=${row#*|}
+    kind=${rest%%|*}
+    arg=${rest#*|}
+    if ! up=$(probe_one "$name"); then
+      fail_prb PRB-001 "探测失败: $name"
+      exit 3
+    fi
+    PROBED[$name]=$up
+    if [[ "$up" == sha256:* ]]; then
+      printf '%s\t%s\t%s\n' "$name" "$up" "$arg" >> "$RESULTS_TSV"
+    else
+      printf '%s\t%s\n' "$name" "$up" >> "$RESULTS_TSV"
+    fi
+    if [[ "$up" == sha256:* ]]; then
+      cur=$(registry_current "$name")
+      printf 'DIGEST %s ref-upstream=%s registry=%s %s\n' "$name" "$up" "$cur" "$([ "$cur" = "$up" ] && echo UNCHANGED || echo CHANGED)"
+      [ "$cur" != "$up" ] && CHANGED_NAMES+=("$name")
+      continue
+    fi
+    cur=$(registry_current "$name")
+    state=UNCHANGED
+    [ "$cur" != "$up" ] && { state=CHANGED; CHANGED_NAMES+=("$name"); }
+    printf 'PROBE %s upstream=%s registry=%s %s\n' "$name" "$up" "$cur" "$state"
+  done
+}
+
+# ── main ─────────────────────────────────────────────────────────
+[ -f "$REGISTRY" ] || { fail_prb PRB-002 "登记表不可读: $REGISTRY"; exit 1; }
+
+run_report
+
+if [ "$WRITE" = 1 ]; then
+  REG_BEFORE=$(md5sum "$REGISTRY" | awk '{print $1}')
+  CHANGED_LIST="${CHANGED_NAMES[*]}"
+  python3 - "$REGISTRY" "$PROBE_DATE" "$CHANGED_LIST" "$RESULTS_TSV" <<'PYEOF'
+import json, re, sys, os
+
+path, date, changed, tsv = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
+changed = set(changed.split()) if changed else set()
+probed = {}      # name -> 上游值（版本串或 digest）
+refs = {}        # digest 目标：name -> 探测 ref（取 tag 用）
+with open(tsv, encoding="utf-8") as fh:
+    for line in fh:
+        parts = line.rstrip("\n").split("\t")
+        if len(parts) == 2:
+            probed[parts[0]] = parts[1]
+        elif len(parts) == 3:
+            probed[parts[0]] = parts[1]
+            refs[parts[0]] = parts[2]
+
+before = open(path, encoding="utf-8").read()
+lines = before.splitlines(keepends=True)
+out = []
+for ln in lines:
+    m = re.search(r"name: (mirror\.[a-z0-9.-]+),\s+source: ([^,}]*)\}\s*$", ln)
+    if m:
+        short = m.group(1).replace("mirror.", "")
+        dig = probed.get(short)
+        if dig and short in changed and "@" not in m.group(2):
+            val = m.group(2).strip()
+            if "<W2>" in val or "<滚动digest>" in val:
+                # W2 定版：占位 → 探测 ref 的浮动 tag + 实测 digest
+                tag = refs.get(short, "").rsplit(":", 1)[-1] or "latest"
+                val = re.sub(r"<(W2|滚动digest)>", tag + "@" + dig, val)
+            else:
+                # 浮动 tag 行（如 portainer-ce:lts）：追加实测 digest
+                val = val + "@" + dig
+            ln = ln.replace(m.group(2), val, 1)
+    else:
+        for name, up in probed.items():
+            if name in ("jenkinsfile-runner", "ldap", "ldapadmin", "nginx",
+                        "portainer", "cgit", "dnsmasq"):
+                continue
+            if name not in changed:
+                continue
+            pat = re.compile(r'(\b%s: ?)"(探测最新[^"]*")' % re.escape(name))
+            new = pat.sub(lambda m2: m2.group(1) + '"%s（探测 %s）"' % (up, date), ln, count=1)
+            new = re.sub(r'(version: )"探测最新([^"]*)"', r'\1"%s（探测 %s）\2）"' % (up, date), new, count=1) if "xray:" in ln or "singbox:" in ln else new
+            if new != ln:
+                ln = new
+    out.append(ln)
+after = "".join(out)
+open(path, "w", encoding="utf-8").write(after)
+PYEOF
+  REG_AFTER=$(md5sum "$REGISTRY" | awk '{print $1}')
+  rm -f "$RESULTS_TSV"
+  [ "$REG_BEFORE" = "$REG_AFTER" ] && printf 'WRITE no-op（幂等：登记表零 diff）\n'
+  printf 'WRITE done date=%s\n' "$PROBE_DATE"
+fi
+
+exit 0

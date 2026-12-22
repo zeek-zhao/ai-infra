@@ -309,3 +309,13 @@ codes:
     exit: 130
     message: 用户中止
     hint: 无需处理；确认未留半成品容器
+
+  # ── probe：版本探测（阶段 B；提案码，随 feat/version-probe PR 待需求方确认，模式同 DK-RM-001/DK-BLD-004 先例）──
+  - code: PRB-001
+    exit: 3
+    message: 探测上游不可达
+    hint: 检查网络与上游服务可用性后重试；离线测试用 --offline + fixtures 夹具
+  - code: PRB-002
+    exit: 1
+    message: 回写冲突（登记表被并发修改）
+    hint: 重新探测后再 --write；提交前以 git diff 复核回写内容
