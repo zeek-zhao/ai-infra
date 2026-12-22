@@ -1,2 +1,0 @@
-[dbg] key=TAILSCALE_AUTHKEY_SOURCE val=token_get:TS_AUTHKEY LAST_STDOUT=entries=/tmp/core-state.nxkoXq/caddy.out
-[dbg] key=CLOUDFLARED_TOKEN_SOURCE val=token_get:CF_KEY LAST_STDOUT=entries=/tmp/core-state.z9XDlr/caddy.out
