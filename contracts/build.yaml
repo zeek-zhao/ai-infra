@@ -1,0 +1,88 @@
+# contracts/build.yaml
+#
+# build 契约 —— 功能层（开工顺序步骤 9）：分层构建引擎与 base 镜像。
+#
+# 规则（违反即返工）：
+#   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
+#   2. 错误码复用 errors.yaml 已登记码（DK-BLD-001/002/003/004、DK-CLI-002）；
+#      DK-BLD-004（FROM 未锁 digest 闸门）为需求方 2026-12-22 确认登记；
+#      tag 纪律违规仍为参数级闸门裸退 1（是否专码再议）。
+#   3. authority: shell（容器内 entrypoint/CI 构建场景），单实现（Q10），
+#      无 conformance 节。
+#   4. 缓存引用默认派生 <artifact>-cache:buildkit（AGENTS.md 9 / image-registry
+#      cache_rule）；显式 --cache-ref 覆盖时闸门校验不以 -cache:buildkit 结尾即
+#      DK-BLD-002。本地缓存（type=local）供离线测试，可观测语义一致。
+
+contract: build
+version: 1.0.0
+updated: 2026-12-22
+runtime:
+  shell_target: dash
+  shell_tested_on: [ubuntu:26.04]
+  impl: shell 单实现             # Q10：核心层以外只考权威实现
+
+io_rule:
+  stdout: 数据（hit=/miss=/smoke_cred=/pushed=/digest= KEY=VALUE）
+  stderr: 人类可读日志与事件（逐层 HIT/MISS 记入事件流——缓存可观测）
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+families:
+
+  # ══════════════════════════════════════════════════════
+  # 族：build —— 分层构建引擎
+  # ══════════════════════════════════════════════════════
+  build:
+    purpose: FROM digest 强制、缓存独立引用闸门、构建缓存逐层 HIT/MISS 可观测（日志行+汇总）、先测后推（红不入库）
+    authority: shell
+    origin: 新增（03 §4.1 策略层；errors.yaml DK-BLD-001/002/003 首次落地）
+    consumers: [layered-build, deploy, ci]
+    functions:
+
+      - name: bld_build
+        status: declared
+        step: 9
+        summary: buildx 构建：FROM digest 闸门 → 缓存独立引用闸门 → 逐层 HIT/MISS 事件与汇总
+        args:
+          - {name: artifact, required: true}
+          - {name: context, required: true, note: "构建上下文目录（base 用仓库根）"}
+          - {name: dockerfile, required: true}
+          - {name: image, required: false, note: "--image <registry/名:tag>：给定则 -t 并派生 registry 缓存引用"}
+          - {name: cache_type, required: false, note: "--cache-type local|registry（缺省 registry）"}
+          - {name: cache_dir, required: false, note: "--cache-dir <目录>（local 类型必填）"}
+          - {name: cache_ref, required: false, note: "--cache-ref <引用> 覆盖派生（高级；不以 -cache:buildkit 结尾→DK-BLD-002）"}
+        returns:
+          0: 成功；stdout hit=<n> miss=<m>；逐层 HIT 事件 + 汇总事件
+          1: {error: DK-BLD-001, note: context 或 dockerfile 缺失}
+          1.1: {error: DK-BLD-002, note: 显式缓存引用命中业务 tag（不以 -cache:buildkit 结尾）}
+          1.2: {error: DK-CLI-002, note: buildx 构建失败（经 dk_cli 透传）}
+          1.3: {error: DK-BLD-004, note: "FROM 行未锁定 @sha256 digest（参数级策略闸门转统一出口；需求方 2026-12-22 确认登记）"}
+        note: "FROM 行逐条正则校验 ^FROM <x>@sha256:[0-9a-f]{64}$（多阶段全查）；缓存 type=registry 引用=<registry>/<artifact>-cache:buildkit（由 --image 派生 registry 前缀）、type=local 用 --cache-dir"
+        consumers: [bld_smoke, bld_push, deploy, ci]
+
+      - name: bld_smoke
+        status: declared
+        step: 9
+        summary: 镜像冒烟：容器内 /bin/sh 为 dash、common/core 在位、PUID/PGID 默认在位；通过写校验凭证
+        args:
+          - {name: artifact, required: true}
+          - {name: image_ref, required: true}
+        returns:
+          0: 冒烟通过；凭证 $CORE_STATE_DIR/smoke/<artifact>.pass 写入（内容绑定 image_ref）
+          1: {error: DK-CLI-002, note: 冒烟容器执行失败（检查不过或镜像不可跑，经 dk_cli 透传）}
+        note: "凭证是 bld_push 的先测后推闸门；镜像冒烟检查项=镜像内冒烟脚本（03 §0 基底验收）"
+        consumers: [bld_push, deploy, ci]
+
+      - name: bld_push
+        status: declared
+        step: 9
+        summary: 先测后推：无本 artifact 冒烟凭证或凭证与镜像不匹配 → DK-BLD-003 拒绝；tag 纪律闸门
+        args:
+          - {name: artifact, required: true}
+          - {name: image_ref, required: true}
+          - {name: tag, required: true, note: "仅 stable / stable-<yyyymmdd>（AGENTS.md 9）"}
+        returns:
+          0: 推送成功；stdout pushed=<image_ref> digest=<sha256…>
+          1: {error: DK-BLD-003, note: 推送缺少校验凭证或凭证与镜像不匹配（红不入库）}
+          1.1: tag 纪律违规（仅 stable / stable-<yyyymmdd>；参数级闸门，无语义码）
+        note: "digest 取 docker push 输出回读；缓存已由 bld_build 的 --cache-to 推送至 <artifact>-cache:buildkit"
+        consumers: [deploy, ci]
