@@ -11,7 +11,8 @@ Feature: 部署根校验
 
   @contract(env_require, 0)
   Scenario: 环境变量提供部署根
-    Given 环境变量已设置部署根
+    Given 部署根目录已就绪
+    And 环境变量已设置部署根
     When 校验部署根
     Then 退出码为 0
 

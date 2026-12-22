@@ -705,14 +705,14 @@ step_then_输出键_epoch_值为()   { core_assert_kv epoch "$1"; }
 step_then_输出键_human_值为()   { core_assert_kv human "$1"; }
 step_then_输出键_attempts_值为() { core_assert_kv attempts "$1"; }
 step_then_输出键_value_长度为() {
-  # $1=长度 $4=字符集类（长度为 N 且仅含 <类>）
+  # $1=长度 $2=且仅含<字符集类>（连写词，剥前缀取类）
   local v cls re
   v=$(printf '%s\n' "$LAST_STDOUT" | sed -n 's/^value=//p' | head -n 1)
-  cls="$4"
+  cls=${2#且仅含}
   case $cls in
     字母数字)     re='[A-Za-z0-9]' ;;
     十六进制字符) re='[0-9a-f]' ;;
-    *) fail "未知字符集类: $cls"; return ;;
+    *) fail "未知字符集类: ${cls:-<空>}"; return ;;
   esac
   local actual=${#v}
   [ "$actual" = "$1" ] || fail "长度: 期望 $1 实际 $actual"
