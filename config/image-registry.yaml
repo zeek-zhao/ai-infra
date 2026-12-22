@@ -76,12 +76,12 @@ artifacts:
     from: base
     def: docker/Dockerfile.mcp-gw
     ports: {mcp: {container: 8888, host: null, via: gateway}}
-    software: {supergateway: "2.7.0", gerrit-mcp-server: "1.0.8（venv；PyPI 可得性待核定）", mcp-atlassian: "0.23.1（venv）", github_mcp_server: "v2.4.2（release+SHA256；需求初版 v2.1.0 Linux_x86_64 资产 404 缺失，升级待核定）", jenkins_mcp_server: "1.0.3（npm；可得性待核定）", caddy: "v2.11.9", user: 10001}
+    software: {supergateway: "2.7.0", gerrit_mcp_server: "1.0.8（venv；PyPI 200 实测可得）", mcp_atlassian: "0.23.1（venv；PyPI 200 实测可得）", github_mcp_server: "v2.4.2（release+SHA256；v2.1.0 Linux_x86_64 资产 404 缺失升级——待核定）", jenkins_mcp_server: "1.0.3（npm 200 实测可得）", caddy: "v2.11.9", user: 10001}
   - name: magpie-gw
     from: base                  # 自建候选：官方镜像保不住数据才启用（W9 实测）
     def: docker/Dockerfile.magpie-gw
     ports: {api: {container: 3425, host: null, via: gateway, note: D29 需求方指定}, panel: {container: 3430, host: null, via: gateway}}
-    software: {magpie: "pip 解析最新（PyPI）", volume: /data（升级换镜像不换卷）}
+    software: {magpie: "安装源待需求方提供（PyPI 名被同名包占用；上游 GitHub 定位待定——运行时安装未闭环如实记录）", volume: /data（升级换镜像不换卷）}
   - name: deploy-kit
     from: base                  # D19：base + docker CLI（官方 apt 仓）
     def: docker/Dockerfile.deploy-kit
