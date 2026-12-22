@@ -38,14 +38,14 @@ families:
       - name: rnd_render
         status: declared
         step: 8
-        summary: 模板渲染：{{VAR}} 替换（vars 文件 KEY=VALUE），输出经原子写落盘
+        summary: "模板渲染：{{VAR}} 替换（vars 文件 KEY=VALUE），输出经原子写落盘"
         args:
           - {name: template_path, required: true}
           - {name: vars_file, required: true, note: "KEY=VALUE 行；# 注释与空行跳过；KEY 约定 [A-Za-z_][A-Za-z0-9_]*；值可含空格"}
           - {name: out_path, required: true}
         returns:
           0: 成功；out_path 落盘（0644 原子写）；幂等=同输入重复渲染 byte 级一致
-          1: {error: RND-001, note: 渲染变量缺失——模板残留 {{VAR}} 而 vars 未提供（新码提案，备选码均语义不符，见规则 2）}
+          1: {error: RND-001, note: "渲染变量缺失——模板残留 {{VAR}} 而 vars 未提供（新码提案，备选码均语义不符，见规则 2）"}
           1.1: {error: CORE-FS-001, note: 模板或 vars 文件不存在}
         note: "值中的 & 与 \\ 已做替换转义；模板约定：值不含 {{VAR}} 形态（不递归展开）；渲染失败不落盘"
         consumers: [deploy, gateway]
