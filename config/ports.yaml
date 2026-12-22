@@ -1,66 +1,116 @@
-# config/ports.yaml —— 端口唯一真源（机器可读首版）
+# config/ports.yaml —— 端口唯一真源（机器可读 schema v2）
 #
 # 规则：
 #   - 本文件是全部方案端口的唯一事实源；新增/变更端口只改这里，禁止散落定义。
-#   - schema 见 contracts/config.yaml：schema_version 必填；条目必填
-#     solution/service/port/protocol/published/loopback（note 可选，仅供人读）。
+#   - schema v2（需求 v2.0.0 / D29）见 contracts/config.yaml：条目必填
+#     solution/service/port/protocol/published/loopback + **host_port（新增）**（note 可选）。
+#   - host_port：宿主发布端口；host null = 不经宿主（经 gateway 反代或隧道模式 0 映射）。
+#     published: true 时 host_port 必为 1-65535 整数（校验器强制）。
+#   - 端口策略（D29）：宿主常驻仅 gateway 8000/9999 + devbox-ssh 8888→22；
+#     隧道模式全 0 映射；其余一切服务经 gateway 容器网络内反代。
 #   - 字段机器可读——「默认不发布」等语义一律走 published 字段，不写中文备注（修缺陷 #2）。
 #   - 校验与冲突矩阵：python3 common/config/ports.py cfg_ports_load|cfg_ports_conflicts <本文件>。
-schema_version: 1
+schema_version: 2
 ports:
+  # ── gateway（唯一宿主出口）─────────────────────────────
+  - solution: gateway
+    service: https
+    port: 8000
+    host_port: 8000
+    protocol: tcp
+    published: true
+    loopback: false
+    note: HTTPS 入口（局域网直连默认，可配置；隧道模式 0 映射走标准端口）
+  - solution: gateway
+    service: vpn
+    port: 9999
+    host_port: 9999
+    protocol: tcp
+    published: true
+    loopback: false
+    note: VPN 入口（局域网直连默认，可配置；隧道模式 0 映射走标准端口）
   - solution: gateway
     service: homepage
     port: 3000
-    protocol: tcp
-    published: true
-    loopback: false
-    note: 导航首页（gateway）
-  - solution: devbox-ssh
-    service: sshd
-    port: 2222
+    host_port: null
     protocol: tcp
     published: false
     loopback: false
-    note: SSH 管理入口；仅容器网络内访问，不发布宿主
-  - solution: devbox-ssh-plus
+    note: 导航首页（in-gateway，默认启用 D20；经 gateway https 反代）
+  # ── devbox-ssh（精简版）────────────────────────────────
+  - solution: devbox-ssh
+    service: sshd
+    port: 22
+    host_port: 8888
+    protocol: tcp
+    published: true
+    loopback: false
+    note: SSH 管理入口（宿主 8888 常驻兜底直映射；Tailscale SSH/EasyTier 网内直达 0 映射）
+  - solution: devbox-ssh
     service: ttyd
     port: 7681
+    host_port: null
     protocol: tcp
-    published: true
+    published: false
     loopback: false
-    note: Web 终端
-  - solution: devbox-ssh-plus
+    note: Web 终端（经 gateway 反代）
+  - solution: devbox-ssh
     service: filebrowser-data
     port: 8081
+    host_port: null
     protocol: tcp
-    published: true
+    published: false
     loopback: false
-    note: FileBrowser 数据视图（可写）
-  - solution: devbox-ssh-plus
+    note: FileBrowser 数据视图（可写，经 gateway 反代）
+  - solution: devbox-ssh
     service: filebrowser-system
     port: 8082
+    host_port: null
     protocol: tcp
-    published: true
+    published: false
     loopback: false
     note: FileBrowser 系统视图（只读）；单源定死 8082，消除「Caddy ask」双源歧义（修缺陷 #1）
+  - solution: devbox-ssh
+    service: dev
+    port: 3000
+    host_port: null
+    protocol: tcp
+    published: false
+    loopback: false
+    note: dev 服务端口预留（devbox-ssh 内；经 gateway 反代）
+  # ── devbox-ssh-plus（= 精简 + debug，无新增端口）───────
+  # ── devbox-dsh（D27：无 VPN 条目）──────────────────────
+  - solution: devbox-dsh
+    service: dsh-web
+    port: 8080
+    host_port: null
+    protocol: tcp
+    published: false
+    loopback: false
+    note: DSH Web 面板（经 gateway 反代）
+  # ── magpie-gw（D29：api 3425 需求方指定）───────────────
   - solution: magpie-gw
     service: api
-    port: 8000
+    port: 3425
+    host_port: null
     protocol: tcp
-    published: true
+    published: false
     loopback: false
-    note: magpie API
+    note: magpie API（经 gateway 反代）
   - solution: magpie-gw
     service: panel
     port: 3430
+    host_port: null
     protocol: tcp
-    published: true
+    published: false
     loopback: false
-    note: magpie 面板
+    note: magpie 面板（经 gateway 反代）
+  # ── mcp-gw ─────────────────────────────────────────────
   - solution: mcp-gw
     service: mcp
     port: 8888
+    host_port: null
     protocol: tcp
-    published: true
+    published: false
     loopback: false
-    note: MCP 网关
+    note: MCP 网关（经 gateway 反代）

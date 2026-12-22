@@ -39,7 +39,7 @@ ports:
     loopback: false
 EOF
   cat > "$fx/no-published.yaml" <<'EOF'
-schema_version: 1
+schema_version: 2
 ports:
   - solution: a
     service: web
@@ -48,7 +48,7 @@ ports:
     loopback: false
 EOF
   cat > "$fx/bad-type.yaml" <<'EOF'
-schema_version: 1
+schema_version: 2
 ports:
   - solution: a
     service: web
@@ -58,49 +58,55 @@ ports:
     loopback: false
 EOF
   cat > "$fx/dup-8082.yaml" <<'EOF'
-schema_version: 1
+schema_version: 2
 ports:
   - solution: devbox-ssh-plus
     service: filebrowser-system
     port: 8082
+    host_port: 8082
     protocol: tcp
     published: true
     loopback: false
   - solution: gateway
     service: caddy-ask
     port: 8082
+    host_port: 8082
     protocol: tcp
     published: true
     loopback: false
 EOF
   cat > "$fx/loopback-pub.yaml" <<'EOF'
-schema_version: 1
+schema_version: 2
 ports:
   - solution: magpie-gw
     service: panel
     port: 3430
+    host_port: 3430
     protocol: tcp
     published: true
     loopback: true
 EOF
   cat > "$fx/partial-published.yaml" <<'EOF'
-schema_version: 1
+schema_version: 2
 ports:
   - solution: devbox-ssh
     service: sshd
     port: 2222
+    host_port: null
     protocol: tcp
     published: false
     loopback: false
   - solution: gateway
     service: homepage
     port: 3000
+    host_port: 3000
     protocol: tcp
     published: true
     loopback: false
   - solution: mcp-gw
     service: mcp
     port: 8888
+    host_port: 8888
     protocol: tcp
     published: true
     loopback: false

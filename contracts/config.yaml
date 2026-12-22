@@ -28,8 +28,9 @@ io_rule:
   exit: 由 contracts/errors.yaml 决定，不得自造
 
 settings:
-  schema_version: 1               # ports.yaml 唯一真源 schema 版本
+  schema_version: 2               # ports.yaml 唯一真源 schema 版本（v2 新增 host_port，需求 v2.0.0 D29）
   entry_fields: [solution, service, port, protocol, published, loopback]   # 条目必填字段（note 可选）
+  entry_fields_v2_optional: [host_port]   # v2 新增：宿主发布端口；host null=不经宿主；published=true 时必填整数
   protocols: [tcp, udp]
 
 families:
@@ -52,7 +53,7 @@ families:
         returns:
           0: 成功；stdout 数据 schema_version=<n> entries=<n> published=<n>
           1: {error: CFG-001, note: schema 校验失败（缺 schema_version / 条目缺必填字段 / 类型或取值非法），违规明细入事件流}
-        note: "条目必填字段 = solution/service/port/protocol/published/loopback（note 可选）；port 为 1-65535 整数；protocol ∈ tcp/udp；published/loopback 为布尔——字段机器可读，不再依赖中文备注（修缺陷 #2）"
+        note: "条目必填字段 = solution/service/port/protocol/published/loopback（note 可选）；port 为 1-65535 整数；protocol ∈ tcp/udp；published/loopback 为布尔；v2 增 host_port（可选，published=true 时必填 1-65535 整数，host null=经 gateway 反代/隧道 0 映射）——字段机器可读，不再依赖中文备注（修缺陷 #2）"
         consumers: [cfg_ports_conflicts, render, deploy, verify]
 
       - name: cfg_ports_conflicts

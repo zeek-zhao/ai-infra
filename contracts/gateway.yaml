@@ -12,8 +12,11 @@
 #      easytier    ← 官方 GitHub release 固定版本二进制
 #      cloudflared ← 官方 GitHub release 固定版本二进制
 #      sing-box    ← 官方 GitHub release 固定版本二进制（vpn 形态②上游选型提案，需求方定夺）
-#   5. homepage 形态提案：gateway compose 栈双容器（gateway 主容器 + gethomepage
-#      官方镜像独立容器），卡片数据 services.yaml 由 gateway 路由渲染同源生成。
+#   5. homepage 形态（已拍板 D20/D17）：gateway compose 栈双容器（gateway 主容器 +
+#      gethomepage 官方镜像独立容器），卡片数据 services.yaml 由 gateway 路由渲染
+#      同源生成；**homepage 默认启用（进网关即 homepage），其余组件默认关（D20）**。
+#   6. VPN 双装（D21）：xray 默认 + sing-box 可选切换；安装源全部官方上游直连禁 mirror。
+#   7. 推送纪律（D23）：本方案镜像构建推送只经 GitHub Actions 流水线；本地/手动推送禁止。
 
 contract: gateway
 version: 1.0.0
@@ -29,12 +32,18 @@ io_rule:
   exit: 由 contracts/errors.yaml 决定，不得自造
 
 settings:
-  caddy_version: "2.10.0"         # 建议值，待需求方核定
-  tailscale_version: "1.84.3"     # 建议值，待需求方核定
-  easytier_version: "2.4.0"       # 建议值，待需求方核定
-  cloudflared_version: "2025.6.1" # 建议值，待需求方核定
-  singbox_version: "1.12.0"       # vpn 形态②上游选型提案，待需求方定夺
-  homepage_image: "ghcr.io/gethomepage/homepage:latest"  # 形态提案，待需求方核定
+  # 版本口径（D26）：全部「探测最新」构建期探测并回写登记表 config/image-registry.yaml；
+  # 下列为需求导入时 tmp 蓝本登记的参考值（实现以探测结果为准）
+  caddy_version: probe            # 探测最新（tmp 参考 2.10.0）
+  tailscale_version: probe        # 探测最新（tmp 参考 1.84.3）
+  easytier_version: probe         # 探测最新（tmp 参考 2.4.0）
+  cloudflared_version: probe      # 探测最新（tmp 参考 2025.6.1）
+  xray_version: probe             # 探测最新；**默认启用**（D21）
+  singbox_version: probe          # 探测最新；**可选切换**（D21 双装，默认关）
+  homepage_image: "ghcr.io/gethomepage/homepage:latest"  # in-gateway 双容器栈；**默认启用**（D20）
+  homepage_enabled_default: true  # D20：进网关即 homepage
+  components_default_enabled: [homepage]   # 其余组件默认关
+  push_policy: ci-only            # D23：镜像构建推送只经 GitHub Actions
 
 families:
 

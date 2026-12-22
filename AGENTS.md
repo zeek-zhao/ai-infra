@@ -11,16 +11,18 @@
 
 | 路径 | 说明 |
 |---|---|
-| `docs/global/` | **需求唯一事实源**：`01-项目背景` / `02-开发工作流` / `03-核心库需求` / `04-文档规范` |
+| `docs/global/` | **需求唯一事实源**：`01-项目背景` / `02-开发工作流` / `03-核心库需求` / `04-文档规范` / `05-镜像体系需求`（v2.0.0） / `06-镜像体系交接` / `nodes/`（38 节点权威清单 + `archaeology/` 考古存档） |
 | `docs/local/<范围ID>/` | 局部需求与设计，范围 ID 与 `solutions/`、`common/` 同名 |
 | `skills/<英文短名>/SKILL.md` | Agent Skills 规范 |
-| `contracts/` | `errors` / `core` / `restore` 三契约 |
-| `config/image-registry.yaml` | 基底与制品登记表 |
+| `contracts/` | `errors` / `core` / `restore` / `config` / `gateway` 等契约 |
+| `config/image-registry.yaml` | 基底与制品登记表（schema v2：layers 13 + artifacts 7 + mirrors 18；push_policy: ci-only） |
+| `config/ports.yaml` | 端口唯一真源（schema v2：host_port 字段） |
+| `docker/` | **镜像构建集中目录（需求 v2.0.0 D24）**：`Dockerfile.<节点名>` 集中放此；各节点构建所需文件放 `docker/<节点名>/` 子目录（部署期文件仍留 `solutions/<方案ID>/deploy/`） |
 | `features/` | BDD 场景（实现期建立） |
 | `common/base/` | 基底镜像唯一定义 |
 | `solutions/<方案ID>/` | 7 方案 |
 | `scripts/` | 自检与 CI 辅助（实现期建立） |
-| `.github/workflows/` | CI |
+| `.github/workflows/` | CI（镜像构建推送唯一通道，D23） |
 
 ## 3 编排与并行
 
@@ -39,8 +41,12 @@
 6. **需求先行**：`git tag req-frozen/*` 打上之前不启动实现开发。
 7. **配置唯一源 + 随机生成**：每方案一个配置事实源；可随机凭据部署时自动生成落 0600；部署态配置不入库。
 8. **平台变量不写死**：镜像地址一律用 GitHub Actions 变量拼装（`github.repository_owner` / `github.repository` 转小写），不把组织名写死进代码。
-9. **tag 纪律**：只允许 `stable` 与 `stable-<yyyymmdd>`；先测后推、红不入库；缓存走 `<artifact>-cache:buildkit` 独立引用。
+9. **tag 纪律**：只允许 `stable` 与 `stable-<yyyymmdd>`；先测后推、红不入库；缓存走 `<artifact>-cache:buildkit` 独立引用。**mirror 豁免：stub Dockerfile + crane copy 类镜像同步体系按需求 v2.0.0 白名单放行（只放仓不使用侧，D31）。**
 10. **需求与验收基准不可被实现方改写**：`docs/global/**`、`docs/local/**`、`contracts/**`、`AGENTS.md` 只能经需求方确认的需求 PR 变更。
+11. **先读需求再动手**：接手任何范围先按 `docs/global/06-镜像体系交接.md` §2 读档顺序读完需求与 nodes/ 清单，有疑问回需求方确认。
+12. **部署期文件与构建期文件分离**：部署期文件留 `solutions/<方案ID>/deploy/`；构建期文件只进 `docker/<节点名>/`（D24）。
+13. **数据卷口径**：`/work`=用户数据 bind mount（宿主↔容器同路径，默认 pwd 可指定，权限一致）；`/home/dev`=持久数据卷独立；容器内 dev 用户与宿主隔离（D25）。
+14. **镜像构建推送只经 GitHub Actions 流水线**：本地/手动 `docker push` 禁止；本地构建仅限测试不入库（D23，push_policy: ci-only）。
 
 ## 5 需求追溯与文档
 
