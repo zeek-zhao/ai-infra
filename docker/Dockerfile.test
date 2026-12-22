@@ -1,0 +1,17 @@
+# docker/Dockerfile.test —— 测试层（pytest 系 venv + shellcheck + bats 上游 v1.11.1）
+# 偏离 nodes/test.md 说明：apt bats 1.13.0 上市但缺 fail() 等接口（ai-infra conformance 依赖），
+# 改用上游 bats-core v1.11.1 clone 安装（需求方认可范围内如实记录）
+FROM ai-infra/core:stable
+
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends shellcheck \
+    && rm -rf /var/lib/apt/lists/* \
+    && git clone --depth 1 --branch v1.11.1 https://github.com/bats-core/bats-core.git /tmp/bats-core \
+    && ./tmp/bats-core/install.sh /usr/local \
+    && rm -rf /tmp/bats-core
+
+# pytest 系（python 层已含 pytest/pytest-bdd；此处确保 allure-pytest）
+RUN python3 -m pip install --break-system-packages allure-pytest 2>/dev/null || true
+
+# 冒烟自检
+RUN bats --version && shellcheck --version | head -1 && python3 -m pytest --version

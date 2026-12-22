@@ -1,0 +1,14 @@
+# docker/Dockerfile.rust —— Rust 层（rustup minimal profile；D26 probe 实测 1.92.0）
+FROM ai-infra/core:stable
+
+ARG RUST_VERSION=1.92.0
+
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+
+RUN curl -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain ${RUST_VERSION} \
+    && rustc --version && cargo --version
+
+# 冒烟自检
+RUN rustc --version && cargo --version

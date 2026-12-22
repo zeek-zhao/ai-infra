@@ -34,7 +34,7 @@ bases:
 
 # ── 缓存中间层（13，不交付；ci.if_paths 支撑不重编 D4）─────────────────────
 layers:
-  - {name: base,        from: ubuntu:26.04, def: common/base/, software: {dash: 0.5.12, bash: 5.3.9}, env: {PUID: "1000", PGID: "1000", TZ: Asia/Shanghai}}
+  - {name: base,        from: ubuntu:26.04, def: docker/Dockerfile.base, software: {dash: 0.5.12, bash: 5.3.9}, env: {PUID: "1000", PGID: "1000", TZ: Asia/Shanghai}}
   - {name: sources,     from: base,         args: {APT_MIRROR: "", PIP_INDEX_URL: "https://pypi.org/simple", NPM_REGISTRY: "https://registry.npmjs.org", GOPROXY: "https://proxy.golang.org"}, env: {TZ: Asia/Shanghai, LANG: en_US.UTF-8}}
   - {name: core,        from: sources,      software: {apt_strong: "见 docs/global/nodes/core.md（~45件）", apt_optional_probe: [silversearcher-ag, multitail, ncdu]}}
   - {name: node,        from: core,         software: {node: "探测最新(D26)", nvm: "探测最新", pnpm: true, yarn: true}}
@@ -46,7 +46,7 @@ layers:
   - {name: test,        from: core,         software: {bats: "探测最新", pytest: true, pytest-bdd: true, allure-pytest: true, shellcheck: true}}
   - {name: debug,       from: core,         software: {debug_tools: "gdb/valgrind/strace/ltrace/clang系 — 见 docs/global/nodes/debug.md"}}
   - {name: monitor,     from: core,         software: {monitor_tools: "htop/iftop/iotop/atop/nmon/sysstat/ncdu/lsof/psmisc"}}
-  - {name: devbox-base, from: core,         def: layers/devbox-base/, software: {volume_init: ai-infra复用}, template_seeds: [/opt/ai-infra/skel, /opt/ai-infra/seed], preserve: [.zsh_history, .gitconfig, .ssh/, .nvm/, .oh-my-zsh/custom/, .vim/, lazyvim数据]}
+  - {name: devbox-base, from: core,         def: docker/Dockerfile.devbox-base, software: {volume_init: ai-infra复用}, template_seeds: [/opt/ai-infra/skel, /opt/ai-infra/seed], preserve: [.zsh_history, .gitconfig, .ssh/, .nvm/, .oh-my-zsh/custom/, .vim/, lazyvim数据]}
 
 # ── 交付镜像（7；from 链按 D19/D28 修订）─────────────────────────────────
 artifacts:

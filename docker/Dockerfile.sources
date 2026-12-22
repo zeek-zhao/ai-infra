@@ -1,0 +1,23 @@
+# docker/Dockerfile.sources —— 源配置层（阶段 C；需求 v2.0.0 D4/D12/D13）
+# FROM base digest 锁定（ghcr base:stable manifest digest，bld 推送回读）
+FROM ghcr.io/zeek-zhao/base@sha256:sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL="https://pypi.org/simple"
+ARG NPM_REGISTRY="https://registry.npmjs.org"
+ARG GOPROXY="https://proxy.golang.org"
+
+# 源 ARG 化：默认官方上游；镜像源经 --build-arg 注入（禁写死 mirror）
+RUN if [ -n "$APT_MIRROR" ]; then \
+      sed -i "s|http://archive.ubuntu.com/ubuntu|$APT_MIRROR|g; s|http://security.ubuntu.com/ubuntu|$APT_MIRROR|g" /etc/apt/sources.list* 2>/dev/null || true; \
+    fi \
+    && printf 'PIP_INDEX_URL=%s\nNPM_REGISTRY=%s\nGOPROXY=%s\n' "$PIP_INDEX_URL" "$NPM_REGISTRY" "$GOPROXY" > /etc/profile.d/ai-infra-sources.sh \
+    && chmod 0644 /etc/profile.d/ai-infra-sources.sh
+
+# locale en_US.UTF-8
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends locales \
+    && sed -i 's/^# *en_US.UTF-8/en_US.UTF-8/' /etc/locale.gen \
+    && locale-gen en_US.UTF-8 \
+    && rm -rf /var/lib/apt/lists/*
+ENV LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
