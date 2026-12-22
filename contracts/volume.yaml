@@ -1,0 +1,88 @@
+# contracts/volume.yaml
+#
+# volume-init 契约 —— 语义层（开工顺序步骤 6）。
+#
+# 规则（违反即返工）：
+#   1. 本文件为新文件＝需求面扩展：签名单列实现 PR「新增契约声明待需求方确认」节。
+#   2. 错误码优先复用 contracts/errors.yaml 已登记码（CORE-FS-001、DK-VOL-003/001），
+#      本契约不新增码。
+#   3. 语义层必须消费原语层（common/docker 的 dk_volume_check / dk_cli），
+#      不重复实现（03 §4.1 分层判据）。
+#   4. authority: shell，单实现（需求 Q10：双实现双跑范围仅核心层），无 conformance 节。
+#   5. dry-run 与实际执行共用同一计划函数——计划即唯一事实源（修 03 §6 缺陷 #4 的根）。
+
+contract: volume
+version: 1.0.0
+updated: 2026-12-22
+runtime:
+  shell_target: dash              # 与 core/docker 同一基底：ubuntu:26.04 /bin/sh = dash
+  shell_tested_on: [ubuntu:26.04]
+  impl: shell 单实现              # Q10：核心层以外不做 py 镜像
+
+io_rule:
+  stdout: 计划/行为记录行（动作<TAB>源绝对路径<TAB>目标绝对路径）或命中相对路径列表
+  stderr: 人类可读日志与事件（复用 common/core 事件设施）
+  exit: 由 contracts/errors.yaml 决定，不得自造
+
+families:
+
+  # ══════════════════════════════════════════════════════
+  # 族：init —— 卷初始化（计划/执行分离）
+  # ══════════════════════════════════════════════════════
+  init:
+    purpose: 回答「卷里旧数据哪些覆盖、哪些保留」：计划即唯一事实源，apply 复用同一计划（修缺陷 #4）；保留清单在目标卷根内展开且支持含空格路径（修缺陷 #5）
+    authority: shell
+    origin: 重写（03 §4.1 语义层定位、§6 缺陷 #4/#5）
+    consumers: [deploy, backup, devbox-init]
+    functions:
+
+      - name: vi_preserve_resolve
+        status: declared
+        step: 6
+        summary: 保留清单 glob 解析——在目标卷根目录内展开，支持含空格路径（修缺陷 #5）
+        args:
+          - {name: list_file, required: true, note: "保留清单：每行一个 glob；# 注释与空行跳过"}
+          - {name: target_root, required: true, note: "目标卷根目录（展开基准，不再落在调用者目录）"}
+        returns:
+          0: 成功；stdout 逐行输出命中条目的目标相对路径（含空格原样）
+          1: 清单或根目录不存在（无语义码，参数/运行错误 exit 1）
+        note: "glob=shell 通配（* 不跨目录、不匹配点开头文件，子目录模式如 space dir/*.conf 可用）；路径约定不含换行"
+        consumers: [vi_plan, vi_apply, deploy, backup]
+
+      - name: vi_plan
+        status: declared
+        step: 6
+        summary: 生成操作计划（只读）：逐条目=动作 copy|preserve|skip + 源/目标绝对路径，TAB 分隔
+        args:
+          - {name: source_dir, required: true, note: "种子内容目录"}
+          - {name: target_dir, required: true, note: "目标卷根目录（普通目录模式）"}
+          - {name: preserve_file, required: false, note: "--preserve-file <清单>"}
+          - {name: dry_run, type: bool, default: false, note: "--dry-run：计划本身只读，此旗标为显式声明（与执行无第二套逻辑）"}
+        returns:
+          0: 成功；stdout 输出计划行（按目标相对路径排序）
+          1: {error: CORE-FS-001, note: 源目录不存在}
+          1.1: 清单缺失或参数错误（无语义码，exit 1）
+        note: "条目粒度=文件（父目录随复制自动创建）；动作判定：目标存在且命中保留=preserve、目标存在且内容一致=skip、否则=copy；目标独有旧数据不进计划（无动作、天然保留）"
+        consumers: [vi_apply, deploy, backup]
+
+      - name: vi_apply
+        status: declared
+        step: 6
+        summary: 执行计划并逐条产出行为记录行（格式与 vi_plan 逐行一致；--dry-run 只打印不执行）
+        args:
+          - {name: source_dir, required: true}
+          - {name: target_dir, required: false, note: "普通目录模式；与 --volume 二选一"}
+          - {name: volume, required: false, note: "--volume <名>：docker 卷模式，先经 dk_volume_check 归属闸门再解析挂载点"}
+          - {name: solution, required: false, note: "--solution <方案ID>（卷模式闸门用）"}
+          - {name: preserve_file, required: false}
+          - {name: take_over, type: bool, default: false, note: "卷模式接管逃生门（配合 --yes 经 CONF-001）"}
+          - {name: assume_yes, type: bool, default: false}
+          - {name: dry_run, type: bool, default: false, note: "--dry-run：只输出计划不执行（与 vi_plan 同一函数，不说谎）"}
+        returns:
+          0: 执行完成（--dry-run 为只读计划）；行为记录与计划逐行一致；幂等：重复 apply 对已一致条目全 skip
+          1: {error: CORE-FS-001, note: 源目录不存在或条目复制写入失败}
+          1.1: {error: DK-VOL-003, note: 卷模式：卷缺 ai-infra 标签（透传 dk_volume_check，报归属）}
+          1.2: {error: DK-VOL-001, note: 卷模式：归属不符（透传，报归属）}
+          1.3: 清单缺失或参数错误（无语义码，exit 1）
+        note: "卷模式闸门消费原语层 dk_volume_check（--take-over/--yes 透传其逃生门语义）；复制失败即中止（CORE-FS-001）"
+        consumers: [deploy, backup, devbox-init]

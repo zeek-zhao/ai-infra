@@ -31,23 +31,33 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init]" >&2
     exit 1
     ;;
 esac
 
-# docker 组步骤按需加载（cli/volume 目标，含 all）
+# docker / volume 组步骤按需加载（cli/volume/init 目标，含 all）
 case " $targets " in
-  *" cli "*|*" volume "*)
+  *" cli "*|*" volume "*|*" init "*)
     if [ ! -r "$ROOT/features/steps/docker.bash" ]; then
       echo "错误: 缺少 features/steps/docker.bash" >&2
       exit 1
     fi
     # shellcheck source=steps/docker.bash
     . "$ROOT/features/steps/docker.bash"
+    ;;
+esac
+case " $targets " in
+  *" init "*)
+    if [ ! -r "$ROOT/features/steps/volume.bash" ]; then
+      echo "错误: 缺少 features/steps/volume.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/volume.bash
+    . "$ROOT/features/steps/volume.bash"
     ;;
 esac
 
@@ -66,12 +76,22 @@ for t in $targets; do
     cli|volume)
       feat="$ROOT/features/docker/$t.feature"
       gen="$ROOT/features/docker/.gen-$t.bats"
+      extra_load="load '../steps/docker'"
       setup_line='setup() { docker_setup; }'
       teardown_line='teardown() { docker_teardown; }'
+      ;;
+    init)
+      feat="$ROOT/features/volume/$t.feature"
+      gen="$ROOT/features/volume/.gen-$t.bats"
+      extra_load="load '../steps/docker'
+load '../steps/volume'"
+      setup_line='setup() { volume_setup; }'
+      teardown_line='teardown() { volume_teardown; }'
       ;;
     *)
       feat="$ROOT/features/core/$t.feature"
       gen="$ROOT/features/core/.gen-$t.bats"
+      extra_load=""
       setup_line='setup() { core_setup; }'
       teardown_line='teardown() { core_teardown; }'
       ;;
@@ -81,8 +101,6 @@ for t in $targets; do
     exit 1
   fi
   gen_files="$gen_files $gen"
-  extra_load=""
-  case $t in cli|volume) extra_load="load '../steps/docker'" ;; esac
   {
     gherkin_scenarios "$t" "$feat" | awk -v setup_line="$setup_line" -v teardown_line="$teardown_line" -v extra_load="$extra_load" '
       BEGIN {
