@@ -81,10 +81,13 @@ for t in $targets; do
     exit 1
   fi
   gen_files="$gen_files $gen"
+  extra_load=""
+  case $t in cli|volume) extra_load="load '../steps/docker'" ;; esac
   {
-    gherkin_scenarios "$t" "$feat" | awk -v setup_line="$setup_line" -v teardown_line="$teardown_line" '
+    gherkin_scenarios "$t" "$feat" | awk -v setup_line="$setup_line" -v teardown_line="$teardown_line" -v extra_load="$extra_load" '
       BEGIN {
         print "load \x27../steps/core\x27"
+        if (extra_load != "") print extra_load
         print "bats_require_minimum_version 1.5.0"
         print ""
         print setup_line
