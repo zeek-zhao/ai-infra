@@ -1,5 +1,5 @@
 # docker/Dockerfile.magpie-gw —— 自建候选·双轨恒备（D18；触发条件：官方镜像升级保不住数据）
-FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+FROM ghcr.io/zeek-zhao/ai-infra/base:stable
 
 # magpie 运行时（安装源如实记录：PyPI "magpie" 名被同名小包占用，Catalyst Magpie
 # 上游 GitHub 定位待需求方提供——安装待核定；数据/配置全落 /data 卷）
