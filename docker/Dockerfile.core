@@ -1,6 +1,9 @@
 # docker/Dockerfile.core —— 系统工具层（~45 件一次装全；需求 D12/D15；nodes/core.md 权威）
 # FROM sources（登记制品；层间本地 tag 引用——manifest digest 锁定随 CI 阶段 F 首推完成）
-FROM ai-infra/sources:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/sources:stable
+
+FROM ${BUILD_BASE_REF}
 
 # 全体系唯一系统包面：单 RUN 合层 + --no-install-recommends + 清 man/docs/locale 清单
 RUN apt-get update \

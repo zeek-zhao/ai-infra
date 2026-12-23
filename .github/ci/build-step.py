@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+# .github/ci/build-step.py —— CI 构建步骤封装（build/smoke/push/digest 输出）
+#
+# 用法：build-step.py <名> [--build-base-ref <registry ref>] [--push] [--digest-out <output 名>]
+# 行为（D23：仅本流水线内推送；D4：--cache-to type=ghcr <名>-cache）：
+#   1. docker buildx build --load -t ai-infra/<名>:stable --build-arg BUILD_BASE_REF=<ref>
+#      --cache-from/to type=registry,ref=ghcr…/ai-infra/<名>-cache:buildkit
+#   2. 冒烟（镜像内版本自检已内嵌 Dockerfile RUN；此处以 docker run 兜底探活）
+#   3. --push：docker push stable（stable-<当日> 同推）→ digest 写 GITHUB_OUTPUT/--digest-out
+#   4. --push 成功后写 skip-check 基线（.github/ci/baseline/<名>.txt = input_hash|上游digest）
+# PR 语境（GITHUB_EVENT_NAME=pull_request）跳过 push——只测不推。
+import os
+import subprocess
+import sys
+import datetime
+
+name = sys.argv[1] if len(sys.argv) > 1 else ""
+args = sys.argv[2:]
+build_base_ref = ""
+do_push = False
+digest_out = ""
+i = 0
+while i < len(args):
+    if args[i] == "--build-base-ref":
+        build_base_ref = args[i + 1]
+        i += 2
+    elif args[i] == "--push":
+        do_push = True
+        i += 1
+    elif args[i] == "--digest-out":
+        digest_out = args[i + 1]
+        i += 2
+    else:
+        i += 1
+
+owner = os.environ.get("GITHUB_REPOSITORY_OWNER", "").lower() or os.environ.get("GH_OWNER", "owner")
+repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+repo_root = os.path.dirname(repo_root)
+registry = f"ghcr.io/{owner}/ai-infra"
+image = f"{registry}/{name}:stable"
+event = os.environ.get("GITHUB_EVENT_NAME", "")
+is_push = do_push and event != "pull_request"
+date = datetime.datetime.utcnow().strftime("%Y%m%d")
+
+
+def run(cmd):
+    print("+", " ".join(cmd))
+    r = subprocess.run(cmd)
+    if r.returncode != 0:
+        sys.exit(r.returncode)
+
+
+build_cmd = ["docker", "buildx", "build", "--load",
+             "-f", f"docker/Dockerfile.{name}", "-t", image]
+if build_base_ref:
+    build_cmd += ["--build-arg", f"BUILD_BASE_REF={build_base_ref}"]
+build_cmd += ["--cache-from", f"type=registry,ref={registry}/{name}-cache:buildkit"]
+if is_push:
+    build_cmd += ["--cache-to", f"type=registry,ref={registry}/{name}-cache:buildkit,mode=max"]
+build_cmd += [repo_root]
+run(build_cmd)
+
+# 冒烟兜底探活（每 Dockerfile 已内嵌版本自检 RUN；此处探活镜像可运行）
+run(["docker", "run", "--rm", "--entrypoint", "/bin/sh", image, "-c", "echo smoke-alive"])
+
+if is_push:
+    run(["docker", "push", image])
+    dated = f"{registry}/{name}:stable-{date}"
+    run(["docker", "tag", image, dated])
+    run(["docker", "push", dated])
+    # digest（manifest）——push 后经 imagetools 读取
+    r = subprocess.run(["docker", "buildx", "imagetools", "inspect", image],
+                       capture_output=True, text=True)
+    digest = ""
+    for ln in r.stdout.splitlines():
+        if ln.startswith("Digest:"):
+            digest = ln.split("Digest:", 1)[1].strip()
+    digest = digest or subprocess.run(
+        ["docker", "image", "inspect", "--format", "{{index .RepoDigests 0}}", image],
+        capture_output=True, text=True).stdout.strip().split("@")[-1]
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out and digest_out:
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(f"{digest_out}={digest}\n")
+    print(f"digest={digest}")
+
+# 写 skip-check 基线（input_hash 复算——与 skip-check.py 同源）
+import hashlib  # noqa: E402
+h = hashlib.sha256()
+df = os.path.join(repo_root, "docker", f"Dockerfile.{name}")
+if os.path.isfile(df):
+    h.update(open(df, "rb").read())
+ctx = os.path.join(repo_root, "docker", name)
+if os.path.isdir(ctx):
+    for root, dirs, files in os.walk(ctx):
+        dirs.sort()
+        for fn in sorted(files):
+            p = os.path.join(root, fn)
+            h.update(p.encode())
+            h.update(open(p, "rb").read())
+if is_push:
+    bl = os.path.join(repo_root, ".github", "ci", "baseline")
+    os.makedirs(bl, exist_ok=True)
+    with open(os.path.join(bl, f"{name}.txt"), "w", encoding="utf-8") as fh:
+        fh.write(f"{h.hexdigest()}|{build_base_ref}")
+print(f"build-step {name} done（push={is_push}）")

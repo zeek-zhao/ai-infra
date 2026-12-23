@@ -1,5 +1,8 @@
 # docker/Dockerfile.node —— Node.js 层（D26：NODE 24 LTS probe 实测 v24.11.0 Jod；SHASUMS 强制校验）
-FROM ai-infra/core:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/core:stable
+
+FROM ${BUILD_BASE_REF}
 
 ARG NODE_VERSION=v24.11.0
 ARG NODE_ARCH=linux-x64

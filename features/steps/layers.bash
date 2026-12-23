@@ -22,23 +22,21 @@ step_when_校验层文件() {
 }
 
 step_when_校验层_FROM() {
+  # 阶段 F ARG 化（D4/D23）：sources 起各层 ARG BUILD_BASE_REF（CI 传上游 registry
+  # digest ref）+ FROM ${BUILD_BASE_REF}；本地缺省=登记制品 tag
   local bad=""
-  # base：ubuntu digest 锁定
   grep -qE '^FROM ubuntu:26\.04@sha256:a8417def' "$(layer_file base)" \
     || bad="$bad base(ubuntu@sha256)"
-  # sources：ghcr base digest 锁定
-  grep -qE '^FROM ghcr.io/.+/base@sha256:[0-9a-f]{64}' "$(layer_file sources)" \
-    || bad="$bad sources(base@sha256)"
-  # 其余 11 层：FROM 登记制品 ai-infra/<上游>:stable
-  for pair in core:sources node:core python:core go:core java:core rust:core cli:core test:core debug:core monitor:core devbox-base:core; do
+  for pair in sources:base core:sources node:core python:core go:core java:core rust:core cli:core test:core debug:core monitor:core devbox-base:core; do
     local l=${pair%%:*} up=${pair#*:}
-    grep -qE "^FROM ai-infra/$up:stable" "$(layer_file "$l")" \
-      || bad="$bad $l(FROM $up)"
+    local f; f=$(layer_file "$l")
+    grep -q 'ARG BUILD_BASE_REF=' "$f" || bad="$bad $l(缺ARG)"
+    grep -q 'FROM ${BUILD_BASE_REF}' "$f" || bad="$bad $l(FROM未模板化)"
   done
   if [ -n "$bad" ]; then
     fail "FROM 形态违规:$bad"
   fi
-  printf 'from_form=ok\n'
+  printf 'from_form=arg-ok\n'
 }
 
 step_when_校验层登记() {

@@ -1,6 +1,9 @@
 # docker/Dockerfile.devbox-dsh —— DSH 差量层（D19：FROM devbox-ssh；D27：无 VPN 端口）
 # builder：node:24-slim 解析 @deepseek-ai/dsh + playwright chromium 烘焙
 # 如实注记：@deepseek-ai/dsh 为 npm 探测安装（包不可得时落骨架占位——DSH 差量细节留方案里程碑）
+# BUILD_BASE_REF：CI 传上游 registry digest ref（全局 ARG，作用于 final FROM）
+ARG BUILD_BASE_REF=ai-infra/devbox-ssh:stable
+
 FROM node:24-slim AS dsh-builder
 
 RUN rm -rf /build/node_modules /build/package-lock.json \
@@ -14,7 +17,8 @@ RUN mkdir -p /opt/dsh/node_modules /opt/dsh/ms-playwright \
          && cp -R node_modules/@deepseek-ai /opt/dsh/node_modules/ \
          || echo "npm: @deepseek-ai/dsh 不可得（骨架占位）"; }
 
-FROM ai-infra/devbox-ssh:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+FROM ${BUILD_BASE_REF}
 
 # DSH 差量（npm 运行时继承 devbox-ssh node ✓；chromium 烘焙在 /opt/dsh/ms-playwright）
 COPY --from=dsh-builder /opt/dsh /opt/dsh

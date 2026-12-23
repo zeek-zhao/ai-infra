@@ -1,5 +1,8 @@
 # docker/Dockerfile.python —— Python 层（apt 3.14.x 实测 3.14.4；venv 优先；质量工具集 nodes/python.md）
-FROM ai-infra/core:stable
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
+ARG BUILD_BASE_REF=ai-infra/core:stable
+
+FROM ${BUILD_BASE_REF}
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \

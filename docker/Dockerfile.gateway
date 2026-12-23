@@ -75,10 +75,9 @@ RUN curl -fsSL "https://github.com/EasyTier/EasyTier/releases/download/${EASYTIE
     && chmod 0755 /usr/local/bin/easytier-* \
     && rm -rf /tmp/et /tmp/xray.zip
 
-# node 运行时（homepage standalone 运行所需；来自 node 层，probe 版本一致）
-COPY --from=ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
-COPY --from=ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
-ENV PATH=/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PATH
+# node 运行时（homepage standalone 运行所需；homepage-builder=node:24-slim 自含 node ✓
+# 零外部镜像依赖——Actions/COPY --from 跨镜像解析限制的稳妥形态）
+COPY --from=homepage-builder /usr/local/bin/node /usr/local/bin/node
 
 # homepage（in-gateway 默认启用 D20；standalone 产物 + 静态资源）
 COPY --from=homepage-builder /build/.next/standalone /opt/homepage

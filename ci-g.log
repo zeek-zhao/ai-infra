@@ -1,0 +1,7 @@
+── 运行场景组: ci（IMPL=sh）──
+1..5
+ok 1 ci::build.yml 关键段在位
+ok 2 ci::Dockerfile ARG 化（BUILD_BASE_REF 模板）
+ok 3 ci::job 依赖序与登记表 from 链一致（python 模拟断言——act 不可用替代）
+ok 4 ci::prune.yml 关键段在位
+ok 5 ci::prune-list 离线单测（10 tag → 删 7 留 3）
