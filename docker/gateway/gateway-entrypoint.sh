@@ -15,30 +15,33 @@ fi
 export TLS_CERT="$CERT_DIR/gateway.crt"
 export TLS_KEY="$CERT_DIR/gateway.key"
 
-# 2) Caddyfile：无挂载配置则落镜像内烘焙基线（全关默认+selfcheck 反代）
+# 2) Caddyfile：无挂载配置则落镜像内烘焙基线（F1 端口参数化 GW_HTTPS_PORT 默认
+#    8000 对齐 ports.yaml；F2 handle 顺序消 respond 兜底抢占 /selfcheck/*）
+HTTPS_PORT="${GW_HTTPS_PORT:-8000}"
 if [ ! -s "$CADDYFILE" ]; then
   mkdir -p "$(dirname "$CADDYFILE")"
-  cat > "$CADDYFILE" <<'CADDY'
+  cat > "$CADDYFILE" <<CADDY
 {
-	admin off
+	auto_https off
 }
 
-https://:8443 {
-	tls {$TLS_CERT} {$TLS_KEY}
-	respond "ai-infra gateway"
-}
-
-https://:8443/selfcheck/* {
-	tls {$TLS_CERT} {$TLS_KEY}
-	reverse_proxy 127.0.0.1:9998
+https://:${HTTPS_PORT} {
+	tls {env.TLS_CERT} {env.TLS_KEY}
+	handle /selfcheck/* {
+		reverse_proxy 127.0.0.1:9998
+	}
+	handle {
+		respond "ai-infra gateway"
+	}
 }
 
 http://:80 {
-	respond "ai-infra gateway"
-}
-
-http://:80/selfcheck/* {
-	reverse_proxy 127.0.0.1:9998
+	handle /selfcheck/* {
+		reverse_proxy 127.0.0.1:9998
+	}
+	handle {
+		respond "ai-infra gateway"
+	}
 }
 CADDY
 fi

@@ -165,7 +165,9 @@ jobs:
         }}
     secrets: inherit
   mcp-gw:
-    needs: base
+    needs:
+      - base
+      - node
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: mcp-gw

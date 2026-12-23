@@ -118,3 +118,10 @@ Feature: 组件化网关与入口联动渲染
     When 渲染拉起参数（sock_ro 启用）
     Then 退出码为 0
     And 拉起参数含只读 sock 挂载
+
+  Scenario: 入口烘焙基线端口参数化与路由顺序（批 2 F1/F2）
+    Given 自检守护进程入库且语法正确
+    When 触发自检报告生成
+    Then 退出码为 0
+    And 烘焙基线含 GW_HTTPS_PORT 参数化
+    And 烘焙基线 handle 路由先于兜底 respond
