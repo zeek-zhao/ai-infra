@@ -36,7 +36,7 @@ elif name == "mcp-gw":
     gh = arg("GITHUB_MCP_VERSION")
     gh = gh if gh.startswith("v") else "v" + gh
     files = [
-        (f"https://github.com/github/github-mcp-server/releases/download/{gh}/github-mcp-server_{gh.lstrip('v')}_Linux_x86_64.tar.gz",
+        (f"https://github.com/github/github-mcp-server/releases/download/{gh}/github-mcp-server_Linux_x86_64.tar.gz",
          "github-mcp-server_Linux_x86_64.tar.gz"),
         (f"https://github.com/github/github-mcp-server/releases/download/{gh}/github-mcp-server_{gh.lstrip('v')}_checksums.txt",
          "checksums.txt"),
