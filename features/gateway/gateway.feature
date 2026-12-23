@@ -106,3 +106,15 @@ Feature: 组件化网关与入口联动渲染
     When 触发自检报告生成
     Then 退出码为 0
     And 报告页含统一质检标题
+
+  Scenario: 容器常驻（秒退修复——entrypoint 前台链）
+    Given gateway 镜像已构建
+    When 启动 gateway 容器并等待 3 秒
+    Then 退出码为 0
+    And 容器仍在运行
+
+  Scenario: docker.sock 只读挂载断言（R-A 标签发现通道）
+    Given gateway 声明含 sock_ro=true
+    When 渲染拉起参数（sock_ro 启用）
+    Then 退出码为 0
+    And 拉起参数含只读 sock 挂载

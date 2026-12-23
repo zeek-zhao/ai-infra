@@ -96,10 +96,11 @@ COPY --from=homepage-builder /build/.next/standalone /opt/homepage
 COPY --from=homepage-builder /build/.next/static /opt/homepage/.next/static
 COPY --from=homepage-builder /build/public /opt/homepage/public
 
-# 统一质检中心（R-A）与 certgen（R-C）入库脚本
+# 统一质检中心（R-A）与 certgen（R-C）与入口（批 1 缺陷修复：秒退）入库脚本
 COPY docker/gateway/selfcheck-daemon.py /opt/ai-infra/selfcheck-daemon.py
 COPY docker/gateway/certgen.sh /opt/ai-infra/certgen.sh
-RUN chmod 0755 /opt/ai-infra/certgen.sh /opt/ai-infra/selfcheck-daemon.py
+COPY docker/gateway/gateway-entrypoint.sh /opt/ai-infra/gateway-entrypoint.sh
+RUN chmod 0755 /opt/ai-infra/certgen.sh /opt/ai-infra/selfcheck-daemon.py /opt/ai-infra/gateway-entrypoint.sh
 
 # homepage 统一质检卡片（指向 /selfcheck 报告页——点击=触发+看报告）
 RUN mkdir -p /opt/homepage/config \
@@ -127,3 +128,6 @@ RUN caddy version \
     && echo gateway-smoke-ok
 
 EXPOSE 8000 9999
+
+# 容器入口（批 1 缺陷修复：秒退四项——certgen→Caddyfile→daemon→exec caddy 前台）
+ENTRYPOINT ["/opt/ai-infra/gateway-entrypoint.sh"]
