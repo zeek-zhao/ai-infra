@@ -1,6 +1,5 @@
 name: baseline
-
-on:
+'on':
   pull_request:
   push:
     branches:
@@ -123,6 +122,25 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Workflow trigger keys（M10：顶层键含字面 on，禁 YAML 1.1 布尔 True 键）
+        run: |
+          python3 - <<'PY'
+          import glob
+          import sys
+          import yaml
+          bad = False
+          for f in sorted(glob.glob('.github/workflows/*.yml')):
+              d = yaml.safe_load(open(f, encoding='utf-8'))
+              keys = [k for k in (d.keys() if isinstance(d, dict) else [])]
+              if 'on' not in [str(k) for k in keys]:
+                  print(f'FAIL: {f}: 顶层缺字面 on 键（现有: {keys}）')
+                  bad = True
+              for k in keys:
+                  if k is True:
+                      print(f'FAIL: {f}: 触发键被 YAML 1.1 布尔化（on→True）——请加引号写成 \'on\':')
+                      bad = True
+          sys.exit(1 if bad else 0)
+          PY
       - name: YAML syntax for contracts and config
         run: |
           python3 - <<'PY'
