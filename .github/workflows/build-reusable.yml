@@ -1,0 +1,118 @@
+# =============================================================================
+# build-reusable.yml —— 单制品构建复用 workflow（阶段 F T-1.3：消 20 job 复制粘贴）
+#
+# 职责（单制品一次调用完成）：预下载（gateway/mcp-gw 特例，版本单源=Dockerfile ARG）
+# → skip-check（M2：input hash 基线 cache + registry manifest digest 比对）
+# → buildx build --load（BUILD_BASE_REF=上游 registry digest ref，D4 不重编）
+# → 探活冒烟 → push（stable + stable-<当日>；PR 语境只测不推，D23）
+# → digest 输出（outputs.digest → 下游 --build-base-ref）
+#
+# 调用：uses: ./.github/workflows/build-reusable.yml
+#       with: { name: <制品名>, upstream-ref: <上游 stable digest ref 或空> }
+#       secrets: inherit
+# =============================================================================
+name: build-reusable
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: "制品名（docker/Dockerfile.<名>）"
+        required: true
+        type: string
+      upstream-ref:
+        description: "上游 stable digest ref（ghcr…/<上游>:stable@sha256:…；空=无上游）"
+        required: false
+        type: string
+      push:
+        description: "是否推送（PR 语境=false 只测不推，D23）"
+        required: false
+        type: boolean
+    outputs:
+      digest:
+        description: "推送后 manifest digest"
+        value: ${{ jobs.build.outputs.digest }}
+      skipped:
+        description: "输入未变跳过"
+        value: ${{ jobs.build.outputs.skipped }}
+
+concurrency:
+  group: build-${{ inputs.name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
+      GH_ACTOR: ${{ github.actor }}
+      UPSTREAM_DIGEST: ${{ inputs.upstream-ref }}
+    outputs:
+      digest: ${{ steps.step.outputs.digest }}
+      skipped: ${{ steps.skip.outputs.skipped }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # M2：input hash 基线跨 run 持久化（actions/cache；弃工作树 baseline 方案）
+      - name: 恢复 input hash 基线
+        uses: actions/cache@v4
+        with:
+          path: .github/ci/baseline
+          key: ci-input-${{ inputs.name }}-${{ github.ref_name }}
+          restore-keys: ci-input-${{ inputs.name }}-
+
+      - name: 安装 crane（go-containerregistry v0.20.3）
+        run: |
+          curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.20.3/go-containerregistry_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin crane
+          crane version
+
+      - name: 本层 registry stable manifest digest（M2 比对源）
+        id: reg
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          d=$(crane digest "ghcr.io/$OWNER/ai-infra/${{ inputs.name }}:stable" 2>/dev/null || true)
+          echo "digest=$d" >> "$GITHUB_OUTPUT"
+
+      - name: skip-check（D4 不重编）
+        id: skip
+        env:
+          REGISTRY_STABLE_DIGEST: ${{ steps.reg.outputs.digest }}
+        run: python3 .github/ci/skip-check.py "${{ inputs.name }}"
+
+      # 预下载（gateway/mcp-gw 特例；版本单源=Dockerfile ARG——解析生成 URL）
+      - name: 预下载发行包（gateway/mcp-gw；版本=Dockerfile ARG 单源）
+        if: steps.skip.outputs.skipped != 'true' && (inputs.name == 'gateway' || inputs.name == 'mcp-gw')
+        run: python3 .github/ci/preload.py "${{ inputs.name }}"
+
+      - name: build + smoke + push（CI-only；build-step.py 单次调用——消除双重构建）
+        id: step
+        env:
+          BUILD_BASE_REF: ${{ inputs.upstream-ref }}
+          DO_PUSH: ${{ inputs.push }}
+        run: python3 .github/ci/build-step.py "${{ inputs.name }}" --push --digest-out digest
+
+      # 基线写回（cache save；push 语境才更新基线——PR 只测不推不污染基线）
+      - name: 基线写回
+        if: steps.skip.outputs.skipped != 'true' && inputs.push
+        run: |
+          mkdir -p .github/ci/baseline
+          python3 - .github/ci/baseline "${{ inputs.name }}" "${{ inputs.upstream-ref }}" <<'PYEOF'
+          import hashlib, os, sys
+          name, up = sys.argv[2], sys.argv[3]
+          here = sys.argv[1]
+          h = hashlib.sha256()
+          df = os.path.join("docker", f"Dockerfile.{name}")
+          if os.path.isfile(df):
+              h.update(open(df, "rb").read())
+          ctx = os.path.join("docker", name)
+          if os.path.isdir(ctx):
+              for root, dirs, files in os.walk(ctx):
+                  dirs.sort()
+                  for fn in sorted(files):
+                      p = os.path.join(root, fn)
+                      h.update(p.encode())
+                      h.update(open(p, "rb").read())
+          with open(os.path.join(here, f"{name}.txt"), "w") as fh:
+              fh.write(f"{h.hexdigest()}|{up}")
+          PYEOF

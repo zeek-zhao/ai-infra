@@ -2,7 +2,7 @@
 # homepage in-gateway 默认启用 D20——多阶段 node:24-slim 构建 gethomepage 源码，
 # final 携 node 运行时（重量代价如实记录：镜像体积增加 ~300MB））
 # 版本全部 probe 实测（阶段 B 留档）；安装源官方上游直连禁 mirror
-FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8 AS runtime-base
+FROM ghcr.io/zeek-zhao/ai-infra/base:stable AS runtime-base
 
 # ── homepage builder（gethomepage 源码构建）────────────────────────
 FROM node:24-slim AS homepage-builder

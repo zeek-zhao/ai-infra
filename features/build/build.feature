@@ -69,12 +69,17 @@ Feature: 分层构建引擎
     Then 退出码为 1
     And 无语义码
 
-  @contract(bld_push, 0)
-  Scenario: 冒烟通过后真实推送 ghcr stable（含缓存独立引用）
+  Scenario: 非 CI 环境本地推送被硬闸拒绝（D23 红线——需求方立线改向）
     Given 已登录 ghcr
     When 构建制品 制品为 base 上下文为仓库根 Dockerfile 为 docker/Dockerfile.base 标签为 ghcr.io/zeek-zhao/base:stable
     And 冒烟制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:stable
     And 推送制品 制品为 base 镜像为 ghcr.io/zeek-zhao/base:stable 标签为 stable
+    Then 退出码为 1
+    And 语义码为 DK-BLD-003
+
+  @contract(bld_push, 0)
+  Scenario: registry 拉取验证（G 阶段 ghcr ai-infra/base:stable 在位实证）
+    Given 已登录 ghcr
+    When 拉取验证 镜像为 ghcr.io/zeek-zhao/ai-infra/base:stable
     Then 退出码为 0
-    And 输出键 pushed 值为 ghcr.io/zeek-zhao/base:stable
-    And 输出键 digest 值以 sha256 开头
+    And 拉取成功

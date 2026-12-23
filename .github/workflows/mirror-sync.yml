@@ -72,10 +72,11 @@ jobs:
             | tar -xz -C /usr/local/bin crane
           crane version
 
-      - name: ghcr 登录（GITHUB_TOKEN 同仓包关联自动可写）
-        run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: ghcr 登录（GHCR_PUSH_TOKEN——嵌套名 ai-infra/* 包 GITHUB_TOKEN denied 实证，D2 路径）
+        run: echo "${{ secrets.GHCR_PUSH_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: 同步 + 幂等比对 + 回写（scripts/mirror-sync-run.py）
+      - name: 同步 + 幂等比对（scripts/mirror-sync-run.py；MIRROR_SUMMARY 唯一路径）
+        id: sync
         env:
           MIRROR_SUMMARY: /tmp/mirror-results-${{ matrix.name }}.json
           GITHUB_REPOSITORY_OWNER: ${{ github.repository_owner }}
@@ -88,7 +89,12 @@ jobs:
             --filter "${{ inputs.mirror == '' && matrix.name || inputs.mirror }}" \
             --dest-owner "$OWNER" --date "$DATE"
 
-      - name: digest 回写登记表（变更才提交）
+      - name: digest 结果 artifact 上传（回写收敛 collect 末位单 job——M7）
+        uses: actions/upload-artifact@v4
+        with:
+          name: mirror-digest-${{ matrix.name }}
+          path: /tmp/mirror-results-${{ matrix.name }}.json
+          if-no-files-found: warn
         run: |
           git config user.name "mirror-sync-bot"
           git config user.email "github-actions[bot]@users.noreply.github.com"
@@ -100,7 +106,41 @@ jobs:
             echo "登记表无变更（幂等）"
           fi
 
-  summary:
+  collect:
+    needs: [parse, sync]
+    runs-on: ubuntu-latest
+    if: always()
+    outputs:
+      conclusion: ${{ steps.conclude.outputs.conclusion }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: 下载各件 digest 结果
+        uses: actions/download-artifact@v4
+        with:
+          pattern: mirror-digest-*
+          path: /tmp/digests
+          merge-multiple: true
+
+      - name: digest 回写登记表（收敛末位单 job；变更才提交）
+        run: |
+          git config user.name "mirror-sync-bot"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          python3 scripts/mirror-collect.py --registry config/image-registry.yaml --results-dir /tmp/digests
+          if ! git diff --quiet config/image-registry.yaml; then
+            git add config/image-registry.yaml
+            git commit -m "chore(mirror): nightly digest 回写登记表（collect 单 job 收敛）"
+            git push
+          else
+            echo "登记表无变更（幂等）"
+          fi
+
+      - name: conclusion（矩阵失败计入）
+        id: conclude
+        run: |
+          FAILS=$(grep -rl '"status": "FAIL"' /tmp/digests 2>/dev/null | wc -l)
+          SYNC=$(grep -rh '"status": "SYNC"' /tmp/digests 2>/dev/null | wc -l)
+          echo "conclusion=fail=$FAILS sync=$SYNC" >> "$GITHUB_OUTPUT"
+          echo "结论: sync=$SYNC fail=$FAILS"
     needs: [parse, sync]
     runs-on: ubuntu-latest
     if: always()

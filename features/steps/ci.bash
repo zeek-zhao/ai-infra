@@ -12,17 +12,25 @@ step_when_校验_build_workflow() {
   grep -q 'push:' "$f" && grep -q 'branches: \[main\]' "$f" || bad="$bad push-main"
   grep -q 'workflow_dispatch' "$f" || bad="$bad workflow_dispatch"
   grep -q 'pull_request' "$f" || bad="$bad PR 触发"
-  grep -q '只测不推' "$f" || bad="$bad PR只测不推注记"
+  grep -q '只测不推' "$f" || bad="$bad PR只测不推"
   grep -q 'packages: write' "$f" && grep -q 'contents: read' "$f" || bad="$bad permissions"
-  grep -q 'skipped=true' "$f" || bad="$bad skip 机制"
-  grep -q 'CI-only' "$f" || bad="$bad CI-only 注记"
-  grep -q 'needs.base.outputs.digest' "$f" || bad="$bad digest 传递"
-  grep -q 'BUILD_BASE_REF' "$f" || bad="$bad BUILD_BASE_REF 传递"
-  grep -q 'stable-' "$f" || bad="$bad stable-<date> 打点"
+  grep -q 'uses: ./.github/workflows/build-reusable.yml' "$f" || bad="$bad 复用调用"
+  grep -q 'upstream-ref:' "$f" || bad="$bad digest 传递(with)"
+  grep -q "github.event_name == 'push'" "$f" || bad="$bad CI-only 推送守卫"
   if [ -n "$bad" ]; then
     fail "build.yml 关键段缺失:$bad"
   fi
-  printf 'build_wf=ok\n'
+  local r="$CORE_ROOT/.github/workflows/build-reusable.yml"
+  [ -f "$r" ] || fail "缺复用 workflow: $r"
+  grep -q 'workflow_call' "$r" || bad="$bad reusable workflow_call"
+  grep -q 'actions/cache' "$r" || bad="$bad 基线 cache(M2)"
+  local cx
+  cx=$(grep -c 'python3 .github/ci/build-step.py' "$r")
+  [ "$cx" = 1 ] || bad="$bad 双重构建（build-step.py 调用应恰 1 次，实为 $cx）"
+  if [ -n "$bad" ]; then
+    fail "build-reusable 关键段缺失:$bad"
+  fi
+  printf 'build_wf=ok reusable=ok\n'
 }
 
 step_when_校验层_ARG_化() {
@@ -40,10 +48,9 @@ step_when_校验层_ARG_化() {
 }
 
 step_when_校验_job_依赖序() {
-  # python 模拟断言（act 不可用替代）：解析 build.yml jobs needs 链，
-  # 校验：①20 job 全在 ②依赖序满足登记表 from 链拓扑
-  # ③gate：core 前必须 base/sources；devbox 系前必须 devbox-base/devbox-ssh
-  python3 - "$BUILD_WF" "$CORE_ROOT/config/image-registry.yaml" <<'PYEOF'
+  # python 模拟断言（act 不可用替代）：解析 build.yml jobs needs 链 + reusable
+  # upstream-ref，校验：①20 job 全在 ②依赖序满足登记表 from 链拓扑 ③分层抽检
+  python3 -c '
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1], encoding="utf-8"))
 reg = yaml.safe_load(open(sys.argv[2], encoding="utf-8"))
@@ -56,33 +63,27 @@ assert not missing, f"缺 job: {missing}"
 deps = {}
 for j in expected:
     needs = jobs[j].get("needs", [])
-    if isinstance(needs, str):
-        needs = [needs]
-    deps[j] = needs
+    deps[j] = [needs] if isinstance(needs, str) else needs
 seen = set()
-order_violation = []
-def visit(j, chain=()):
+def visit(j):
     if j in seen:
         return
     for up in deps.get(j, []):
-        visit(up, chain + (j,))
+        visit(up)
     seen.add(j)
 for j in expected:
     visit(j)
-# 依赖序断言：每 job 的所有 needs 都应先于其出现于 expected 拓扑（用 needs 集合包含校验）
 for j in expected:
     for up in deps[j]:
         assert up in expected, f"{j} 依赖未登记 job: {up}"
-# 分层语义抽检
 assert "base" in deps["sources"] and "sources" in deps["core"]
 for l in ["node","python","go","java","rust","cli","test","debug","monitor","devbox-base"]:
     assert "core" in deps[l], f"{l} 应依赖 core"
 assert "devbox-base" in deps["devbox-ssh"]
 assert "devbox-ssh" in deps["devbox-ssh-plus"] and "devbox-ssh" in deps["devbox-dsh"]
-print(f"jobs=20 needs-chain=ok")
-PYEOF
+print("jobs=20 needs-chain=ok")
+' "$BUILD_WF" "$CORE_ROOT/config/image-registry.yaml"
 }
-
 step_when_校验_prune_workflow() {
   local f="$PRUNE_WF" bad=""
   [ -f "$f" ] || fail "缺 workflow: $f"

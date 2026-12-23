@@ -1,7 +1,7 @@
 # docker/Dockerfile.mcp-gw —— MCP 聚合网关（nodes/mcp-gw.md：四站 + supergateway + Caddy；USER 10001 + tini）
 # 阶段 D 修复注记：此前版本文件截断缺 node/python/supergateway 段（冒烟 supergateway not found 根因）——本版完整重写；
 # node 运行时消费 13 层 node 层镜像（COPY --from，分层复用；devbox-ssh 同款机制已实证）
-FROM ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+FROM ghcr.io/zeek-zhao/ai-infra/base:stable
 
 ARG SUPERGATEWAY_VERSION=2.7.0
 ARG GERRIT_MCP_VERSION=1.0.8
@@ -16,9 +16,9 @@ RUN cd /tmp && grep "github-mcp-server_Linux_x86_64.tar.gz" ghmcp.sum | sha256su
     && chmod 0755 /usr/local/bin/github-mcp-server
 
 # node 运行时（mcp 运行时；消费 13 层 node 层镜像 COPY --from——分层复用）
-COPY --from=ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
-COPY --from=ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
-COPY --from=ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
 ENV PATH=/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # python + venv 工具 + tini（PyPI 站点/入口）

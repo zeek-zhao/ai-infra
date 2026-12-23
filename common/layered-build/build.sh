@@ -151,6 +151,12 @@ bld_push() { # <artifact> <image_ref> <tag>
       return 1
       ;;
   esac
+  # D23 硬闸：镜像推送只经 GitHub Actions 流水线——本地/手动推送一律拒绝
+  # （环境标识：GITHUB_ACTIONS/GITHUB_TOKEN/GHCR_PUSH_TOKEN 任一在位方视为 CI 语境）
+  if [ -z "${GITHUB_ACTIONS:-}" ] && [ -z "${GITHUB_TOKEN:-}" ] && [ -z "${GHCR_PUSH_TOKEN:-}" ]; then
+    core_fail DK-BLD-003 "镜像推送只经 GitHub Actions 流水线（本地/手动推送禁用，D23；artifact=$artifact）"
+    return $?
+  fi
   local cred="$CORE_STATE_DIR/smoke/$artifact.pass"
   if [ ! -f "$cred" ] || ! grep -qF -- "$image" "$cred"; then
     core_fail DK-BLD-003 "推送缺少校验凭证或凭证与镜像不匹配: $artifact（红不入库）"

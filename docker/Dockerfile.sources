@@ -1,7 +1,7 @@
 # docker/Dockerfile.sources —— 源配置层（阶段 C；需求 v2.0.0 D4/D12/D13）
 # FROM base digest 锁定（ghcr base:stable manifest digest，bld 推送回读）
 # BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
-ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/base@sha256:aa0ff7694515561748f253a47acc0e90cbae4d11abba0a82c1df11b86c5814f8
+ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/base:stable
 
 FROM ${BUILD_BASE_REF}
 
