@@ -131,3 +131,50 @@ step_then_组件进程在跑() {
 step_then_组件进程已停() {
   pgrep -f "caddy run" >/dev/null 2>&1 && fail "caddy 组件进程应已停止" || true
 }
+
+# ── 批 1：certgen / 自检守护进程（R-C/R-A）────────────────────────
+step_given_certgen_脚本入库且可执行() {
+  local f="$CORE_ROOT/docker/gateway/certgen.sh"
+  [ -f "$f" ] && [ -x "$f" ] || fail "certgen 脚本缺/不可执行: $f"
+}
+
+step_given_自检守护进程入库且语法正确() {
+  local f="$CORE_ROOT/docker/gateway/selfcheck-daemon.py"
+  [ -f "$f" ] || fail "自检守护进程缺: $f"
+  python3 -c "import ast; ast.parse(open('$f', encoding='utf-8').read())" || fail "守护进程语法错"
+}
+
+step_when_生成自签证书到状态目录() {
+  local dir="$CORE_STATE_DIR/certgen"
+  run --separate-stderr bash "$CORE_ROOT/docker/gateway/certgen.sh" "$dir" gateway.ai-infra.lan
+  core_record "certgen"
+}
+
+step_then_证书与私钥产物在位() {
+  local dir="$CORE_STATE_DIR/certgen"
+  [ -s "$dir/gateway.crt" ] || fail "证书缺: $dir/gateway.crt"
+  [ -s "$dir/gateway.key" ] || fail "私钥缺: $dir/gateway.key"
+  grep -q "BEGIN PRIVATE KEY" "$dir/gateway.key" || fail "私钥形态错"
+  printf 'certgen=ok\n'
+}
+
+step_when_触发自检报告生成() {
+  # 守护进程逻辑函数级复用（不起真实服务；run_checks 直接调用验证报告生成）
+  local daemon="$CORE_ROOT/docker/gateway/selfcheck-daemon.py"
+  run --separate-stderr python3 -c "
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location('daemon', sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+html = m.report_html(m.run_checks())
+assert 'ai-infra 统一质检报告' in html, '报告标题缺失'
+open('$CORE_STATE_DIR/selfcheck-report.html', 'w', encoding='utf-8').write(html)
+print('selfcheck-report OK')
+" "$daemon"
+  core_record "selfcheck-daemon"
+}
+
+step_then_报告页含统一质检标题() {
+  grep -q "ai-infra 统一质检报告" "$CORE_STATE_DIR/selfcheck-report.html" || fail "报告页无统一质检标题"
+  printf 'selfcheck-report=ok\n'
+}

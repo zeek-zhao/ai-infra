@@ -17,3 +17,9 @@ gateway_cloudflared={{GATEWAY_CLOUDFLARED}}
 gateway_vpn={{GATEWAY_VPN}}
 # Caddy 入口配置产物（gw_render_entries 输出，挂载 /etc/caddy/Caddyfile）
 caddyfile={{CADDYFILE}}
+
+# 统一质检中心（R-A）：docker.sock 只读挂载（homepage.* 标签动态发现+容器纳管检测）
+# sock_ro=true → 部署编排 -v /var/run/docker.sock:/var/run/docker.sock:ro
+sock_ro={{SOCK_RO}}
+# 自检守护进程（容器内 127.0.0.1:9998 → Caddy /selfcheck/* 反代）
+selfcheck_port={{SELFCHECK_PORT}}

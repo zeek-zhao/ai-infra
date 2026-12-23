@@ -9,7 +9,14 @@
 # GATEWAY_CLOUDFLARED/GATEWAY_VPN(exit-node|upstream)/SITE_DOMAIN/VPN_UPSTREAM
 
 _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-TPL_DIR="$_here/../../solutions/gateway/templates"
+# M6：TPL_DIR 解耦——优先参数注入（GW_TPL_DIR），缺省按部署根派生（部署期文件随部署根）
+TPL_DIR="${GW_TPL_DIR:-${GW_DEPLOY_ROOT:-}/gateway/templates}"
+if [ ! -d "$TPL_DIR" ] && [ -n "${GW_TPL_DIR:-}" ]; then
+  TPL_DIR="${GW_TPL_DIR}"
+elif [ ! -d "$TPL_DIR" ]; then
+  # 兼容仓内开发形态（仅本地验证；部署态由部署根携带模板）
+  TPL_DIR="$_here/../../solutions/gateway/templates"
+fi
 . "$_here/../render/render.sh"
 # shellcheck source=../core/core.sh
 . "$_here/../core/core.sh"
@@ -90,6 +97,13 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     { printf '\n'; cat "$frag_out"; printf '\n'; } >> "$frag"
     rm -f "$frag_out"
   done
+  # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入）→ 拼装 https TLS 站点段
+  local tls_cert="${GW_TLS_CERT:-}" tls_key="${GW_TLS_KEY:-}"
+  if [ -n "$tls_cert" ] && [ -n "$tls_key" ] && [ -s "$tls_cert" ] && [ -s "$tls_key" ]; then
+    printf 'cert=%s\nkey=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
+    rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag" >/dev/null
+  fi
+
   cp -f "$frag" "$out"
   rm -f "$frag"
   # 组件启动清单（凭据零明文：token_get:<凭据名> 引用）

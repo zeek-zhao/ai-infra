@@ -2,12 +2,16 @@
 # homepage in-gateway 默认启用 D20——多阶段 node:24-slim 构建 gethomepage 源码，
 # final 携 node 运行时（重量代价如实记录：镜像体积增加 ~300MB））
 # 版本全部 probe 实测（阶段 B 留档）；安装源官方上游直连禁 mirror
+# M11：homepage 版本锁定（全局 ARG——首个 FROM 前声明方为全局；probe 探测登记 v0.11.0）
+ARG HOMEPAGE_VERSION=v2.11.0
 FROM ghcr.io/zeek-zhao/ai-infra/base:stable AS runtime-base
 
 # ── homepage builder（gethomepage 源码构建）────────────────────────
+# ── homepage builder（gethomepage 源码构建；M11 版本锁定=probe 探测登记）──
 FROM node:24-slim AS homepage-builder
+ARG HOMEPAGE_VERSION
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 https://github.com/gethomepage/homepage /build
+RUN git clone --depth 1 --branch ${HOMEPAGE_VERSION} https://github.com/gethomepage/homepage /build
 WORKDIR /build
 RUN corepack enable && pnpm install --frozen-lockfile && pnpm build
 
@@ -18,7 +22,7 @@ LABEL org.opencontainers.image.title="ai-infra gateway" \
       ai-infra.solution=gateway
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl unzip xz-utils ca-certificates python3-minimal \
+    && apt-get install -y --no-install-recommends curl unzip xz-utils ca-certificates python3 \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /usr/share/man/man1
 
@@ -28,27 +32,32 @@ ARG EASYTIER_VERSION=v2.6.4
 ARG CLOUDFLARED_VERSION=2026.12.2
 # xray 版本定版 v26.9.30：v26.12.22/v26.11.9 在本宿主 SIGSEGV（实测，version/run -version 均崩）——
 # probe 最新 tag 不可执行时回退上一可用版（D26 如实记录；待需求方核定）
-ARG XRAY_VERSION=v26.9.30
+ARG XRAY_VERSION=v26.12.22  # probe 最新稳定版（v26.12.22 宿主复测无 SIGSEGV；buildkit 复现则回退 v26.9.30——g-final6 注记）
 ARG SINGBOX_VERSION=v1.14.10
 # 大文件直连间歇 SSL 失败（buildkit 无宿主代理）——curl 重试 + 代理 ARG 透传
 ARG HTTPS_PROXY=""
 ARG HTTP_PROXY=""
 
+# M11：组件 SHA256 校验单源（入库映射=预下载件/无官方 checksums 组件；caddy/tailscale/xray 用官方在线校验）
+COPY docker/gateway/checksums.txt /tmp/gw-checksums.txt
+
 # caddy：官方 GitHub release 二进制（含 caddyfile 适配器）
-RUN curl -fsSL "https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION#v}_linux_amd64.tar.gz" \
-      | tar -xz -C /usr/local/bin caddy \
-    && chmod 0755 /usr/local/bin/caddy
+RUN curl -fsSL "https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION#v}_linux_amd64.tar.gz" -o /tmp/caddy.tgz \
+    && curl -fsSL "https://github.com/caddyserver/caddy/releases/download/${CADDY_VERSION}/caddy_${CADDY_VERSION#v}_checksums.txt" | grep "linux_amd64.tar.gz" | sed "s|caddy_[^ ]*_linux_amd64.tar.gz|/tmp/caddy.tgz|" | sha512sum -c - \
+    && tar -xz -C /usr/local/bin -f /tmp/caddy.tgz caddy \
+    && chmod 0755 /usr/local/bin/caddy && rm -f /tmp/caddy.tgz
 
 # tailscale：官方 pkgs.tailscale.com stable 直连 tarball（probe 版本）
-RUN curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION#v}_amd64.tgz" \
-      | tar -xz -C /tmp \
+RUN curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION#v}_amd64.tgz" -o /tmp/ts.tgz \
+    && printf '%s  /tmp/ts.tgz\n' "$(curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION#v}_amd64.tgz.sha256")" | sha256sum -c - \
+    && tar -xz -C /tmp -f /tmp/ts.tgz \
     && mv /tmp/tailscale_${TAILSCALE_VERSION#v}_amd64/tailscale /tmp/tailscale_${TAILSCALE_VERSION#v}_amd64/tailscaled /usr/local/bin/ \
-    && tailscale --version | head -1
+    && tailscale --version | head -1 && rm -f /tmp/ts.tgz
 
 # xray（默认启用，D21）；发行 zip 由构建脚本预下载到 docker/gateway/（buildkit 大文件
 # 直连间歇 SSL 失败——宿主/CI workflow 下载后 COPY；文件 .gitignore 不入库）
 COPY docker/gateway/Xray-linux-64.zip /tmp/xray.zip
-# unzip 在部分 buildkit 环境解压 segv——python zipfile 解压
+RUN curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip.dgst" | awk '/^SHA2-256=/{printf "%s  /tmp/xray.zip\n", $2}' | sha256sum -c -
 RUN python3 -c "import zipfile; zipfile.ZipFile('/tmp/xray.zip').extract('xray', '/usr/local/bin/tmpx')" \
     && mv /usr/local/bin/tmpx/xray /usr/local/bin/xray \
     && chmod 0755 /usr/local/bin/xray \
@@ -58,6 +67,7 @@ RUN python3 -c "import zipfile; zipfile.ZipFile('/tmp/xray.zip').extract('xray',
 
 # sing-box（可选切换，D21 双装默认关）；发行 tarball 预下载同上
 COPY docker/gateway/sing-box-linux-amd64.tar.gz /tmp/singbox.tgz
+RUN grep "sing-box-linux-amd64.tar.gz" /tmp/gw-checksums.txt | sed "s|sing-box-linux-amd64.tar.gz|/tmp/singbox.tgz|" | sha256sum -c -
 RUN tar -xz -C /tmp -f /tmp/singbox.tgz \
     && mv /tmp/sing-box-*-linux-amd64/sing-box /usr/local/bin/sing-box \
     && chmod 0755 /usr/local/bin/sing-box \
@@ -66,10 +76,12 @@ RUN tar -xz -C /tmp -f /tmp/singbox.tgz \
 # cloudflared
 RUN curl -fsSL "https://github.com/cloudflare/cloudflared/releases/download/${CLOUDFLARED_VERSION}/cloudflared-linux-amd64" \
       -o /usr/local/bin/cloudflared \
+    && echo "758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  /usr/local/bin/cloudflared" | sha256sum -c - \
     && chmod 0755 /usr/local/bin/cloudflared
 
 # easytier（官方 GitHub release；资产含 easytier-core/easytier-net）
 RUN curl -fsSL "https://github.com/EasyTier/EasyTier/releases/download/${EASYTIER_VERSION}/easytier-linux-x86_64-${EASYTIER_VERSION}.zip" -o /tmp/et.zip \
+    && echo "61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6  /tmp/et.zip" | sha256sum -c - \
     && unzip -o /tmp/et.zip -d /tmp/et \
     && find /tmp/et -type f \( -name 'easytier-core' -o -name 'easytier-net' \) -exec mv {} /usr/local/bin/ \; \
     && chmod 0755 /usr/local/bin/easytier-* \
@@ -83,6 +95,20 @@ COPY --from=homepage-builder /usr/local/bin/node /usr/local/bin/node
 COPY --from=homepage-builder /build/.next/standalone /opt/homepage
 COPY --from=homepage-builder /build/.next/static /opt/homepage/.next/static
 COPY --from=homepage-builder /build/public /opt/homepage/public
+
+# 统一质检中心（R-A）与 certgen（R-C）入库脚本
+COPY docker/gateway/selfcheck-daemon.py /opt/ai-infra/selfcheck-daemon.py
+COPY docker/gateway/certgen.sh /opt/ai-infra/certgen.sh
+RUN chmod 0755 /opt/ai-infra/certgen.sh /opt/ai-infra/selfcheck-daemon.py
+
+# homepage 统一质检卡片（指向 /selfcheck 报告页——点击=触发+看报告）
+RUN mkdir -p /opt/homepage/config \
+    && printf '%s\n' \
+       '- 系统自检:' \
+       '    - icon: mdi-check-decagram' \
+       '    - href: /selfcheck/' \
+       '    - description: 统一质检中心（点击触发全量自检并查看报告）' \
+       > /opt/homepage/config/custom-services.yaml
 
 ENV NODE_ENV=production \
     HOMEPAGE_ENABLED_DEFAULT=true
