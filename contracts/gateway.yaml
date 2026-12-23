@@ -58,7 +58,7 @@ families:
     functions:
 
       - name: gw_render_entries
-        status: declared
+        status: implemented
         step: 11
         summary: 按启用集拼装 Caddy 入口配置（幂等）+ 组件启动清单（凭据经 token_get 引用）+ homepage services.yaml
         args:
@@ -75,7 +75,7 @@ families:
         consumers: [gw_component_start, deploy, user]
 
       - name: gw_validate
-        status: declared
+        status: implemented
         step: 11
         summary: caddy validate 校验渲染产物（镜像内或宿主 caddy 二进制）
         args:
@@ -97,7 +97,7 @@ families:
     functions:
 
       - name: gw_component_start
-        status: declared
+        status: implemented
         step: 11
         summary: 启动组件进程（caddy：validate 前置 + 后台运行；凭据经 token_get，零明文）
         args:
@@ -109,7 +109,7 @@ families:
         consumers: [deploy, user]
 
       - name: gw_component_stop
-        status: declared
+        status: implemented
         step: 11
         summary: 停止组件进程（按组件名；幂等）
         args:

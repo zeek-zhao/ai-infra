@@ -94,3 +94,15 @@ Feature: 组件化网关与入口联动渲染
   Scenario: 组件停止幂等
     When 停止组件 caddy
     Then 退出码为 0
+
+  Scenario: certgen 自签证书生成（R-C：全程 HTTPS 产物落部署根不入库）
+    Given certgen 脚本入库且可执行
+    When 生成自签证书到状态目录
+    Then 退出码为 0
+    And 证书与私钥产物在位
+
+  Scenario: 自检守护进程 /selfcheck 报告页（R-A：统一质检中心）
+    Given 自检守护进程入库且语法正确
+    When 触发自检报告生成
+    Then 退出码为 0
+    And 报告页含统一质检标题

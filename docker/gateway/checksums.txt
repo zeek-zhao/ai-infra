@@ -1,0 +1,10 @@
+# docker/gateway/checksums.txt —— gateway 组件 SHA256 单源（M11；版本键=登记/探测值）
+# 版本升级流程：version-probe 探测新版本 → 更新 Dockerfile ARG 与本文件（官方 checksums
+# 可得者取官方值；不可得者由维护流程下载官方产物计算写入——来源注记见各行尾注释）。
+# 生成日期 2026-12-24；xray=v26.12.22（宿主复测正常升级）singbox=v1.14.10 cloudflared=2026.12.2 easytier=v2.6.4
+# 预下载件（COPY 校验）：
+70d9c5eaee8950b117c1a00ee118ae1e65d3bfd4217c7447a4b37b0cb9d7d34e  Xray-linux-64.zip
+735c69efe07748af75f29ab5cb6c75b233980cc8591cb8439b037e2d1d1d00ef  sing-box-linux-amd64.tar.gz
+# 在线下载件（下载后映射校验）：
+758796d8fdea3c095a6899865e50a7a80b99d12d63a6e0e881ac14dcb1da51c2  cloudflared-linux-amd64
+61b659eaedba658fa66fe47d17e1426cdd77e5d02fa15fed447bb4357c09dfd6  easytier-linux-x86_64-v2.6.4.zip
