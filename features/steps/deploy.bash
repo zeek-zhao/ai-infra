@@ -148,3 +148,10 @@ step_then_回滚快照存在() {
   n=$(find "$CORE_STATE_DIR/deploy-root/backups" -mindepth 3 -maxdepth 3 -type d 2>/dev/null | grep -c . || true)
   [ "$n" -ge 1 ] || fail "回滚快照应存在（deploy-root/backups/<方案>/<主机>/<时间戳>）"
 }
+
+step_then_拉起参数含异端口映射() {
+  # deploy.py emit 拉起参数行走事件流 stderr（--separate-stderr→$stderr）
+  printf '%s' "${stderr:-}" | grep -qE '\-p 127\.0\.0\.1:8888:[0-9]+( |$)' \
+    || printf '%s' "$LAST_STDOUT" | grep -qE '\-p 127\.0\.0\.1:8888:[0-9]+( |$)' \
+    || fail "拉起参数应含异端口映射 -p 127.0.0.1:8888:<容器端口>（host_port 真源驱动）"
+}

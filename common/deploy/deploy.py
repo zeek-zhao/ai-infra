@@ -23,6 +23,11 @@ import signal
 import subprocess
 import sys
 
+try:
+    import yaml
+except ImportError:
+    yaml = None
+
 BASE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(BASE))
 
@@ -219,7 +224,28 @@ def parse_declaration(path):
     return decl
 
 
-# ── deploy_suite_run ─────────────────────────────────────────────
+def port_mappings(solution, container_port):
+    """读 config/ports.yaml（v2 host_port 字段）返回该方案的 -p 参数列表。
+
+    真源=config/ports.yaml：published=true 且 host_port 非空 → -p 127.0.0.1:<host>:<container>；
+    host null=经网关反代不发布；container_port 以部署声明渲染值为准。
+    异端口映射（8888→22 形态）由 host_port≠container_port 表达。
+    """
+    ports_yaml = os.path.join(ROOT, "config", "ports.yaml")
+    maps = []
+    if not os.path.isfile(ports_yaml):
+        emit("WARN", "ports.yaml 缺失: %s（端口映射退化为同端口）" % ports_yaml)
+        return maps
+    doc = yaml.safe_load(open(ports_yaml, encoding="utf-8"))
+    for e in doc.get("ports", []):
+        if e.get("solution") != solution or e.get("published") is not True:
+            continue
+        hp = e.get("host_port")
+        if isinstance(hp, int) and 1 <= hp <= 65535:
+            maps.append("127.0.0.1:%d:%s" % (hp, container_port))
+    return maps
+
+
 def deploy_suite_run(argv):
     global CONTAINER
     signal.signal(signal.SIGINT, on_sigint)
@@ -282,12 +308,20 @@ def deploy_suite_run(argv):
     report_add("SNAP", "pre-restore 快照", "PASS", detail=snap)
     print("snapshot=%s" % snap)
 
+
+
     # ④ 拉起（替换式：先删同名旧容器，重复部署幂等）
     stop_container(declkv["name"])
     run_args = ["run", "-d", "--name", declkv["name"]]
-    if declkv.get("published") == "true":
+    # 端口映射真源=config/ports.yaml（host_port 字段，D29）：有映射即用（异端口
+    # 8888→22 形态）；真源无映射且声明 published=true → 退化同端口；都不满足不发布
+    maps = port_mappings(solution, declkv["port"])
+    for mp in maps:
+        run_args += ["-p", mp]
+    if not maps and declkv.get("published") == "true":
         run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
     run_args.append(declkv["image"])
+    emit("INFO", "拉起参数: %s" % " ".join(run_args))
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
     if r.returncode != 0:
         report_add("RUN", "拉起容器", "FAIL", fix="检查镜像与参数（dk_cli 事件流）")

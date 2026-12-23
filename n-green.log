@@ -1,0 +1,12 @@
+── 运行场景组: nodes（IMPL=sh）──
+1..5
+ok 1 nodes::13 层 Dockerfile 齐备
+ok 2 nodes::FROM 锁定形态符合分层语义
+ok 3 nodes::登记表 13 层登记齐全且依赖序正确
+ok 4 nodes::每层含版本自检冒烟命令结构
+not ok 5 nodes::gateway 部署声明模板在位（B5-3；8000/9999 宿主映射可配+组件开关渲染位）
+# (from function `fail' in file features/nodes/../steps/core.bash, line 20,
+#  from function `step_dispatch' in file features/nodes/../steps/core.bash, line 149,
+#  in test file features/nodes/.gen-nodes.bats, line 29)
+#   `step_dispatch "When 校验 gateway 声明模板"' failed
+# 未实现的步骤: When 校验 gateway 声明模板

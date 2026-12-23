@@ -98,3 +98,13 @@ step_when_校验层冒烟结构() {
   fi
   printf 'smoke_struct=ok\n'
 }
+
+step_when_校验_gateway_声明模板() {
+  local f="$CORE_ROOT/solutions/gateway/deploy/declaration.tpl"
+  [ -f "$f" ] || fail "gateway 部署声明模板缺失: $f"
+  grep -q 'host_port_https' "$f" || fail "模板缺 host_port_https（8000 宿主映射可配）"
+  grep -q 'host_port_vpn' "$f" || fail "模板缺 host_port_vpn（9999 宿主映射可配）"
+  grep -q 'gateway_homepage' "$f" || fail "模板缺组件开关渲染位（homepage D20）"
+  grep -q 'caddyfile' "$f" || fail "模板缺 Caddyfile 产物挂载位（gw_render_entries 联动）"
+  printf 'gateway_tpl=ok\n'
+}

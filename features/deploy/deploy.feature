@@ -47,7 +47,15 @@ Feature: 部署套件编排
     Then 退出码为 0
     And 容器在跑 容器名 devbox-ssh-e2e
 
-  @contract(deploy_suite_run, 4)
+    @contract(deploy_suite_run, 0)
+  Scenario: 异端口映射（ports.yaml host_port 驱动 8888→22）
+    Given devbox 镜像已构建
+    And 部署答案文件已就绪
+    When 执行部署 部署根为 deploy-root 配置为 answers.env 跳过预检
+    Then 退出码为 0
+    And 拉起参数含异端口映射 8888:22
+
+@contract(deploy_suite_run, 4)
   Scenario: 自检失败停容器并回滚
     Given devbox 镜像已构建
     And 部署答案文件已就绪 探针为 永假
