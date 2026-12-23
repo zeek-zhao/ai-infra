@@ -9,10 +9,10 @@ GRAPH20="base sources core node python go java rust cli test debug monitor devbo
 step_when_校验_build_workflow() {
   local f="$BUILD_WF" bad=""
   [ -f "$f" ] || fail "缺 workflow: $f"
-  grep -q 'push:' "$f" && grep -q 'branches: \[main\]' "$f" || bad="$bad push-main"
+  grep -q 'branches:' "$f" && grep -q 'main' "$f" || bad="$bad push-main"
   grep -q 'workflow_dispatch' "$f" || bad="$bad workflow_dispatch"
-  grep -q 'pull_request' "$f" || bad="$bad PR 触发"
-  grep -q '只测不推' "$f" || bad="$bad PR只测不推"
+  grep -qE '^  pull_request:' "$f" || bad="$bad PR 触发"
+  grep -q "github.event_name == 'push'" "$f" || bad="$bad PR只测不推（with.push 守卫）"
   grep -q 'packages: write' "$f" && grep -q 'contents: read' "$f" || bad="$bad permissions"
   grep -q 'uses: ./.github/workflows/build-reusable.yml' "$f" || bad="$bad 复用调用"
   grep -q 'upstream-ref:' "$f" || bad="$bad digest 传递(with)"

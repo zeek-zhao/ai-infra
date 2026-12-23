@@ -2,7 +2,7 @@
 # builder：node:24-slim 解析 @deepseek-ai/dsh + playwright chromium 烘焙
 # 如实注记：@deepseek-ai/dsh 为 npm 探测安装（包不可得时落骨架占位——DSH 差量细节留方案里程碑）
 # BUILD_BASE_REF：CI 传上游 registry digest ref（全局 ARG，作用于 final FROM）
-ARG BUILD_BASE_REF=ai-infra/devbox-ssh:stable
+ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
 
 FROM node:24-slim AS dsh-builder
 

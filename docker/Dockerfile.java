@@ -1,6 +1,6 @@
 # docker/Dockerfile.java —— Java 层（D26：单 JDK 最新稳定，apt 探测 25 有则 25 否则 21，headless）
 # BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
-ARG BUILD_BASE_REF=ai-infra/core:stable
+ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/core:stable
 
 FROM ${BUILD_BASE_REF}
 
