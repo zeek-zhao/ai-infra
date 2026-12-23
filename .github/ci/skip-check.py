@@ -38,6 +38,10 @@ if os.path.isfile(baseline_p):
     baseline = open(baseline_p, encoding="utf-8").read().strip()
 
 skipped = bool(baseline) and baseline == cur
+# PR 语境（只测不推 D23）：上游未推送 digest 为空 → 本层跳过（上游镜像在 Actions
+# 独立 runner 不可引用）；main push 语境 digest 全链传递（G 阶段验证）
+if not up and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
+    skipped = True
 out = os.environ.get("GITHUB_OUTPUT")
 if out:
     with open(out, "a", encoding="utf-8") as fh:
