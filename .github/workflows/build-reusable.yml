@@ -85,6 +85,30 @@ jobs:
           REGISTRY_STABLE_DIGEST: ${{ steps.reg.outputs.digest }}
         run: python3 .github/ci/skip-check.py "${{ inputs.name }}"
 
+      # 上游 digest 解析与 BUILD_BASE_REF 组装（批 -1 收敛修复）：crane digest 上游
+      # stable → digest-pinned ref → --build-base-ref（首建包不存在 → 降级裸 tag + WARN）
+      - name: 上游 digest 解析与 BUILD_BASE_REF 组装
+        id: assemble
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream-ref }}
+          GH_TOKEN: ${{ secrets.GHCR_PUSH_TOKEN }}
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          if [ -z "$UPSTREAM_REF" ]; then
+            echo "pinned_ref=" >> "$GITHUB_OUTPUT"
+            echo "无上游（base 层）——跳过 digest 解析"
+            exit 0
+          fi
+          echo "${{ secrets.GHCR_PUSH_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null 2>&1 || true
+          d=$(crane digest "$UPSTREAM_REF" 2>/dev/null || true)
+          if [ -n "$d" ]; then
+            echo "pinned_ref=${UPSTREAM_REF}@${d}" >> "$GITHUB_OUTPUT"
+            echo "上游 digest 解析成功: ${UPSTREAM_REF}@${d}"
+          else
+            echo "pinned_ref=${UPSTREAM_REF}" >> "$GITHUB_OUTPUT"
+            echo "WARN: 上游 digest 解析失败（包不存在=首建）——降级裸 tag ref: ${UPSTREAM_REF}"
+          fi
+
       # 预下载（gateway/mcp-gw 特例；版本单源=Dockerfile ARG——解析生成 URL）
       - name: 预下载发行包（gateway/mcp-gw；版本=Dockerfile ARG 单源）
         if: steps.skip.outputs.skipped != 'true' && (inputs.name == 'gateway' || inputs.name == 'mcp-gw')
@@ -94,7 +118,7 @@ jobs:
         id: step
         if: ${{ !contains(steps.skip.outputs.skipped || '', 'true') }}
         env:
-          BUILD_BASE_REF: ${{ inputs.upstream-ref }}
+          BUILD_BASE_REF: ${{ steps.assemble.outputs.pinned_ref }}
           DO_PUSH: ${{ inputs.push }}
         run: python3 .github/ci/build-step.py "${{ inputs.name }}" --push --digest-out digest
 
