@@ -3,3 +3,4 @@ __pycache__/
 *.pyc
 # 本地构建/运行输出目录不入库
 out/
+dp-debug.log
