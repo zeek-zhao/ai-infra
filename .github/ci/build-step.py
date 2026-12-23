@@ -52,9 +52,9 @@ def run(cmd):
 
 def ghcr_login_if_needed():
     """B2：ghcr 登录（cache-to/push 匿名 403 修复）——stdin 传 GITHUB_TOKEN 零回显。"""
-    tok = os.environ.get("GH_TOKEN", "").strip()
+    tok = os.environ.get("GHCR_PUSH_TOKEN", "").strip() or os.environ.get("GH_TOKEN", "").strip()
     if not tok:
-        print("GH_TOKEN 未注入——跳过 ghcr 登录（匿名缓存导出将 403）")
+        print("GHCR_PUSH_TOKEN/GH_TOKEN 未注入——跳过 ghcr 登录（匿名缓存导出将 403）")
         return
     r = subprocess.run(
         ["docker", "login", "ghcr.io", "-u", os.environ.get("GH_ACTOR", "bot"),

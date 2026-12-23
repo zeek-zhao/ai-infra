@@ -35,6 +35,7 @@ permissions:
 env:
   REGISTRY: ghcr.io
   IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/ai-infra
+  GHCR_PUSH_TOKEN: ${{ secrets.GHCR_PUSH_TOKEN }}   # D2 部署态真值：嵌套名包推送（GITHUB_TOKEN manifest denied 实证修复）
 
 jobs:
   # ── L1 base ──────────────────────────────────────────────
