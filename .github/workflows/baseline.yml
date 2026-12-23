@@ -122,6 +122,130 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: BDD 结构断言集（M10 迁出：ci/mirror/delivery/nodes 结构场景迁 CI）
+        run: |
+          python3 - <<'PY'
+          import glob
+          import re
+          import subprocess
+          import sys
+          import yaml
+
+          errs = []
+
+          def chk(cond, msg):
+              if not cond:
+                  errs.append(msg)
+
+          # ── workflow 结构 ──
+          b = yaml.safe_load(open('.github/workflows/build.yml', encoding='utf-8'))
+          on = b.get('on') or b.get(True)
+          chk('push' in (on or {}) and 'main' in (on or {}).get('push', {}).get('branches', []), 'build.yml 触发 push main')
+          chk('pull_request' in (on or {}) and 'workflow_dispatch' in (on or {}), 'build.yml PR/dispatch 触发')
+          chk(b.get('permissions', {}).get('packages') == 'write', 'build.yml permissions packages:write')
+          reuse = [j for j, v in b.get('jobs', {}).items() if str(v.get('uses', '')).endswith('build-reusable.yml')]
+          chk(len(reuse) == 20, f'build.yml 复用调用 20（实际 {len(reuse)}）')
+          for j in reuse:
+              chk('outputs' not in b['jobs'][j], f'{j}: caller 不允许 outputs（actionlint 权威）')
+          r = yaml.safe_load(open('.github/workflows/build-reusable.yml', encoding='utf-8'))
+          rj = r.get('jobs', {}).get('build', {})
+          steps = rj.get('steps', [])
+          bs = [st for st in steps if 'build-step.py' in str(st.get('run', ''))]
+          chk(len(bs) == 1, f'reusable build-step 调用应恰 1（实际 {len(bs)}）')
+          chk(any('actions/cache' in str(st.get('uses', '')) for st in steps), 'reusable 基线 cache（M2）')
+          chk(any('skip-check.py' in str(st.get('run', '')) for st in steps), 'reusable skip-check（D4）')
+          chk(any('crane digest' in str(st.get('run', '')) for st in steps), 'reusable 上游 digest 解析（收敛修复）')
+
+          # ── prune.yml 关键段 ──
+          pr = open('.github/workflows/prune.yml', encoding='utf-8').read()
+          chk('prune-list.py' in pr, 'prune.yml prune-list 主逻辑')
+          chk('清理红线' in pr or '按名' in pr, 'prune.yml 清理红线注记')
+
+          # ── Dockerfile 结构 ──
+          layers = ['sources','core','node','python','go','java','rust','cli','test','debug','monitor',
+                    'devbox-base','devbox-ssh','devbox-ssh-plus','devbox-dsh']
+          for l in layers:
+              f = f'docker/Dockerfile.{l}'
+              s2 = open(f, encoding='utf-8').read()
+              chk('ARG BUILD_BASE_REF=' in s2, f'{f} ARG 模板')
+              chk('FROM ${BUILD_BASE_REF}' in s2, f'{f} FROM 模板化')
+              for ln2 in s2.splitlines():
+                  if re.search(r'(FROM\s+|from=)ai-infra/', ln2) and 'ghcr.io/' not in ln2:
+                      chk(False, f'{f} 非限定 ai-infra 镜像引用: {ln2.strip()[:60]}')
+              chk('冒烟' in s2 or '--version' in s2 or 'version' in s2, f'{f} 冒烟命令')
+          for a in ['gateway','mcp-gw','magpie-gw','deploy-kit']:
+              chk(len(glob.glob(f'docker/Dockerfile.{a}')) == 1, f'Dockerfile.{a} 齐备')
+
+          # ── 登记表对齐 ──
+          reg = yaml.safe_load(open('config/image-registry.yaml', encoding='utf-8'))
+          chk(len(reg.get('layers', [])) == 13, '登记表 layers 13')
+          chk(len(reg.get('artifacts', [])) == 7, '登记表 artifacts 7')
+          chk(len((reg.get('mirrors', {}) or {}).get('items', [])) == 18, '登记表 mirrors 18')
+          chk('visibility' in reg, '登记表 visibility 段（v2.1.0 §7.5）')
+          stubs = glob.glob('docker/Dockerfile.mirror.*')
+          chk(len(stubs) == 18, f'mirror stub 18（实际 {len(stubs)}）')
+
+          # ── gateway 部署声明模板 ──
+          g = open('solutions/gateway/deploy/declaration.tpl', encoding='utf-8').read()
+          chk('host_port_https' in g and 'host_port_vpn' in g, 'gateway 模板宿主映射可配')
+          chk('gateway_homepage' in g, 'gateway 模板组件渲染位')
+
+          # ── prune-list 单测（行为迁 CI）──
+          out = subprocess.run(['python3', 'scripts/prune-list.py', '--tags',
+                                ','.join(f'stable-{i:08d}' for i in range(1, 11)),
+                                '--retain', '3', '--mode', 'keep'], capture_output=True, text=True)
+          chk(out.returncode == 0 and out.stdout.strip().count('stable-') == 3, 'prune-list keep-3 单测')
+
+          # ── 收口断言（T-0.6：机器可查）──
+          hard = subprocess.run(['grep', '-rl', '{{PASSWORD', 'docker/'],
+                                capture_output=True, text=True).stdout.split()
+          chk(len(hard) == 0, f'owner 字面占位符硬编码残留: {hard[:3]}')
+          logs = subprocess.run(['git', 'ls-files', '*.log'], capture_output=True, text=True).stdout.split()
+          chk(len(logs) == 0, f'入库 .log 文件: {logs[:3]}')
+          walk_impl = set()
+
+          def _walk(obj):
+              if isinstance(obj, dict):
+                  if 'name' in obj and obj.get('status') == 'implemented':
+                      for part in re.split(r'\s*/\s*', str(obj['name'])):
+                          walk_impl.add(part.strip())
+                  for v in obj.values():
+                      _walk(v)
+              elif isinstance(obj, list):
+                  for v in obj:
+                      _walk(v)
+
+          for cf in glob.glob('contracts/*.yaml'):
+              _walk(yaml.safe_load(open(cf, encoding='utf-8')))
+          fc = set()
+          for ff in glob.glob('features/**/*.feature', recursive=True):
+              for mm in re.finditer(r'@contract\((\w+)', open(ff, encoding='utf-8').read()):
+                  fc.add(mm.group(1))
+          gap = sorted(walk_impl - fc)
+          chk(len(gap) == 0, f'contracts implemented 与 @contract 覆盖差集: {gap[:5]}')
+
+          if errs:
+              for e in errs:
+                  print(f'::error::{e}')
+              sys.exit(1)
+          print(f'OK: 结构断言集全过（{len(reuse)} reuse / layers 13 / artifacts 7 / mirrors 18）')
+          PY
+
+      - name: Binary resources（T-0.1：AGENTS 硬约束 15——二进制资源文件禁入库）
+        run: |
+          python3 - <<'PY'
+          import subprocess
+          import sys
+          tracked = subprocess.run(['git', 'ls-files'], capture_output=True, text=True).stdout.splitlines()
+          pat = ('.png', '.jpg', '.jpeg', '.gif', '.svg', '.ico', '.webp', '.woff', '.woff2',
+                 '.ttf', '.otf', '.mp3', '.mp4', '.avi', '.mov', '.pdf')
+          hits = [f for f in tracked if f.lower().endswith(pat)]
+          if hits:
+              for f in hits:
+                  print(f'::error::二进制资源文件入库（AGENTS 硬约束 15）: {f}——需要时走 release 资产')
+              sys.exit(1)
+          print('OK: 无二进制/资源文件入库')
+          PY
       - name: Workflow trigger keys（M10：顶层键含字面 on，禁 YAML 1.1 布尔 True 键）
         run: |
           python3 - <<'PY'

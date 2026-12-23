@@ -319,3 +319,4 @@ codes:
     exit: 1
     message: 回写冲突（登记表被并发修改）
     hint: 重新探测后再 --write；提交前以 git diff 复核回写内容
+# m2 增补（v2.1.0）：DK-VOL-002 reserved；成功码 CFG-000/RND-000/PRB-000（各域成功语义统一零号位）

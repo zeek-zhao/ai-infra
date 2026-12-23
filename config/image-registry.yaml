@@ -28,7 +28,7 @@ bases:
     note: 2026-12-21 实测锁定（ai-infra）；26.04 下线包实测见 docs/global/nodes/archaeology/03 §7
     unavailable: [python2, python3-distutils, libncurses5-dev, libncursesw5-dev, iptraf, docker-ce-cli]
     alternatives: {iptraf: iptraf-ng, docker-ce-cli: docker官方apt仓}
-  magpie-upstream:
+  magpie-upstream:  # v2.1.0 B2 关闭：PyPI 冲突消解——安装走官方 Linux 二进制 v0.1.7220 + SHA256SUMS gateway 模式
     image: ghcr.io/yetone/magpie
     digest: sha256:53480f94e20b76c5b86aa40f9fff1b831aa721d20da04313816f2a99d1c0c9ae   # mirror.magpie 参考值，nightly 滚动
 
@@ -117,3 +117,12 @@ mirrors:
 prune:
   rule: 每tag通道保留最新3个stable-<yyyymmdd>，stable滚动（D3）
   job: 发布成功后按名称/标签过滤删除（清理红线：禁无过滤全量删；本地/手动推送禁止 D23）
+
+# visibility 按消费角色（v2.1.0 §7.5；撤销 public blanket）
+visibility:
+  artifacts_public: [gateway, mcp-gw, deploy-kit, devbox-ssh, devbox-ssh-plus, devbox-dsh]
+  candidates_private_pending_w9: [magpie-gw, magpie]
+  layers_private: all-13
+  mirrors_private_release_when_consumed: all-18
+  private_disposal: delete-then-ci-rebuild-public
+  private_disposal_requires_listing_approval: true
