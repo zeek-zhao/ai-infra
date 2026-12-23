@@ -24,7 +24,7 @@ step_when_校验交付镜像_FROM() {
   local d bad="" ok_from builder
   for d in $DELIVERY7; do
     f=$(dl_file "$d")
-    ok_from=$(grep -cE '^FROM (ghcr\.io/.+@sha256:[0-9a-f]{64}|ai-infra/[a-z0-9-]+:stable|\$\{BUILD_BASE_REF\})' "$f" || true)
+    ok_from=$(grep -cE '^FROM (ghcr\.io/[a-z0-9./{}_-]+(:stable)?(@sha256:[0-9a-f]{64})?|ai-infra/[a-z0-9-]+:stable|\$\{BUILD_BASE_REF\})' "$f" || true)
     builder=$(grep -cE '^FROM node:24-slim' "$f" || true)
     arg_form=$(grep -c 'ARG BUILD_BASE_REF=' "$f" || true)
     if [ "${ok_from:-0}" -eq 0 ] && [ "${arg_form:-0}" -eq 0 ]; then

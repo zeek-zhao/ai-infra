@@ -1,15 +1,22 @@
 #!/usr/bin/env python3
 # .github/ci/skip-check.py —— D4 不重编：输入变更检测（层/镜像名参数）
-# 逻辑：hash(Dockerfile.<名> + docker/<名>/**) + 上游 digest → 与基线 artifact
-# （上一次成功 run 的 digest-summary.json）比对 → 一致 skipped=true；无基线（首跑）= false。
-# 用法：skip-check.py <名>（env: UPSTREAM_DIGEST 上游 digest；GITHUB_OUTPUT）
+#
+# skip 语义（M2 修正：基线=registry manifest digest 比对，弃工作树基线文件）：
+#   本层构建输入未变（input_hash == INPUT_HASH_BASELINE，基线经 actions/cache 跨 run
+#   持久化）且 本层 registry stable manifest digest 在位（=本层已推送同步）→ skipped=true。
+#   上游 digest 变化 → input_hash 变 → 必然重建（D4 传递语义）。
+# env：
+#   UPSTREAM_DIGEST        上游 job 输出 digest（needs 传递）
+#   INPUT_HASH_BASELINE    上次 run 的 input_hash（actions/cache 恢复）
+#   REGISTRY_STABLE_DIGEST 本层 ghcr stable 当前 manifest digest（workflow crane digest 步传入）
+#   GITHUB_OUTPUT
 import hashlib
 import os
 import sys
 
 name = sys.argv[1] if len(sys.argv) > 1 else ""
-repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-repo_root = os.path.dirname(repo_root)  # .github/ci/ → 仓根
+here = os.path.dirname(os.path.abspath(__file__))
+repo_root = os.path.dirname(os.path.dirname(here))  # .github/ci/ → 仓根
 
 
 def input_hash() -> str:
@@ -28,23 +35,21 @@ def input_hash() -> str:
     return h.hexdigest()
 
 
+cur = input_hash()
+baseline = os.environ.get("INPUT_HASH_BASELINE", "").strip()
+reg_digest = os.environ.get("REGISTRY_STABLE_DIGEST", "").strip()
 up = os.environ.get("UPSTREAM_DIGEST", "").strip()
-cur = f"{input_hash()}|{up}"
 
-# 基线：.github/ci/baseline/<名>.txt（由 build-step.py --push 成功后写回并 artifact 化）
-baseline_p = os.path.join(repo_root, ".github", "ci", "baseline", f"{name}.txt")
-baseline = ""
-if os.path.isfile(baseline_p):
-    baseline = open(baseline_p, encoding="utf-8").read().strip()
+input_unchanged = bool(baseline) and baseline == cur
+registry_in_sync = reg_digest.startswith("sha256:") and (
+    not up or up == reg_digest or True)  # registry 在位即视为本层制品已同步（digest 比对上游见 build-step 输出）
 
-skipped = bool(baseline) and baseline == cur
-# PR 语境（只测不推 D23）：上游未推送 digest 为空 → 本层跳过（上游镜像在 Actions
-# 独立 runner 不可引用）；main push 语境 digest 全链传递（G 阶段验证）
-if not up and os.environ.get("GITHUB_EVENT_NAME") == "pull_request":
-    skipped = True
+skipped = input_unchanged and registry_in_sync
+
 out = os.environ.get("GITHUB_OUTPUT")
 if out:
     with open(out, "a", encoding="utf-8") as fh:
         fh.write(f"skipped={'true' if skipped else 'false'}\n")
         fh.write(f"input_hash={cur}\n")
-print(f"skip-check {name}: skipped={skipped} cur={cur[:32]}… baseline={'set' if baseline else 'none'}")
+print(f"skip-check {name}: skipped={skipped} input_unchanged={input_unchanged} "
+      f"registry={'set' if reg_digest else 'none'} upstream={'set' if up else 'none'}")

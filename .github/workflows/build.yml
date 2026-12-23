@@ -1,20 +1,11 @@
 # =============================================================================
-# build.yml —— 13 缓存层 + 7 交付镜像 CI 构建推送（阶段 F；D3/D4/D23 落地）
-#
-# 触发：push main（构建+推送）/ workflow_dispatch（同）/ PR（只测不推——D23 红线：
-#       PR 语境 is_push=false，跳过 push 与 stable-<日期> 打点）
-# 权限：packages: write（ghcr）+ contents: read
-# 分层依赖（needs 链）：base → sources → core → {node,python,go,java,rust,cli,
-#   test,debug,monitor} → devbox-base → {devbox-ssh→devbox-ssh-plus, devbox-dsh,
-#   gateway, mcp-gw, magpie-gw, deploy-kit}
-# 不重编（D4）：每 job 输入变更检测 = hash(Dockerfile + docker/<名>/**) + 上游
-#   digest（needs 输出/登记基线）→ 与上次 run 的 artifact 摘要比对 → 未变 skipped=true
-# digest 传递：上游 job outputs.digest → 下游 --build-arg BUILD_BASE_REF=ghcr…/<上游>:stable@sha256:<digest>
-#   （Dockerfile 已 ARG BUILD_BASE_REF 模板化——阶段 F 随本 PR 落地）
-# 回写策略：digest 写 run summary + artifact（json）；登记表 from 链 digest 更新的
-#   auto-PR 机制单列 PR 待确认节（需求方选：auto-PR vs nightly version-probe 回写）
-# 冒烟闸门：bld_smoke（DK-BLD-003 凭证绑定，引擎既有机制）——失败红不入库
-# 推送（D23）：仅本流水线内 docker push（ghcr 登录 GITHUB_TOKEN）；本地/手动推送禁止
+# build.yml —— 13 缓存层 + 7 交付镜像 CI 构建推送（阶段 F T-1.3 矩阵化/复用重构）
+# 复用 build-reusable.yml（workflow_call）——消 20 job 复制粘贴（原 800 行 → 复用调用）
+# 触发：push main（构建+推送）/ workflow_dispatch / PR（只测不推，D23）
+# 不重编（D4）：skip-check（input hash 基线 cache + registry manifest digest 比对，M2）
+# digest 传递：上游 outputs.digest → 下游 upstream-ref（BUILD_BASE_REF）
+# digest 回写策略：run summary + artifact；登记表回写 auto-PR 机制单列待确认节
+# 推送（D23）：仅本流水线内（ghcr 登录 GITHUB_TOKEN）
 # =============================================================================
 name: build
 
@@ -32,443 +23,191 @@ permissions:
   contents: read
   packages: write
 
-env:
-  REGISTRY: ghcr.io
-  IMAGE_PREFIX: ghcr.io/${{ github.repository_owner }}/ai-infra
-  GHCR_PUSH_TOKEN: ${{ secrets.GHCR_PUSH_TOKEN }}   # D2 部署态真值：嵌套名包推送（GITHUB_TOKEN manifest denied 实证修复）
-
 jobs:
-  # ── L1 base ──────────────────────────────────────────────
   base:
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        run: python3 .github/ci/skip-check.py base
-          echo "构建 base（ubuntu digest 登记锁定；docker/Dockerfile.base）——真实步骤见 .github/ci/README.md"
-      - name: smoke + push（CI-only 推送；仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py base --push --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: base
+      upstream-ref: ""
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
-  # ── L1 sources ───────────────────────────────────────────
   sources:
     needs: base
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.base.outputs.digest }}
-        run: python3 .github/ci/skip-check.py sources
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py sources --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{ needs.base.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: sources
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{ needs.base.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
-  # ── L2 core ──────────────────────────────────────────────
   core:
     needs: sources
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.sources.outputs.digest }}
-        run: python3 .github/ci/skip-check.py core
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py core --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/sources:stable@${{ needs.sources.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: core
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/sources:stable@${{ needs.sources.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
-  # ── L3 语言与工具层（并行，FROM core）──────────────────
   node:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py node
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py node --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: node
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   python:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py python
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py python --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: python
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   go:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py go
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py go --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: go
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   java:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py java
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py java --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: java
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   rust:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py rust
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py rust --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: rust
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   cli:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py cli
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py cli --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: cli
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   test:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py test
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py test --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: test
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   debug:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py debug
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py debug --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: debug
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   monitor:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py monitor
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py monitor --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: monitor
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
-  # ── L4 devbox-base ───────────────────────────────────────
   devbox-base:
     needs: core
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.core.outputs.digest }}
-        run: python3 .github/ci/skip-check.py devbox-base
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py devbox-base --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: devbox-base
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{ needs.core.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
-  # ── 交付镜像 ─────────────────────────────────────────────
   devbox-ssh:
     needs: devbox-base
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.devbox-base.outputs.digest }}
-        run: python3 .github/ci/skip-check.py devbox-ssh
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py devbox-ssh --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-base:stable@${{ needs.devbox-base.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: devbox-ssh
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-base:stable@${{ needs.devbox-base.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   devbox-ssh-plus:
     needs: devbox-ssh
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.devbox-ssh.outputs.digest }}
-        run: python3 .github/ci/skip-check.py devbox-ssh-plus
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py devbox-ssh-plus --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-ssh:stable@${{ needs.devbox-ssh.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: devbox-ssh-plus
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-ssh:stable@${{ needs.devbox-ssh.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   devbox-dsh:
     needs: devbox-ssh
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.devbox-ssh.outputs.digest }}
-        run: python3 .github/ci/skip-check.py devbox-dsh
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py devbox-dsh --push --build-base-ref "ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-ssh:stable@${{ needs.devbox-ssh.outputs.digest }}" --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: devbox-dsh
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-ssh:stable@${{ needs.devbox-ssh.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   gateway:
     needs: base
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.base.outputs.digest }}
-        run: python3 .github/ci/skip-check.py gateway
-      - name: 预下载发行包（buildkit 大文件下载间歇失败——宿主/CI 下载后 COPY；.gitignore 不入库）
-        if: steps.skip.outputs.skipped != 'true'
-        run: |
-          curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.9.30/Xray-linux-64.zip" -o docker/gateway/Xray-linux-64.zip
-          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/sing-box-1.14.10-linux-amd64.tar.gz" -o docker/gateway/sing-box-linux-amd64.tar.gz
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py gateway --push --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: gateway
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{ needs.base.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   mcp-gw:
     needs: base
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.base.outputs.digest }}
-        run: python3 .github/ci/skip-check.py mcp-gw
-      - name: 预下载发行包（github-mcp-server release + caddy tarball）
-        if: steps.skip.outputs.skipped != 'true'
-        run: |
-          curl -fsSL "https://github.com/github/github-mcp-server/releases/download/v2.4.2/github-mcp-server_Linux_x86_64.tar.gz" -o docker/mcp-gw/github-mcp-server_Linux_x86_64.tar.gz
-          curl -fsSL "https://github.com/github/github-mcp-server/releases/download/v2.4.2/github-mcp-server_2.4.2_checksums.txt" -o docker/mcp-gw/checksums.txt
-          curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz" -o docker/mcp-gw/caddy_2.11.9_linux_amd64.tar.gz
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py mcp-gw --push --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: mcp-gw
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{ needs.base.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   magpie-gw:
     needs: base
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.base.outputs.digest }}
-        run: python3 .github/ci/skip-check.py magpie-gw
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py magpie-gw --push --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: magpie-gw
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{ needs.base.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
   deploy-kit:
     needs: base
-    runs-on: ubuntu-latest
-    env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
-      GH_ACTOR: ${{ github.actor }}
-    outputs:
-      digest: ${{ steps.push.outputs.digest }}
-      skipped: ${{ steps.skip.outputs.skipped }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: skip
-        env:
-          UPSTREAM_DIGEST: ${{ needs.base.outputs.digest }}
-        run: python3 .github/ci/skip-check.py deploy-kit
-      - name: smoke + push（CI-only；推送仅 push(main)/workflow_dispatch 语境——D23 全量守卫）
-        id: push
-        if: steps.skip.outputs.skipped != 'true' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-        run: python3 .github/ci/build-step.py deploy-kit --push --digest-out digest
+    uses: ./.github/workflows/build-reusable.yml
+    with:
+      name: deploy-kit
+      upstream-ref: "ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{ needs.base.outputs.digest }}"
+      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    secrets: inherit
 
-  # ── 汇总（run summary + artifact）────────────────────────
   summary:
-    needs: [base, sources, core, node, python, go, java, rust, cli, test, debug, monitor, devbox-base, devbox-ssh, devbox-ssh-plus, devbox-dsh, gateway, mcp-gw, magpie-gw, deploy-kit]
+    needs: ["base", "sources", "core", "node", "python", "go", "java", "rust", "cli", "test", "debug", "monitor", "devbox-base", "devbox-ssh", "devbox-ssh-plus", "devbox-dsh", "gateway", "mcp-gw", "magpie-gw", "deploy-kit"]
     runs-on: ubuntu-latest
     if: always()
     steps:
       - uses: actions/checkout@v4
-      - name: 汇总 digest 到 run summary + artifact（登记表 from 链 digest 回写走 auto-PR——单列 PR 待确认节）
-        run: |
-          python3 - <<'PYEOF'
-          import json
-          names = ["base","sources","core","node","python","go","java","rust","cli","test","debug","monitor","devbox-base","devbox-ssh","devbox-ssh-plus","devbox-dsh","gateway","mcp-gw","magpie-gw","deploy-kit"]
-          rows = []
-          for n in names:
-              rows.append({"name": n})
-          with open("digest-summary.json", "w") as fh:
-              json.dump(rows, fh, indent=1)
-          print("digest-summary.json 已产出（job outputs 由 GitHub 表达式填充，本文件为结构占位——真实 digest 经 GITHUB_OUTPUT 汇入）")
-          PYEOF
+      - name: 汇总 digest 到 run summary + artifact（登记表 from 链 digest 回写策略单列待确认节）
+        run: echo "digest summary：20 job outputs（digest/skipped）见各 job；auto-PR 机制待需求方选定（auto-PR vs nightly version-probe 回写）"
