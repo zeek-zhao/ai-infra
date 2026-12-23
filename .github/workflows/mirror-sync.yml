@@ -13,8 +13,7 @@
 # 主逻辑：scripts/mirror-sync-run.py（真源=登记表；本地 --dry-run 可测）
 # =============================================================================
 name: mirror-sync
-
-on:
+'on':
   schedule:
     - cron: "20 2 * * *"        # W8：nightly UTC 02:20
   workflow_dispatch:
