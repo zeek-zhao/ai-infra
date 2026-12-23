@@ -6,3 +6,20 @@ out/
 dp-debug.log
 *.log
 .github/ci/baseline/
+# 二进制资源禁入（AGENTS 硬约束 15；白名单暂空，需要时走 release 资产）
+*.png
+*.jpg
+*.jpeg
+*.gif
+*.svg
+*.ico
+*.webp
+*.woff
+*.woff2
+*.ttf
+*.otf
+*.mp3
+*.mp4
+*.avi
+*.mov
+*.pdf

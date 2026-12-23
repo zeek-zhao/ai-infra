@@ -13,5 +13,5 @@
 
 ## 组成
 - supergateway 2.7.0、PyYAML 6.0.2、Caddy（apt 仓锁定）
-- gerrit-mcp-server 1.0.8（venv）、mcp-atlassian 0.23.1（venv）、github-mcp-server v2.1.0（SHA256 校验）、jenkins-mcp-server 1.0.3（npm）
+- gerrit-mcp-server 1.0.8（venv）、mcp-atlassian 0.23.1（venv）、github-mcp-server v2.4.2（SHA256 校验；B1 采纳定版 v2.1.0）、jenkins-mcp-server 1.0.3（npm）
 - USER 10001 非 root；tini 入口
