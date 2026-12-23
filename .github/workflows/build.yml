@@ -3,8 +3,8 @@ name: build
   push:
     branches:
     - main
-  pull_request:
-  workflow_dispatch:
+  pull_request: null
+  workflow_dispatch: null
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false
@@ -20,256 +20,177 @@ jobs:
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.base.outputs.digest }}
-      skipped: ${{ jobs.base.outputs.skipped }}
   sources:
     needs: base
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: sources
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{
-        needs.base.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/base:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.sources.outputs.digest }}
-      skipped: ${{ jobs.sources.outputs.skipped }}
   core:
     needs: sources
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: core
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/sources:stable@${{
-        needs.sources.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/sources:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.core.outputs.digest }}
-      skipped: ${{ jobs.core.outputs.skipped }}
   node:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: node
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.node.outputs.digest }}
-      skipped: ${{ jobs.node.outputs.skipped }}
   python:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: python
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.python.outputs.digest }}
-      skipped: ${{ jobs.python.outputs.skipped }}
   go:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: go
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.go.outputs.digest }}
-      skipped: ${{ jobs.go.outputs.skipped }}
   java:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: java
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.java.outputs.digest }}
-      skipped: ${{ jobs.java.outputs.skipped }}
   rust:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: rust
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.rust.outputs.digest }}
-      skipped: ${{ jobs.rust.outputs.skipped }}
   cli:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: cli
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.cli.outputs.digest }}
-      skipped: ${{ jobs.cli.outputs.skipped }}
   test:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: test
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.test.outputs.digest }}
-      skipped: ${{ jobs.test.outputs.skipped }}
   debug:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: debug
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.debug.outputs.digest }}
-      skipped: ${{ jobs.debug.outputs.skipped }}
   monitor:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: monitor
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.monitor.outputs.digest }}
-      skipped: ${{ jobs.monitor.outputs.skipped }}
   devbox-base:
     needs: core
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: devbox-base
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/core:stable@${{
-        needs.core.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/core:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.devbox-base.outputs.digest }}
-      skipped: ${{ jobs.devbox-base.outputs.skipped }}
   devbox-ssh:
     needs: devbox-base
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: devbox-ssh
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-base:stable@${{
-        needs.devbox-base.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/devbox-base:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.devbox-ssh.outputs.digest }}
-      skipped: ${{ jobs.devbox-ssh.outputs.skipped }}
   devbox-ssh-plus:
     needs: devbox-ssh
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: devbox-ssh-plus
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-ssh:stable@${{
-        needs.devbox-ssh.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.devbox-ssh-plus.outputs.digest }}
-      skipped: ${{ jobs.devbox-ssh-plus.outputs.skipped }}
   devbox-dsh:
     needs: devbox-ssh
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: devbox-dsh
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/devbox-ssh:stable@${{
-        needs.devbox-ssh.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.devbox-dsh.outputs.digest }}
-      skipped: ${{ jobs.devbox-dsh.outputs.skipped }}
   gateway:
     needs: base
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: gateway
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{
-        needs.base.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/base:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.gateway.outputs.digest }}
-      skipped: ${{ jobs.gateway.outputs.skipped }}
   mcp-gw:
     needs: base
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: mcp-gw
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{
-        needs.base.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/base:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.mcp-gw.outputs.digest }}
-      skipped: ${{ jobs.mcp-gw.outputs.skipped }}
   magpie-gw:
     needs: base
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: magpie-gw
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{
-        needs.base.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/base:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.magpie-gw.outputs.digest }}
-      skipped: ${{ jobs.magpie-gw.outputs.skipped }}
   deploy-kit:
     needs: base
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: deploy-kit
-      upstream-ref: ghcr.io/${{ github.repository_owner }}/ai-infra/base:stable@${{
-        needs.base.outputs.digest }}
+      upstream-ref: ghcr.io/zeek-zhao/ai-infra/base:stable
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-    outputs:
-      digest: ${{ jobs.deploy-kit.outputs.digest }}
-      skipped: ${{ jobs.deploy-kit.outputs.skipped }}
   summary:
     needs:
     - base

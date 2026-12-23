@@ -94,17 +94,6 @@ jobs:
           name: mirror-digest-${{ matrix.name }}
           path: /tmp/mirror-results-${{ matrix.name }}.json
           if-no-files-found: warn
-        run: |
-          git config user.name "mirror-sync-bot"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          if ! git diff --quiet config/image-registry.yaml; then
-            git add config/image-registry.yaml
-            git commit -m "chore(mirror): nightly digest 回写登记表"
-            git push
-          else
-            echo "登记表无变更（幂等）"
-          fi
-
   collect:
     needs: [parse, sync]
     runs-on: ubuntu-latest
@@ -140,13 +129,3 @@ jobs:
           SYNC=$(grep -rh '"status": "SYNC"' /tmp/digests 2>/dev/null | wc -l)
           echo "conclusion=fail=$FAILS sync=$SYNC" >> "$GITHUB_OUTPUT"
           echo "结论: sync=$SYNC fail=$FAILS"
-    needs: [parse, sync]
-    runs-on: ubuntu-latest
-    if: always()
-    steps:
-      - uses: actions/checkout@v4
-      - name: 汇总表
-        run: |
-          echo "mirror-sync 汇总：18 件逐件隔离运行（continue-on-error），"
-          echo "各件结果见上方 sync job 输出（SKIP=幂等跳过 / SYNC=已同步 / FAIL=digest 不可得或 copy 失败）；"
-          echo "失败件不阻塞其他件；digest 变更件已回写登记表（变更才提交）。"
