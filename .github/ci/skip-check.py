@@ -5,6 +5,8 @@
 #   本层构建输入未变（input_hash == INPUT_HASH_BASELINE，基线经 actions/cache 跨 run
 #   持久化）且 本层 registry stable manifest digest 在位（=本层已推送同步）→ skipped=true。
 #   上游 digest 变化 → input_hash 变 → 必然重建（D4 传递语义）。
+#   PR 语境（只测不推 D23）：上游未推送 digest 为空 → 本层跳过（上游镜像在
+#   Actions 独立 runner 不可引用）；main push 语境 digest 全链传递（G 阶段验证）。
 # env：
 #   UPSTREAM_DIGEST        上游 job 输出 digest（needs 传递）
 #   INPUT_HASH_BASELINE    上次 run 的 input_hash（actions/cache 恢复）
@@ -12,6 +14,7 @@
 #   GITHUB_OUTPUT
 import hashlib
 import os
+import re
 import sys
 
 name = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -41,10 +44,14 @@ reg_digest = os.environ.get("REGISTRY_STABLE_DIGEST", "").strip()
 up = os.environ.get("UPSTREAM_DIGEST", "").strip()
 
 input_unchanged = bool(baseline) and baseline == cur
-registry_in_sync = reg_digest.startswith("sha256:") and (
-    not up or up == reg_digest or True)  # registry 在位即视为本层制品已同步（digest 比对上游见 build-step 输出）
+registry_in_sync = reg_digest.startswith("sha256:")
 
-skipped = input_unchanged and registry_in_sync
+pr_context = os.environ.get("GITHUB_EVENT_NAME") == "pull_request"
+if pr_context and not up.endswith("sha256:") and not re.search(r"sha256:[0-9a-f]{64}$", up):
+    # PR 语境 upstream-ref 未携带 fresh digest（@ 尾空）→ 上游未推送 → 本层跳过
+    skipped = True
+else:
+    skipped = input_unchanged and registry_in_sync
 
 out = os.environ.get("GITHUB_OUTPUT")
 if out:
@@ -52,4 +59,4 @@ if out:
         fh.write(f"skipped={'true' if skipped else 'false'}\n")
         fh.write(f"input_hash={cur}\n")
 print(f"skip-check {name}: skipped={skipped} input_unchanged={input_unchanged} "
-      f"registry={'set' if reg_digest else 'none'} upstream={'set' if up else 'none'}")
+      f"registry={'set' if reg_digest else 'none'} upstream={'set' if up else 'none'} pr={pr_context}")
