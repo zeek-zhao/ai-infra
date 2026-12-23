@@ -1,6 +1,6 @@
 # docker/Dockerfile.rust —— Rust 层（rustup minimal profile；D26 probe 实测 1.92.0）
 # BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
-ARG BUILD_BASE_REF=ai-infra/core:stable
+ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/core:stable
 
 FROM ${BUILD_BASE_REF}
 

@@ -1,11 +1,11 @@
 # docker/Dockerfile.devbox-ssh-plus —— 大而全版（D28：= devbox-ssh + debug 差量）
 # 权衡记录：COPY --from debug 镜像二进制合并（同源 core，零重装）；无顺序 FROM 重装
 # BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
-ARG BUILD_BASE_REF=ai-infra/devbox-ssh:stable
+ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
 
 FROM ${BUILD_BASE_REF}
 
-COPY --from=ai-infra/debug:stable /usr /usr
+COPY --from=ghcr.io/zeek-zhao/ai-infra/debug:stable /usr /usr
 
 # 冒烟自检（debug 工具差量在位）
 RUN gdb --version | head -1 && valgrind --version && strace --version | head -1 \

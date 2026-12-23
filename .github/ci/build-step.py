@@ -100,6 +100,12 @@ if is_push:
     if out and digest_out:
         with open(out, "a", encoding="utf-8") as fh:
             fh.write(f"{digest_out}={digest}\n")
+else:
+    # PR 语境（只测不推）：digest 空串输出——下游 skip-check 表达式可稳定求值
+    out = os.environ.get("GITHUB_OUTPUT")
+    if out and digest_out:
+        with open(out, "a", encoding="utf-8") as fh:
+            fh.write(f"{digest_out}=\n")
     print(f"digest={digest}")
 
 # 写 skip-check 基线（input_hash 复算——与 skip-check.py 同源）
