@@ -1,9 +1,0 @@
-── 运行场景组: deploy（IMPL=sh）──
-1..7
-ok 1 deploy::显式配置不可读全落空
-ok 2 deploy::preflight 阻断（配置端口被占用）
-ok 3 deploy::preflight 阻断时 skip-preflight 强制继续
-ok 4 deploy::非交互部署成功（answers 文件非交互提供）
-ok 5 deploy::重复部署幂等
-ok 6 deploy::异端口映射（ports.yaml host_port 驱动 8888→22）
-ok 7 deploy::自检失败停容器并回滚

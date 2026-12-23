@@ -6,15 +6,15 @@ cd /work
 echo "\$ 全套自检（契约状态翻转后，基底容器内）"
 
 echo "--- IMPL=sh features/run.sh all ---"
-if IMPL=sh BATS_BIN=/opt/bats-core/bin/bats ./features/run.sh all >/dev/null 2>&1; then
-  echo "PASS: 60/60, exit 0"
+if IMPL=sh BATS_BIN=/opt/bats-core/bin/bats ./features/run.sh all >/tmp/sc-sh.log 2>&1; then
+  echo "PASS: $(grep -c '^ok ' /tmp/sc-sh.log)/$(grep -cE '^(ok|not ok) ' /tmp/sc-sh.log), exit 0（场景数动态计数）"
 else
-  echo "FAIL"
+  echo "FAIL: $(grep -cE '^not ok ' /tmp/sc-sh.log) not ok"
 fi
 
 echo "--- IMPL=py features/run.sh all ---"
-if IMPL=py BATS_BIN=/opt/bats-core/bin/bats ./features/run.sh all >/dev/null 2>&1; then
-  echo "PASS: 60/60, exit 0"
+if IMPL=py BATS_BIN=/opt/bats-core/bin/bats ./features/run.sh all >/tmp/sc-py.log 2>&1; then
+  echo "PASS: $(grep -c '^ok ' /tmp/sc-py.log)/$(grep -cE '^(ok|not ok) ' /tmp/sc-py.log), exit 0（场景数动态计数）"
 else
   echo "FAIL"
 fi

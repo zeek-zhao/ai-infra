@@ -144,3 +144,18 @@ step_when_推送制品() {
   local artifact="$2" image="$4" tag="$6"
   bld_call bld_push "$artifact" "$image" "$tag"
 }
+
+step_when_拉取验证() {
+  # 拉取验证 镜像为 <ref>（registry 拉取——下游验证一律 registry 拉取（红线改向））
+  local image="$2"
+  PULL_IMAGE="$image"
+  export PULL_IMAGE
+  run --separate-stderr env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8 $FAULT_ENV docker pull "$image"
+  core_record "bld_pull"
+}
+
+step_then_拉取成功() {
+  # registry 拉取验证（红线改向：下游验证一律 registry 拉取）
+  docker image inspect "${PULL_IMAGE:-}" >/dev/null 2>&1 \
+    || fail "拉取验证失败：镜像不在本地（$PULL_IMAGE）"
+}
