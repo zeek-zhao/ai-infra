@@ -12,6 +12,7 @@
 # 用法：mirror-sync-run.py [--registry <path>] [--filter <short名>] [--dry-run]
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys

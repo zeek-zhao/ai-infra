@@ -67,3 +67,4 @@ step_when_校验交付冒烟结构() {
   fi
   printf 'delivery_smoke_struct=ok\n'
 }
+

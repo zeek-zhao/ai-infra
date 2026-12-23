@@ -40,8 +40,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - id: gen
+        env:
+          MIRROR_FILTER: ${{ inputs.mirror }}
         run: |
-          echo "matrix=$(python3 -c 'import yaml,json; d=yaml.safe_load(open("config/image-registry.yaml")); print(json.dumps([i["name"].replace("mirror.","") for i in d["mirrors"]["items"]]))')" >> "$GITHUB_OUTPUT"
+          # B4：dispatch 单件过滤接线（空=全量 18 件；指定=单件矩阵）
+          echo "matrix=$(python3 -c '
+          import yaml, json, os
+          d = yaml.safe_load(open("config/image-registry.yaml"))
+          names = [i["name"].replace("mirror.", "") for i in d["mirrors"]["items"]]
+          f = os.environ.get("MIRROR_FILTER", "")
+          if f:
+              names = [n for n in names if n == f]
+          print(json.dumps(names))
+          ')" >> "$GITHUB_OUTPUT"
 
   sync:
     needs: parse

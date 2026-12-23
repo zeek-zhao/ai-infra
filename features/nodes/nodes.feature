@@ -21,3 +21,5 @@ Feature: 13 缓存层 Dockerfile 化（集中 docker/ 目录）
   @contract(pr_layers_smoke, 0)
   Scenario: 每层含版本自检冒烟命令结构
     When 校验层冒烟结构
+  Scenario: gateway 部署声明模板在位（B5-3；8000/9999 宿主映射可配+组件开关渲染位）
+    When 校验 gateway 声明模板

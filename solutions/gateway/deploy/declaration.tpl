@@ -1,0 +1,19 @@
+# solutions/gateway/deploy/declaration.tpl —— gateway 部署声明模板（阶段 G 补建；B5-3）
+# 真源：config/ports.yaml（gateway https 8000 / vpn 9999 宿主映射可配；homepage 3000 host null 经网关）
+# 组件开关渲染位：GATEWAY_* 启用集经 gw_render_entries 拼装 Caddy 入口（全关默认=纯局域网基线）
+# 对齐 nodes/gateway.md：唯一宿主出口；隧道模式 0 映射（host null 语义）
+name=gateway
+image={{IMAGE_REF}}
+port={{PORT}}
+host_port_https={{HOST_PORT_HTTPS}}
+host_port_vpn={{HOST_PORT_VPN}}
+published={{PUBLISHED}}
+probe=caddy version
+# 组件开关（渲染位——gw_render_entries 启用集输出 Caddy 片段；homepage 默认启用 D20）
+gateway_homepage={{GATEWAY_HOMEPAGE}}
+gateway_tailscale={{GATEWAY_TAILSCALE}}
+gateway_easytier={{GATEWAY_EASYTIER}}
+gateway_cloudflared={{GATEWAY_CLOUDFLARED}}
+gateway_vpn={{GATEWAY_VPN}}
+# Caddy 入口配置产物（gw_render_entries 输出，挂载 /etc/caddy/Caddyfile）
+caddyfile={{CADDYFILE}}
