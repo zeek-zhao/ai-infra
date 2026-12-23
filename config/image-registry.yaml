@@ -94,22 +94,22 @@ mirrors:
   workflow: .github/workflows/mirror-sync.yml
   homepage_note: 已移入 gateway（D17/D20），独立 mirror 撤销
   items:
-    - {name: mirror.jenkins,            source: docker.io/jenkins/jenkins:lts-jdk21}
+    - {name: mirror.jenkins,            source: docker.io/jenkins/jenkins:lts-jdk21@sha256:161ec15b027ea80911256552191034bf2aaede1aa39dd06ca1fef60d9b585be5}
     - {name: mirror.jenkinsfile-runner, source: docker.io/jenkins/jenkinsfile-runner:latest@sha256:1510739cb658772e733899a56e7ababb44cc113ee7fa22ec915c5fd0e7bff7a2}
     - {name: mirror.caddy,              source: docker.io/library/caddy:2.10.0}
-    - {name: mirror.gerrit,             source: docker.io/gerritcodereview/gerrit:3.12.2}
-    - {name: mirror.jira,               source: docker.io/haxqer/jira:10.7.3, note: 第三方镜像，GHCR 可见性待斟酌}
-    - {name: mirror.confluence,         source: docker.io/haxqer/confluence:9.5.3}
+    - {name: mirror.gerrit,             source: docker.io/gerritcodereview/gerrit:3.12.2@sha256:20b84e79640d65eddd6798da1a65e427dfc1bacaa66a9a8c812de5d29f263731}
+    - {name: mirror.jira,               source: docker.io/haxqer/jira:10.7.3@sha256:065a3589fc7b30d371d04f618fb6983a173b4250880b1046532908d193acf1f5, note: 第三方镜像，GHCR 可见性待斟酌}
+    - {name: mirror.confluence,         source: docker.io/haxqer/confluence:9.5.3@sha256:ec855e5b6c79c215580be8d2d6c4eb104b73e014e9dfe300411a737658a5beda}
     - {name: mirror.ldap,               source: docker.io/osixia/openldap:stable@sha256:3f68751292b43564a2586fc29fb7337573e2dad692b92d4e78e49ad5c22e567b}
     - {name: mirror.ldapadmin,          source: docker.io/osixia/phpldapadmin:stable@sha256:9831569a2f3d1d764aabcb5abe6e463771b9595f1565fe3007fe77c4c3979043}
-    - {name: mirror.nexus3,             source: docker.io/sonatype/nexus3:3.86.2-alpine}
+    - {name: mirror.nexus3,             source: docker.io/sonatype/nexus3:3.86.2-alpine@sha256:fc7a337c4f124afc8cb89b4c680f60bb5b5089193c513bb3219eb31f53ff7cd7}
     - {name: mirror.mysql,              source: docker.io/library/mysql:8.0}
     - {name: mirror.nginx,              source: docker.io/library/nginx:stable@sha256:3365b0811db5367912f2591c660ec6b4ec3795f3a9e02f675104d1bd25bbb652}
-    - {name: mirror.tomcat,             source: docker.io/library/tomcat:11.0}
-    - {name: mirror.opengrok,           source: docker.io/opengrok/docker:1.14.0}
+    - {name: mirror.tomcat,             source: docker.io/library/tomcat:11.0@sha256:15840dc67c136328a4b979ae6161566197627b9ffd1a7277cfd958237e014854}
+    - {name: mirror.opengrok,           source: docker.io/opengrok/docker:1.14.0@sha256:12b05b5b77c674f8589744b0d19d15edc02e95fcb38b4d96ca0909ec36567dc3}
     - {name: mirror.portainer,          source: docker.io/portainer/portainer-ce:lts@sha256:5f54937b7cd8db38d917f529153ad77bdd79752fc6beef9b34b45c6ef305ab9f}
     - {name: mirror.cgit,               source: docker.io/emarcs/nginx-cgit:latest@sha256:da117f686bb406bade09dfd8e9c2f90ff55a20c85ac4717403ec0caf7196d9b7}
-    - {name: mirror.gitweb,             source: docker.io/fraoustin/gitweb:1.23}
+    - {name: mirror.gitweb,             source: docker.io/fraoustin/gitweb:1.23@sha256:9d9a7818ac20fdb03b242d4625fa38151871be9a94a8c79ff65f2a0994c972d3}
     - {name: mirror.dnsmasq,            source: docker.io/jpillora/dnsmasq:latest@sha256:98b69ad825942089fb7c4b9153e3c5af0205eda3a103c691e30b1a13fd912830}
     - {name: mirror.magpie,             source: ghcr.io/yetone/magpie:<滚动digest>}
   rules: [首跑实测digest回写本表, digest不变幂等跳过, retain3适用, homepage已移入gateway撤销, 镜像同步体系白名单放行（D31，AGENTS硬约束9例外）]
