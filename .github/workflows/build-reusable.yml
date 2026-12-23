@@ -72,6 +72,9 @@ jobs:
 
       - name: 本层 registry stable manifest digest（M2 比对源）
         id: reg
+        # PR 语境包不存在 → digest 空（skip-check 对空 registry digest 含容错语义；
+        # crane 非 2xx 退出码统一吞掉——输出稳定供下游表达式求值）
+        continue-on-error: true
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           d=$(crane digest "ghcr.io/$OWNER/ai-infra/${{ inputs.name }}:stable" 2>/dev/null || true)
@@ -90,6 +93,7 @@ jobs:
 
       - name: build + smoke + push（CI-only；build-step.py 单次调用——消除双重构建）
         id: step
+        if: ${{ !contains(steps.skip.outputs.skipped || '', 'true') }}
         env:
           BUILD_BASE_REF: ${{ inputs.upstream-ref }}
           DO_PUSH: ${{ inputs.push }}
@@ -97,7 +101,7 @@ jobs:
 
       # 基线写回（cache save；push 语境才更新基线——PR 只测不推不污染基线）
       - name: 基线写回
-        if: steps.skip.outputs.skipped != 'true' && inputs.push
+        if: ${{ !contains(steps.skip.outputs.skipped || '', 'true') && inputs.push }}
         run: |
           mkdir -p .github/ci/baseline
           python3 - .github/ci/baseline "${{ inputs.name }}" "${{ inputs.upstream-ref }}" <<'PYEOF'
