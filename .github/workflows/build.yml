@@ -53,7 +53,7 @@ jobs:
           echo "构建 base（ubuntu digest 登记锁定；docker/Dockerfile.base）——真实步骤见 .github/ci/README.md"
       - name: smoke + push（CI-only 推送；PR 只测）
         if: steps.skip.outputs.skipped != 'true'
-        run: python3 .github/ci/build-step.py base
+        run: python3 .github/ci/build-step.py base --push --digest-out digest
 
   # ── L1 sources ───────────────────────────────────────────
   sources:
@@ -357,6 +357,11 @@ jobs:
         env:
           UPSTREAM_DIGEST: ${{ needs.base.outputs.digest }}
         run: python3 .github/ci/skip-check.py gateway
+      - name: 预下载发行包（buildkit 大文件下载间歇失败——宿主/CI 下载后 COPY；.gitignore 不入库）
+        if: steps.skip.outputs.skipped != 'true'
+        run: |
+          curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/v26.9.30/Xray-linux-64.zip" -o docker/gateway/Xray-linux-64.zip
+          curl -fsSL "https://github.com/SagerNet/sing-box/releases/download/v1.14.10/sing-box-1.14.10-linux-amd64.tar.gz" -o docker/gateway/sing-box-linux-amd64.tar.gz
       - name: build
         if: steps.skip.outputs.skipped != 'true'
         run: python3 .github/ci/build-step.py gateway
@@ -376,6 +381,12 @@ jobs:
         env:
           UPSTREAM_DIGEST: ${{ needs.base.outputs.digest }}
         run: python3 .github/ci/skip-check.py mcp-gw
+      - name: 预下载发行包（github-mcp-server release + caddy tarball）
+        if: steps.skip.outputs.skipped != 'true'
+        run: |
+          curl -fsSL "https://github.com/github/github-mcp-server/releases/download/v2.4.2/github-mcp-server_Linux_x86_64.tar.gz" -o docker/mcp-gw/github-mcp-server_Linux_x86_64.tar.gz
+          curl -fsSL "https://github.com/github/github-mcp-server/releases/download/v2.4.2/github-mcp-server_2.4.2_checksums.txt" -o docker/mcp-gw/checksums.txt
+          curl -fsSL "https://github.com/caddyserver/caddy/releases/download/v2.11.9/caddy_2.11.9_linux_amd64.tar.gz" -o docker/mcp-gw/caddy_2.11.9_linux_amd64.tar.gz
       - name: build
         if: steps.skip.outputs.skipped != 'true'
         run: python3 .github/ci/build-step.py mcp-gw
