@@ -23,6 +23,9 @@ i = 0
 while i < len(args):
     if args[i] == "--build-base-ref":
         build_base_ref = args[i + 1]
+        if build_base_ref.endswith("@"):
+            # PR 语境上游不推送（digest 空）→ fallback 登记 tag 引用（ghcr 登录后可拉）
+            build_base_ref = build_base_ref[:-1]
         i += 2
     elif args[i] == "--push":
         do_push = True

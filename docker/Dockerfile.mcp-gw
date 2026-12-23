@@ -16,9 +16,9 @@ RUN cd /tmp && grep "github-mcp-server_Linux_x86_64.tar.gz" ghmcp.sum | sha256su
     && chmod 0755 /usr/local/bin/github-mcp-server
 
 # node 运行时（mcp 运行时；消费 13 层 node 层镜像 COPY --from——分层复用）
-COPY --from=ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
-COPY --from=ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
-COPY --from=ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
 ENV PATH=/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 # python + venv 工具 + tini（PyPI 站点/入口）

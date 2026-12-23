@@ -7,23 +7,23 @@ ARG BUILD_BASE_REF=ai-infra/devbox-base:stable
 FROM ${BUILD_BASE_REF}
 
 # node 层增量（nodejs + nvm + corepack）
-COPY --from=ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
-COPY --from=ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
-COPY --from=ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
-COPY --from=ai-infra/node:stable /usr/local/bin/npx /usr/local/bin/npx
-COPY --from=ai-infra/node:stable /opt/ai-infra/nvm /opt/ai-infra/nvm
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/lib/nodejs /usr/local/lib/nodejs
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/node /usr/local/bin/node
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/npx /usr/local/bin/npx
+COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /opt/ai-infra/nvm /opt/ai-infra/nvm
 # python 层增量（apt python 栈 + venv）
-COPY --from=ai-infra/python:stable /usr /usr
-COPY --from=ai-infra/python:stable /opt/ai-infra/venv /opt/ai-infra/venv
+COPY --from=ghcr.io/zeek-zhao/ai-infra/python:stable /usr /usr
+COPY --from=ghcr.io/zeek-zhao/ai-infra/python:stable /opt/ai-infra/venv /opt/ai-infra/venv
 # go 层增量
-COPY --from=ai-infra/go:stable /usr/local/go /usr/local/go
+COPY --from=ghcr.io/zeek-zhao/ai-infra/go:stable /usr/local/go /usr/local/go
 # cli 层增量（omz/skel/lazyvim/yq/hadolint/vim-gtk3）
-COPY --from=ai-infra/cli:stable /opt/ai-infra /opt/ai-infra
-COPY --from=ai-infra/cli:stable /usr/local/bin/yq /usr/local/bin/yq
-COPY --from=ai-infra/cli:stable /usr/local/bin/hadolint /usr/local/bin/hadolint
-COPY --from=ai-infra/cli:stable /usr /usr
+COPY --from=ghcr.io/zeek-zhao/ai-infra/cli:stable /opt/ai-infra /opt/ai-infra
+COPY --from=ghcr.io/zeek-zhao/ai-infra/cli:stable /usr/local/bin/yq /usr/local/bin/yq
+COPY --from=ghcr.io/zeek-zhao/ai-infra/cli:stable /usr/local/bin/hadolint /usr/local/bin/hadolint
+COPY --from=ghcr.io/zeek-zhao/ai-infra/cli:stable /usr /usr
 # monitor 层增量
-COPY --from=ai-infra/monitor:stable /usr /usr
+COPY --from=ghcr.io/zeek-zhao/ai-infra/monitor:stable /usr /usr
 
 ENV PATH=/usr/local/go/bin:/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PATH
 
