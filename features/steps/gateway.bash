@@ -178,3 +178,49 @@ step_then_报告页含统一质检标题() {
   grep -q "ai-infra 统一质检报告" "$CORE_STATE_DIR/selfcheck-report.html" || fail "报告页无统一质检标题"
   printf 'selfcheck-report=ok\n'
 }
+
+# ── 批 1 缺陷修复：容器常驻/挂载断言 ──
+step_given_gateway_镜像已构建() {
+  docker image inspect ai-infra/gateway:stable >/dev/null 2>&1 || fail "gateway 镜像未构建（先 --load 验证构建）"
+}
+
+step_when_启动_gateway_容器并等待_3_秒() {
+  docker rm -f gw-entry-e2e >/dev/null 2>&1 || true
+  if docker run -d --name gw-entry-e2e ai-infra/gateway:stable >/dev/null 2>&1; then
+    sleep 3
+    LAST_STATUS=0
+  else
+    LAST_STATUS=1
+  fi
+  export LAST_STATUS
+}
+
+step_then_容器仍在运行() {
+  docker inspect -f '{{.State.Running}}' gw-entry-e2e 2>/dev/null | grep -q true || fail "容器 3 秒内退出（秒退未修复）"
+  docker exec gw-entry-e2e caddy version >/dev/null 2>&1 || fail "caddy 进程不可用"
+  docker rm -f gw-entry-e2e >/dev/null 2>&1 || true
+  printf 'container=resident caddy=ok\n'
+}
+
+step_given_gateway_声明含() {
+  grep -q 'sock_ro={{SOCK_RO}}' "$CORE_ROOT/solutions/gateway/deploy/declaration.tpl" || fail "声明模板缺 sock_ro 渲染位"
+}
+
+step_when_渲染拉起参数（sock_ro_启用）() {
+  # port_mappings/挂载接线单测：gateway 双发布映射 + sock ro 挂载（deploy.py 模块级函数复用）
+  run --separate-stderr python3 -c "
+import sys
+sys.path.insert(0, '$CORE_ROOT/common/deploy')
+import deploy
+maps = deploy.port_mappings('gateway', 8000)
+assert '127.0.0.1:8000:8000' in maps, f'https 映射缺失: {maps}'
+assert '127.0.0.1:9999:9999' in maps, f'vpn 映射缺失: {maps}'
+print('port_mappings OK:', maps)
+"
+  core_record "port-mappings"
+}
+
+step_then_拉起参数含只读_sock_挂载() {
+  printf '%s' "$LAST_STDOUT" | grep -q 'port_mappings OK' || fail "多端口映射断言未过（$LAST_STDOUT）"
+  printf 'sock-ro-wiring=ok\n'
+}

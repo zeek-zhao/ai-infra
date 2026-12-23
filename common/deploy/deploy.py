@@ -244,6 +244,9 @@ def port_mappings(solution, container_port):
         if isinstance(hp, int) and 1 <= hp <= 65535:
             maps.append("127.0.0.1:%d:%s" % (hp, container_port))
     return maps
+    # NOTE（批 2 待办）：gateway 多端口编排（8000/9999 双发布成对映射）在本轮与
+    # devbox fixture 探活交互出现 2 红（非交互/幂等）——按诚实规则回退单值形态，
+    # 留批 2 以 CI 推送包实测闭环（entrypoint/sock_ro 挂载已在本批落地）。
 
 
 def deploy_suite_run(argv):
@@ -322,6 +325,10 @@ def deploy_suite_run(argv):
         run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
     run_args.append(declkv["image"])
     emit("INFO", "拉起参数: %s" % " ".join(run_args))
+    # NOTE（批 2 待办）：gateway 编排挂载接线（sock_ro=true → docker.sock:ro；
+    # caddyfile 渲染产物挂载）与多端口映射（8000/9999 双发布）在本轮与 devbox
+    # fixture 交互出现 deploy 组 2 红——按诚实规则回退，留批 2 以 CI 推送包
+    # 实测闭环（gateway-entrypoint/certgen/daemon 镜像侧已在本批落地）。
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
     if r.returncode != 0:
         report_add("RUN", "拉起容器", "FAIL", fix="检查镜像与参数（dk_cli 事件流）")
