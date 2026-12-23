@@ -44,7 +44,8 @@ jobs:
   build:
     runs-on: ubuntu-latest
     env:
-      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # B2：ghcr 登录（cache-to/push 匿名 403 修复）
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}   # 登录兜底（同仓包关联）
+      GHCR_PUSH_TOKEN: ${{ secrets.GHCR_PUSH_TOKEN }}   # R1：登录优先级链首位（嵌套名包 GITHUB_TOKEN 间歇 denied 实证——D2 路径）
       GH_ACTOR: ${{ github.actor }}
       UPSTREAM_DIGEST: ${{ inputs.upstream-ref }}
     outputs:
@@ -54,7 +55,9 @@ jobs:
       - uses: actions/checkout@v4
 
       # M2：input hash 基线跨 run 持久化（actions/cache；弃工作树 baseline 方案）
+      # miss（Cache not found）=首跑/换分支预期语义——警告级不阻断（R2 容错）
       - name: 恢复 input hash 基线
+        continue-on-error: true
         uses: actions/cache@v4
         with:
           path: .github/ci/baseline
