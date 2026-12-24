@@ -36,6 +36,7 @@ RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
 DOCKER_CLI = os.path.join(ROOT, "common", "docker", "cli.sh")
 BACKUP_CLI = os.path.join(ROOT, "common", "backup", "cli.sh")
 PREFLIGHT = os.path.join(ROOT, "scripts", "preflight.sh")
+CLI_GW = os.path.join(ROOT, "common", "gateway", "cli.sh")
 
 sys.path.insert(0, os.path.join(ROOT, "common", "core"))
 import core  # noqa: E402  —— 复用事件流与统一出口
@@ -183,10 +184,29 @@ def do_config_locate(argv):
     return answers, 0, skip_pf, deploy_root, solution, "defaults"
 
 
+def declared_host_port(solution, answers):
+    """PF-001 语义修正（批 2 收敛）：preflight 端口占用检查=声明 host_port
+    （config/ports.yaml 真源；宿主侧检查）——非容器内 port。无声明回退容器 port。"""
+    ports_yaml = os.path.join(ROOT, "config", "ports.yaml")
+    try:
+        import yaml
+        doc = yaml.safe_load(open(ports_yaml, encoding="utf-8"))
+        for e in doc.get("ports", []):
+            if e.get("solution") == solution and e.get("published") is True:
+                hp = e.get("host_port")
+                if isinstance(hp, int) and 1 <= hp <= 65535:
+                    return hp
+    except Exception:
+        pass
+    return answers.get("PORT")
+
+
 def do_preflight(deploy_root, answers):
-    r = _sh(["/bin/sh", PREFLIGHT,
-             "--deploy-root", deploy_root,
-             "--port", answers["PORT"]])
+    hp = declared_host_port(answers.get("SOLUTION", ""), answers)
+    if hp is None:
+        # 无端口语义（defaults 形态）——preflight 端口检查跳过
+        return True
+    r = _sh(["/bin/sh", PREFLIGHT, "--deploy-root", deploy_root, "--port", str(hp)])
     return r.returncode == 0
 
 
@@ -326,13 +346,31 @@ def deploy_suite_run(argv):
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
         run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
-    # F4 编排挂载（声明驱动）：sock_ro=true → docker.sock 只读挂载（R-A 标签发现）；
-    # caddyfile 渲染产物 → /etc/caddy/Caddyfile（入口脚本缺省烘焙基线兜底）
+    # G+D 同网互通前置：声明 network 在位 → docker network create（幂等）
+    net_name = declkv.get("network")
+    if net_name:
+        _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "network", "create", net_name], capture=True)
+
+    # serving 传导（批 2 收敛）：gateway 部署时调用 gw_render_entries（启用集=声明）
+    # → 渲染产物 Caddyfile（含 homepage 片段/devbox 路由）挂载 /etc/caddy/Caddyfile；
+    # F4 编排挂载：sock_ro=true → docker.sock 只读挂载（R-A 标签发现）
     if declkv.get("sock_ro") == "true":
         run_args += ["-v", "/var/run/docker.sock:/var/run/docker.sock:ro"]
     caddy_rendered = os.path.join(deploy_root, ".state", "render", "Caddyfile")
+    if solution == "gateway" and os.path.isfile(CLI_GW):
+        gr = _sh(["/bin/sh", CLI_GW, "gw_render_entries", "--config", decl,
+                  "--out", caddy_rendered,
+                  "--services-out", os.path.join(deploy_root, ".state", "render",
+                                                 "homepage-services.yaml"),
+                  "--components-out", os.path.join(deploy_root, ".state", "render",
+                                                   "gw-components.env")], capture=True)
+        if gr.returncode != 0:
+            emit("WARN", "gw_render_entries 失败（降级烘焙基线）: %s"
+                 % (gr.stderr or "").strip()[-200:])
     if os.path.isfile(caddy_rendered):
         run_args += ["-v", caddy_rendered + ":/etc/caddy/Caddyfile:ro"]
+    if declkv.get("network"):
+        run_args += ["--network", declkv["network"]]
     run_args.append(declkv["image"])
     emit("INFO", "拉起参数: %s" % " ".join(run_args))
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)

@@ -12,10 +12,10 @@ Feature: 部署套件编排
     And 语义码为 DEPLOY-CFG-001
 
   @contract(deploy_suite_run, 1)
-  Scenario: preflight 阻断（配置端口被占用）
+  Scenario: preflight 阻断（声明 host_port 被占用）
     Given devbox 镜像已构建
     And 部署答案文件已就绪
-    And 端口已被占用 端口为 2222
+    And 端口已被占用 端口为 8888
     When 执行部署 部署根为 deploy-root
     Then 退出码为 1
     And 语义码为 DEPLOY-PF-001
@@ -24,7 +24,7 @@ Feature: 部署套件编排
   Scenario: preflight 阻断时 skip-preflight 强制继续
     Given devbox 镜像已构建
     And 部署答案文件已就绪
-    And 端口已被占用 端口为 2222
+    And 端口已被占用 端口为 8888
     When 执行部署 部署根为 deploy-root 配置为 answers.env 跳过预检
     Then 退出码为 0
     And 容器在跑 容器名 devbox-ssh-e2e
@@ -70,3 +70,19 @@ Feature: 部署套件编排
     When 组合部署 gateway 与 devbox
     Then 退出码为 0
     And 组合断言 gateway 双端口 devbox 单端口并存
+
+  Scenario: PF-001 声明 host_port 驱动（批 2 收敛：容器 port 占用不再误报）
+    Given devbox 镜像已构建
+    And 部署答案文件已就绪
+    And 端口已被占用 端口为 2222
+    When 执行部署 部署根为 deploy-root 配置为 answers.env
+    Then 退出码为 0
+    And 拉起参数含异端口映射 8888
+
+  Scenario: PF-001 真占用仍阻断（声明 host_port=8888 被占用）
+    Given devbox 镜像已构建
+    And 部署答案文件已就绪
+    And 端口已被占用 端口为 8888
+    When 执行部署 部署根为 deploy-root 配置为 answers.env
+    Then 退出码为 1
+    And 语义码为 DEPLOY-PF-001
