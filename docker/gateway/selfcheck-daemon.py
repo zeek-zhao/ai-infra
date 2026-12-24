@@ -162,4 +162,6 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # HTTP/1.1（caddy reverse_proxy 上游兼容——HTTP/1.0 默认在反代链路响应体丢失实证）
+    ThreadingHTTPServer.protocol_version = "HTTP/1.1"
     ThreadingHTTPServer(LISTEN, Handler).serve_forever()

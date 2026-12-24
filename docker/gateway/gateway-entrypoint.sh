@@ -51,5 +51,6 @@ python3 /opt/ai-infra/selfcheck-daemon.py &
 SELFCHECK_PID=$!
 
 # 4) caddy 前台（PID 1 语义：常驻）
-echo "gateway-entrypoint: 启动 caddy（$CADDYFILE）"
+export GW_HTTPS_PORT="${GW_HTTPS_PORT:-8000}"
+echo "gateway-entrypoint: 启动 caddy（$CADDYFILE，HTTPS:$GW_HTTPS_PORT）"
 exec caddy run --config "$CADDYFILE" --adapter caddyfile

@@ -1,11 +1,7 @@
-# BEGIN https（R-C：8000 即 HTTPS——certgen 自签；产物路径由部署根注入渲染）
+# BEGIN https（R-C：8000 即 HTTPS——certgen 自签；端口参数化 GW_HTTPS_PORT 对齐 ports.yaml；
+# caddy env 语法 {$GW_HTTPS_PORT:8000}——容器 env 由 deploy.py -e 传导）
 https://:{$GW_HTTPS_PORT:8000} {
-	tls {{TLS_CERT}} {{TLS_KEY}}
-	respond "ai-infra gateway"
-}
-
-https://:8443/selfcheck/* {
-	tls {{TLS_CERT}} {{TLS_KEY}}
+	tls {$TLS_CERT} {$TLS_KEY}
 	handle /selfcheck/* {
 		reverse_proxy 127.0.0.1:9998
 	}
@@ -15,7 +11,16 @@ https://:8443/selfcheck/* {
 }
 
 https://home.{{SITE_DOMAIN}}:{$GW_HTTPS_PORT:8000} {
-	tls {{TLS_CERT}} {{TLS_KEY}}
+	tls {$TLS_CERT} {$TLS_KEY}
+	handle /ttyd/* {
+		reverse_proxy devbox-ssh:7681
+	}
+	handle /files/* {
+		reverse_proxy devbox-ssh:8081
+	}
+	handle /files-sys/* {
+		reverse_proxy devbox-ssh:8082
+	}
 	handle /selfcheck/* {
 		reverse_proxy 127.0.0.1:9998
 	}
