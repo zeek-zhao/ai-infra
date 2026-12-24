@@ -396,7 +396,9 @@ def deploy_suite_run(argv):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
-    for env_key in ("PUID", "PGID", "GW_HTTPS_PORT"):
+    for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "GATEWAY_MCP",
+                    "GATEWAY_HOMEPAGE", "GATEWAY_TAILSCALE", "GATEWAY_EASYTIER",
+                    "GATEWAY_CLOUDFLARED"):
         val = declkv.get(env_key) or answers.get(env_key)
         if val:
             run_args += ["-e", f"{env_key}={val}"]

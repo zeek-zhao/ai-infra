@@ -10,11 +10,12 @@
 
 _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # M6：TPL_DIR 解耦——优先参数注入（GW_TPL_DIR），缺省按部署根派生（部署期文件随部署根）
-# D28 统一裁决：模板唯一真源=docker/gateway/templates（相对 gateway.sh 自身路径，
-# 不依赖 $0/cwd 语境——收敛轮诊断实证 source 语境 _here 漂移）
-TPL_DIR="${GW_TPL_DIR:-$_here/../../docker/gateway/templates}"
-if [ ! -d "$TPL_DIR" ]; then
-  TPL_DIR="$(CDPATH= cd -- "$TPL_DIR" 2>/dev/null && pwd)" || true
+TPL_DIR="${GW_TPL_DIR:-${GW_DEPLOY_ROOT:-}/gateway/templates}"
+if [ ! -d "$TPL_DIR" ] && [ -n "${GW_TPL_DIR:-}" ]; then
+  TPL_DIR="${GW_TPL_DIR}"
+elif [ ! -d "$TPL_DIR" ]; then
+  # 兼容仓内开发形态（仅本地验证；部署态由部署根携带模板）
+  TPL_DIR="$_here/../../solutions/gateway/templates"
 fi
 . "$_here/../render/render.sh"
 # shellcheck source=../core/core.sh
@@ -52,13 +53,14 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       VPN_UPSTREAM=*) vpn_upstream=${line#VPN_UPSTREAM=} ;;
     esac
   done < "$cfg"
-  local en_homepage=false en_tailscale=false en_easytier=false en_cloudflared=false vpn_mode=""
+  local en_homepage=false en_tailscale=false en_easytier=false en_cloudflared=false en_mcp=false vpn_mode=""
   while IFS= read -r line; do
     case $line in
-      GATEWAY_HOMEPAGE=true)  en_homepage=true ;;
-      GATEWAY_TAILSCALE=true) en_tailscale=true ;;
-      GATEWAY_EASYTIER=true)  en_easytier=true ;;
-      GATEWAY_CLOUDFLARED=true) en_cloudflared=true ;;
+      gateway_homepage=true)  en_homepage=true ;;
+      gateway_tailscale=true) en_tailscale=true ;;
+      gateway_easytier=true)  en_easytier=true ;;
+      gateway_cloudflared=true) en_cloudflared=true ;;
+      gateway_mcp=on)          en_mcp=true ;;
       GATEWAY_VPN=*) vpn_mode=${line#GATEWAY_VPN=} ;;
     esac
   done < "$cfg"
@@ -97,6 +99,14 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     { printf '\n'; cat "$frag_out"; printf '\n'; } >> "$frag"
     rm -f "$frag_out"
   done
+  # G+MCP 组合（批 4）：GATEWAY_MCP=on → mcp 片段拼装（/mcp/* 反代 mcp-gw:8888；默认关）
+  if [ "$en_mcp" = true ]; then
+    local frag_out_mcp="$CORE_STATE_DIR/gw-frag-mcp.caddy"
+    rnd_render "$TPL_DIR/caddy/mcp.caddy.tpl" "$varsf" "$frag_out_mcp" >/dev/null
+    { printf '\n'; cat "$frag_out_mcp"; printf '\n'; } >> "$frag"
+    rm -f "$frag_out_mcp"
+  fi
+
   # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入）→ 拼装 https TLS 站点段
   local tls_cert="${certs_dir:-}/gateway.crt" tls_key="${certs_dir:-}/gateway.key"
   if [ -n "${certs_dir:-}" ] && [ -s "$tls_cert" ] && [ -s "$tls_key" ]; then

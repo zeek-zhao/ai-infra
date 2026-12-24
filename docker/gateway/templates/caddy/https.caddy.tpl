@@ -5,6 +5,11 @@ https://:{$GW_HTTPS_PORT:8000} {
 	handle /selfcheck/* {
 		reverse_proxy 127.0.0.1:9998
 	}
+{{#if_eq GATEWAY_MCP "on"}}
+	handle /mcp/* {
+		reverse_proxy mcp-gw:8888
+	}
+{{/if_eq}}
 	handle {
 		respond "ai-infra gateway"
 	}
