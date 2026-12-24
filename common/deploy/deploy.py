@@ -290,7 +290,7 @@ def deploy_suite_run(argv):
 
     # 拆旧（批 2 收敛任务 2）：本项目容器按名过滤拆除——旧实例占用声明 host_port
     # 时 preflight 不再自阻断（幂等重部署：真占用=非本项目进程才阻断）
-    stop_container(answers.get("CONTAINER_NAME", ""))
+    stop_container(container)
 
     # ② preflight
     if not skip_pf:
@@ -368,7 +368,6 @@ def deploy_suite_run(argv):
         # env 值=容器内路径（Caddyfile tls 引用容器内路径；宿主产物经 certs 挂载可达）
         os.environ.setdefault("GW_TLS_CERT", "/etc/gateway/certs/gateway.crt")
         os.environ.setdefault("GW_TLS_KEY", "/etc/gateway/certs/gateway.key")
-
     # serving 传导（批 2 收敛）：gateway 部署时调用 gw_render_entries（启用集=声明）
     # → 渲染产物 Caddyfile（含 homepage 片段/devbox 路由）挂载 /etc/caddy/Caddyfile；
     # F4 编排挂载：sock_ro=true → docker.sock 只读挂载（R-A 标签发现）
@@ -381,14 +380,13 @@ def deploy_suite_run(argv):
             run_args += ["-v", certs_host + ":/etc/gateway/certs:ro"]
     caddy_rendered = os.path.join(deploy_root, ".state", "render", "Caddyfile")
     if solution == "gateway" and os.path.isfile(CLI_GW):
-        gr = _sh(["/bin/sh", "-c",
-                  'GW_TLS_CERT="$GW_TLS_CERT" GW_TLS_KEY="$GW_TLS_KEY" '
-                  '/bin/sh "$0" gw_render_entries --config "$1" --out "$2" '
-                  '--services-out "$3" --components-out "$4"',
-                  CLI_GW, decl, caddy_rendered,
-                  os.path.join(deploy_root, ".state", "render", "homepage-services.yaml"),
-                  os.path.join(deploy_root, ".state", "render", "gw-components.env")],
-                 capture=True)
+        gr = _sh(["/bin/sh", CLI_GW, "gw_render_entries", "--config", decl,
+                  "--out", caddy_rendered,
+                  "--services-out", os.path.join(deploy_root, ".state", "render",
+                                                 "homepage-services.yaml"),
+                  "--components-out", os.path.join(deploy_root, ".state", "render",
+                                                   "gw-components.env"),
+                  "--certs", os.path.join(deploy_root, "certs")], capture=True)
         if gr.returncode != 0:
             emit("WARN", "gw_render_entries 失败（降级烘焙基线）: %s"
                  % (gr.stderr or "").strip()[-200:])
@@ -418,6 +416,10 @@ def deploy_suite_run(argv):
     probe = declkv.get("probe") or "true"
     probe_cmd = ["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "bash", "-c", probe]
     r = _sh(probe_cmd, capture=True)
+    # 诊断取证：VER 失败时输出探针 rc/stdout/stderr 全文
+    if r.returncode != 0:
+        emit("WARN", "VER probe 诊断: rc=%d stdout=%r stderr=%r"
+             % (r.returncode, (r.stdout or "")[-400:], (r.stderr or "")[-400:]))
     if r.returncode == 0:
         report_add("VERIFY", "自检探针", "PASS", detail=declkv.get("probe"))
     else:

@@ -33,6 +33,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       --config)       cfg=$2; shift 2 ;;
       --out)          out=$2; shift 2 ;;
       --services-out)  sout=$2; shift 2 ;;
+      --certs)         certs_dir=$2; shift 2 ;;
       --components-out) comps_out=$2; shift 2 ;;
       *)              shift ;;
     esac
@@ -45,12 +46,6 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   local site_domain vpn_upstream
   site_domain=$(_gw_var SITE_DOMAIN "gateway.lan")
   vpn_upstream=$(_gw_var VPN_UPSTREAM "127.0.0.1:9000")
-  local https_port="8000"
-  while IFS= read -r line; do
-    case $line in
-      gw_https_port=*) https_port=${line#*=} ;;
-    esac
-  done < "$cfg"
   while IFS= read -r line; do
     case $line in
       ''|\#*) continue ;;
@@ -81,7 +76,6 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     printf 'SITE_DOMAIN=%s\n' "$site_domain"
     printf 'PORT_HOMEPAGE=3000\n'
     printf 'VPN_UPSTREAM=%s\n' "$vpn_upstream"
-    printf 'GW_HTTPS_PORT=%s\n' "$https_port"
   } > "$varsf"
   mkdir -p "$(dirname -- "$out")"
   local frag="$CORE_STATE_DIR/gw-frag.caddy"
@@ -105,9 +99,8 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     rm -f "$frag_out"
   done
   # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入）→ 拼装 https TLS 站点段
-  local tls_cert="${GW_TLS_CERT:-}" tls_key="${GW_TLS_KEY:-}"
-  # 注：tls_cert/key 为容器内路径（deploy.py certgen 前置后注入——宿主 -s 检查不适用容器路径）
-  if [ -n "$tls_cert" ] && [ -n "$tls_key" ]; then
+  local tls_cert="${certs_dir:-}/gateway.crt" tls_key="${certs_dir:-}/gateway.key"
+  if [ -n "${certs_dir:-}" ] && [ -s "$tls_cert" ] && [ -s "$tls_key" ]; then
     printf 'TLS_CERT=%s\nTLS_KEY=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
     rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag" >/dev/null
   fi

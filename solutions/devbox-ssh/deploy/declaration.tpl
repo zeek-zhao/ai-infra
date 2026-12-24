@@ -4,5 +4,3 @@ port={{PORT}}
 published={{PUBLISHED}}
 probe={{PROBE}}
 network={{NETWORK}}
-puid={{PUID}}
-pgid={{PGID}}

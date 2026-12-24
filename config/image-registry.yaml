@@ -96,14 +96,14 @@ mirrors:
   items:
     - {name: mirror.jenkins,            source: docker.io/jenkins/jenkins:lts-jdk21@sha256:161ec15b027ea80911256552191034bf2aaede1aa39dd06ca1fef60d9b585be5}
     - {name: mirror.jenkinsfile-runner, source: docker.io/jenkins/jenkinsfile-runner:latest@sha256:1510739cb658772e733899a56e7ababb44cc113ee7fa22ec915c5fd0e7bff7a2}
-    - {name: mirror.caddy,              source: docker.io/library/caddy:2.10.0}
+    - {name: mirror.caddy,              source: docker.io/library/caddy:2.10.0@sha256:133b5eb7ef9d42e34756ba206b06d84f4e3eb308044e268e182c2747083f09de}
     - {name: mirror.gerrit,             source: docker.io/gerritcodereview/gerrit:3.12.2@sha256:20b84e79640d65eddd6798da1a65e427dfc1bacaa66a9a8c812de5d29f263731}
     - {name: mirror.jira,               source: docker.io/haxqer/jira:10.7.3@sha256:065a3589fc7b30d371d04f618fb6983a173b4250880b1046532908d193acf1f5, note: 第三方镜像，GHCR 可见性待斟酌}
     - {name: mirror.confluence,         source: docker.io/haxqer/confluence:9.5.3@sha256:ec855e5b6c79c215580be8d2d6c4eb104b73e014e9dfe300411a737658a5beda}
     - {name: mirror.ldap,               source: docker.io/osixia/openldap:stable@sha256:3f68751292b43564a2586fc29fb7337573e2dad692b92d4e78e49ad5c22e567b}
     - {name: mirror.ldapadmin,          source: docker.io/osixia/phpldapadmin:stable@sha256:9831569a2f3d1d764aabcb5abe6e463771b9595f1565fe3007fe77c4c3979043}
     - {name: mirror.nexus3,             source: docker.io/sonatype/nexus3:3.86.2-alpine@sha256:fc7a337c4f124afc8cb89b4c680f60bb5b5089193c513bb3219eb31f53ff7cd7}
-    - {name: mirror.mysql,              source: docker.io/library/mysql:8.0}
+    - {name: mirror.mysql,              source: docker.io/library/mysql:8.0@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b}
     - {name: mirror.nginx,              source: docker.io/library/nginx:stable@sha256:3365b0811db5367912f2591c660ec6b4ec3795f3a9e02f675104d1bd25bbb652}
     - {name: mirror.tomcat,             source: docker.io/library/tomcat:11.0@sha256:15840dc67c136328a4b979ae6161566197627b9ffd1a7277cfd958237e014854}
     - {name: mirror.opengrok,           source: docker.io/opengrok/docker:1.14.0@sha256:12b05b5b77c674f8589744b0d19d15edc02e95fcb38b4d96ca0909ec36567dc3}
