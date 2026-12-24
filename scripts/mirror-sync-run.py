@@ -12,6 +12,7 @@
 # 用法：mirror-sync-run.py [--registry <path>] [--filter <short名>] [--dry-run]
 import argparse
 import json
+import time
 import os
 import re
 import subprocess
@@ -73,7 +74,15 @@ def main() -> int:
             print(f"PLAN {short} → {dest}/mirror.{short}:stable + :stable-{date}")
             continue
         for tag in ("stable", f"stable-{date}"):
-            r = sh(["crane", "copy", src, f"{dest}/mirror.{short}:{tag}"])
+            copy_cmd = ["crane", "copy", src, f"{dest}/mirror.{short}:{tag}"]
+            r = sh(copy_cmd)
+            if r.returncode != 0:
+                # retry ×2（caddy/mysql 等大件 copy 间歇失败——批 2 遗留项）
+                for attempt in range(2):
+                    time.sleep(5)
+                    r = sh(copy_cmd)
+                    if r.returncode == 0:
+                        break
             if r.returncode != 0:
                 print(f"SYNC {short} tag={tag} copy 失败: {r.stderr.strip()[:200]}")
                 failures += 1

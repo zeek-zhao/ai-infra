@@ -3,7 +3,8 @@
 # FROM base 按 digest 锁定（AGENTS.md 硬约束 4/5）。
 # 套件侧依赖：python3（编排）、python3-yaml（config/render 生态）、
 # docker CLI + compose 插件（拉起与 PF-06）、git（备份仓通道）。
-FROM ghcr.io/zeek-zhao/ai-infra/base:stable
+ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/base:stable
+FROM ${BUILD_BASE_REF}
 
 LABEL org.opencontainers.image.title="ai-infra deploy-kit" \
       ai-infra.solution=deploy-kit
@@ -29,7 +30,8 @@ RUN chmod 0755 /usr/local/bin/DEPLOY
 # 部署根挂载点（非交互全默认即部署到 /root/ai-infra）
 ENV DEPLOY_ROOT=/root/ai-infra
 
-ENTRYPOINT ["/usr/local/bin/DEPLOY"]
+# 冒烟自检（构建期：docker CLI/compose/common 模块/python3/git 在位）
+RUN docker --version && docker compose version && git --version     && python3 -c "import yaml" && test -x /usr/local/bin/DEPLOY     && test -d /usr/lib/ai-infra/common && echo "deploy-kit 冒烟 OK"
 
-# 版本自检冒烟
-RUN docker --version && docker compose version && test -x /usr/local/bin/DEPLOY && git --version
+# 入口：DEPLOY 编排 CLI（非 daemon；交互式套件入口）
+ENTRYPOINT ["/usr/local/bin/DEPLOY"]

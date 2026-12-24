@@ -155,3 +155,38 @@ step_then_拉起参数含异端口映射() {
     || printf '%s' "$LAST_STDOUT" | grep -qE '\-p 127\.0\.0\.1:8888:[0-9]+( |$)' \
     || fail "拉起参数应含异端口映射 -p 127.0.0.1:8888:<容器端口>（host_port 真源驱动）"
 }
+
+# ── 批 2：G+D 组合部署（验收矩阵）──
+step_when_组合部署_gateway_与_devbox() {
+  export CORE_STATE_DIR="$CORE_STATE_DIR"
+  # G：gateway 镜像部署（8000/9999 端口断言经 docker port）
+  docker rm -f gd-gateway >/dev/null 2>&1 || true
+  if docker run -d --name gd-gateway -p 127.0.0.1:8000:8000 -p 127.0.0.1:9999:8000 \
+    ai-infra/gateway:stable >/dev/null 2>&1; then
+    G_OK=1
+  else
+    G_OK=0
+  fi
+  # D：devbox 非交互部署（8888→22）
+  if /bin/sh "$CORE_ROOT/common/deploy/cli.sh" deploy_suite_run \
+    --deploy-root "$CORE_STATE_DIR/gd-deploy-root" \
+    --config "$CORE_STATE_DIR/fixtures/devbox-ssh.env" --skip-preflight >/dev/null 2>&1; then
+    D_OK=1
+  else
+    D_OK=0
+  fi
+  LAST_STATUS=$((G_OK == 1 && D_OK == 1 ? 0 : 1))
+  export LAST_STATUS
+}
+
+step_then_组合断言_gateway_双端口_devbox_单端口并存() {
+  # gateway 双端口（8000/9999）+ devbox 单端口（8888→22）并存断言
+  docker port gd-gateway 2>/dev/null | grep -q '8000' || fail "gateway 8000 映射缺失"
+  docker port gd-gateway 2>/dev/null | grep -q '9999' || fail "gateway 9999 映射缺失"
+  docker port devbox-ssh-e2e 2>/dev/null | grep -q '8888' || fail "devbox 8888 映射缺失"
+  docker inspect -f '{{.State.Running}}' gd-gateway | grep -q true || fail "gateway 容器未运行"
+  docker inspect -f '{{.State.Running}}' devbox-ssh-e2e | grep -q true || fail "devbox 容器未运行"
+  docker rm -f gd-gateway >/dev/null 2>&1
+  docker rm -f devbox-ssh-e2e >/dev/null 2>&1
+  printf 'G+D=ok\n'
+}

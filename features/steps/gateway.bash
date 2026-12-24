@@ -224,3 +224,26 @@ step_then_拉起参数含只读_sock_挂载() {
   printf '%s' "$LAST_STDOUT" | grep -q 'port_mappings OK' || fail "多端口映射断言未过（$LAST_STDOUT）"
   printf 'sock-ro-wiring=ok\n'
 }
+
+step_then_烘焙基线含_GW_HTTPS_PORT_参数化() {
+  # 入口脚本烘焙基线（无挂载配置兜底形态）含 GW_HTTPS_PORT 参数化（F1）
+  grep -q 'GW_HTTPS_PORT' "$CORE_ROOT/docker/gateway/gateway-entrypoint.sh" || fail "入口脚本缺 GW_HTTPS_PORT 参数化"
+  grep -qE 'https://:\$\{?HTTPS_PORT' "$CORE_ROOT/docker/gateway/gateway-entrypoint.sh" || fail "烘焙基线未用 HTTPS_PORT 变量"
+  printf 'https-port-param=ok\n'
+}
+
+step_then_烘焙基线_handle_路由先于兜底_respond() {
+  # F2：/selfcheck/* 反代 handle 块先于兜底 respond（消 respond 抢占）
+  python3 -c "
+import re
+s = open('$CORE_ROOT/docker/gateway/gateway-entrypoint.sh', encoding='utf-8').read()
+blocks = re.findall(r'https://:\\\${HTTPS_PORT} \{(.*?)\n\}', s, re.S)
+assert blocks, 'HTTPS 站点块未找到'
+blk = blocks[0]
+hp = blk.index('handle /selfcheck/*')
+fb = blk.index('handle {')
+assert hp < fb, 'selfcheck handle 应先于兜底 handle'
+assert 'reverse_proxy 127.0.0.1:9998' in blk[:fb], 'selfcheck 反代缺失'
+print('route-order OK')
+"
+}

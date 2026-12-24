@@ -241,12 +241,15 @@ def port_mappings(solution, container_port):
         if e.get("solution") != solution or e.get("published") is not True:
             continue
         hp = e.get("host_port")
-        if isinstance(hp, int) and 1 <= hp <= 65535:
-            maps.append("127.0.0.1:%d:%s" % (hp, container_port))
+        if not isinstance(hp, int) or not 1 <= hp <= 65535:
+            continue
+        # F3 多端口成对映射（gateway 8000/9999 双发布；devbox 8888→22 统一机制）：
+        # container 位取条目 port（host_port≠port 异端口成对），缺省回退容器主端口
+        cp = e.get("port", container_port)
+        if not isinstance(cp, int) or not 1 <= cp <= 65535:
+            cp = container_port
+        maps.append("127.0.0.1:%d:%s" % (hp, cp))
     return maps
-    # NOTE（批 2 待办）：gateway 多端口编排（8000/9999 双发布成对映射）在本轮与
-    # devbox fixture 探活交互出现 2 红（非交互/幂等）——按诚实规则回退单值形态，
-    # 留批 2 以 CI 推送包实测闭环（entrypoint/sock_ro 挂载已在本批落地）。
 
 
 def deploy_suite_run(argv):
@@ -323,12 +326,15 @@ def deploy_suite_run(argv):
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
         run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
+    # F4 编排挂载（声明驱动）：sock_ro=true → docker.sock 只读挂载（R-A 标签发现）；
+    # caddyfile 渲染产物 → /etc/caddy/Caddyfile（入口脚本缺省烘焙基线兜底）
+    if declkv.get("sock_ro") == "true":
+        run_args += ["-v", "/var/run/docker.sock:/var/run/docker.sock:ro"]
+    caddy_rendered = os.path.join(deploy_root, ".state", "render", "Caddyfile")
+    if os.path.isfile(caddy_rendered):
+        run_args += ["-v", caddy_rendered + ":/etc/caddy/Caddyfile:ro"]
     run_args.append(declkv["image"])
     emit("INFO", "拉起参数: %s" % " ".join(run_args))
-    # NOTE（批 2 待办）：gateway 编排挂载接线（sock_ro=true → docker.sock:ro；
-    # caddyfile 渲染产物挂载）与多端口映射（8000/9999 双发布）在本轮与 devbox
-    # fixture 交互出现 deploy 组 2 红——按诚实规则回退，留批 2 以 CI 推送包
-    # 实测闭环（gateway-entrypoint/certgen/daemon 镜像侧已在本批落地）。
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
     if r.returncode != 0:
         report_add("RUN", "拉起容器", "FAIL", fix="检查镜像与参数（dk_cli 事件流）")

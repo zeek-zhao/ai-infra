@@ -64,3 +64,9 @@ Feature: 部署套件编排
     And 语义码为 DEPLOY-VER-001
     And 容器不存在 容器名 devbox-ssh-e2e
     And 回滚快照存在
+
+  Scenario: G+D 组合部署（验收矩阵：gateway 双端口断言+devbox 8888→22 并存）
+    Given devbox 镜像已构建
+    When 组合部署 gateway 与 devbox
+    Then 退出码为 0
+    And 组合断言 gateway 双端口 devbox 单端口并存
