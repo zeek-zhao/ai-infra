@@ -28,7 +28,7 @@ COPY --from=ghcr.io/zeek-zhao/ai-infra/monitor:stable /usr /usr
 ENV PATH=/usr/local/go/bin:/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PATH
 
 # openssh-server 起服务（core 已装；sshd 运行态配置）
-RUN mkdir -p /run/sshd /home/dev/.ssh \
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server && mkdir -p /run/sshd /home/dev/.ssh \
     && sed -i 's/^#\?Port .*/Port 22/' /etc/ssh/sshd_config \
     && grep -q '^Port 22' /etc/ssh/sshd_config \
     && ssh-keygen -A
