@@ -9,3 +9,16 @@ http://home.{{SITE_DOMAIN}}:80 {
 http://home.{{SITE_DOMAIN}}:80/selfcheck/* {
 	reverse_proxy 127.0.0.1:9998
 }
+
+# G+D 组合：devbox 服务路由（G+D 同网容器名解析——deploy 编排 network 前置）
+http://home.{{SITE_DOMAIN}}:80/ttyd/* {
+	reverse_proxy devbox-ssh:7681
+}
+
+http://home.{{SITE_DOMAIN}}:80/files/* {
+	reverse_proxy devbox-ssh:8081
+}
+
+http://home.{{SITE_DOMAIN}}:80/files-sys/* {
+	reverse_proxy devbox-ssh:8082
+}

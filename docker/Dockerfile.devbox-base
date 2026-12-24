@@ -15,6 +15,8 @@ RUN apt-get update \
 COPY docker/cli/skel /opt/ai-infra/skel
 COPY docker/devbox-base/preserve.txt /opt/ai-infra/preserve.txt
 COPY common/volume-init /usr/lib/ai-infra/volume-init
+# init.sh 相对依赖链（source ../docker/docker.sh）——镜像内同构布局（公共能力唯一实现：装文件不复制逻辑）
+COPY common/docker /usr/lib/ai-infra/docker
 COPY docker/devbox-base/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh /usr/lib/ai-infra/volume-init/init.sh
 

@@ -13,6 +13,8 @@ if ! getent passwd dev >/dev/null 2>&1; then
 fi
 groupmod -g "$PGID" dev 2>/dev/null || true
 usermod -u "$PUID" -g "$PGID" dev 2>/dev/null || true
+# uid/gid 变更后目录属主同步（幂等：属主已对齐则 no-op）
+chown -R "$PUID:$PGID" /home/dev 2>/dev/null || true
 
 # 模板首启：vi_plan/vi_apply（计划即唯一事实源；preserve 清单保护用户升级产物）
 if [ -x /usr/lib/ai-infra/volume-init/init.sh ] && [ ! -f "$HOME/.ai-infra-vi-applied" ]; then

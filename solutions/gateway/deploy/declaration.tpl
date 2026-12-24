@@ -23,3 +23,5 @@ caddyfile={{CADDYFILE}}
 sock_ro={{SOCK_RO}}
 # 自检守护进程（容器内 127.0.0.1:9998 → Caddy /selfcheck/* 反代）
 selfcheck_port={{SELFCHECK_PORT}}
+# G+D 同网互通（容器名解析——bridge 默认不支持名解析；部署编排前置 docker network create）
+network={{NETWORK}}
