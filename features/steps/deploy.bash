@@ -18,7 +18,7 @@ dp_setup() {
     'PORT=2222' \
     'PUBLISHED=false' \
     'NETWORK=ai-infra-net' \
-    'PROBE=bash -c "(exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null"' \
+    'PROBE=bash -c "for i in 1 2 3 4 5 6 7 8 9 10; do (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null && exit 0; sleep 1; done; exit 1"' \
     > "$fx/devbox-ssh.env"
   cat > "$fx/devbox-ssh-fail.env" <<'EOF'
 SOLUTION=devbox-ssh
