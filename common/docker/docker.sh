@@ -12,7 +12,15 @@
 DOCKER_MIN=${DOCKER_MIN:-20.10}                    # 契约登记：contracts/docker.yaml settings.docker_min
 RM_CONFIRM_THRESHOLD=${RM_CONFIRM_THRESHOLD:-10}   # 契约登记：settings.rm_confirm_threshold
 
-_here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# 收敛 R2：_here=本文件真实目录——source 语境 $0=entrypoint.sh 漂移，探测本文件
+# 在位目录（镜像同构 /usr/lib/ai-infra/docker/docker.sh；仓内 common/docker/）
+for _d in "$(dirname -- "$0")" /usr/lib/ai-infra/docker; do
+  if [ -f "$_d/docker.sh" ] && [ -f "$_d/../core/core.sh" ]; then
+    _here=$(CDPATH= cd -- "$_d" && pwd)
+    break
+  fi
+done
+[ -n "${_here:-}" ] || _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=../core/core.sh
 . "$_here/../core/core.sh"
 

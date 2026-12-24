@@ -30,6 +30,9 @@ ENV PATH=/usr/local/go/bin:/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PA
 # entrypoint 独立副本同步（R2：devbox-ssh 层覆盖 base 同名文件时以修复版为准——
 # cli/monitor 层 COPY /usr 覆盖 /usr/local/bin 后 entrypoint 需重置）
 COPY docker/devbox-base/entrypoint.sh /usr/local/bin/entrypoint.sh
+# cli/monitor 层 COPY /usr /usr 覆盖 /usr/lib/ai-infra/docker（cli 镜像无 docker/）
+# ——重置 base 层 docker.sh（entrypoint vi_apply 依赖链）
+COPY common/docker /usr/lib/ai-infra/docker
 
 # openssh-server 起服务（core 已装；sshd 运行态配置）
 COPY docker/devbox-ssh/devbox-supervisor.conf /etc/supervisor/conf.d/devbox.conf
@@ -63,4 +66,4 @@ RUN sshd -t && sshd -T | grep -q '^port 22' \
 # （实证：--entrypoint bash 手动归一后 supervisord 全绿 4 端口 6 进程；Docker exec
 # 链形态 logs 仅一行 usermod 即退出——entrypoint set -eu 中途失败未定位，两步形态
 # 绕开并保序）
-CMD ["bash", "-c", "set -e; PUID=${PUID:-1000}; PGID=${PGID:-1000}; getent passwd \"$PUID\" >/dev/null || { groupadd -g \"$PGID\" dev 2>/dev/null || true; useradd -m -u \"$PUID\" -g \"$PGID\" -o dev; }; groupmod -g \"$PGID\" dev 2>/dev/null || true; chown -R \"$PUID:$PGID\" /home/dev 2>/dev/null || true; export HOME=/home/dev; cp -rn /opt/ai-infra/skel/. /home/dev/ 2>/dev/null || true; exec supervisord -n -c /etc/supervisor/conf.d/devbox.conf"]
+CMD ["bash", "-c", "set -e; PUID=${PUID:-1000}; PGID=${PGID:-1000}; getent passwd \"$PUID\" >/dev/null || { groupadd -g \"$PGID\" dev 2>/dev/null || true; useradd -m -u \"$PUID\" -g \"$PGID\" -o dev; }; groupmod -g \"$PGID\" dev 2>/dev/null || true; chown -R \"$PUID:$PGID\" /home/dev 2>/dev/null || true; export HOME=/home/dev; cp -rn /opt/ai-infra/skel/. /home/dev/ 2>/dev/null || true; exec /usr/local/bin/entrypoint.sh /usr/bin/supervisord -n -c /etc/supervisor/conf.d/devbox.conf"]
