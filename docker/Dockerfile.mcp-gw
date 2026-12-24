@@ -27,22 +27,23 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends python3 python3-venv tini curl \
     && rm -rf /var/lib/apt/lists/*
 
-# supergateway（npm，streamableHttp 聚合入口）
-RUN npm install -g supergateway@${SUPERGATEWAY_VERSION} --no-audit --no-fund
+# supergateway（npm，streamableHttp 聚合入口；npm global bin 真实落点=
+# node 层 bin 目录（镜像内实测 /usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin/
+# supergateway）——symlink 到 /usr/local/bin 消 PATH 依赖（USER 10001 语境））
+RUN npm install -g supergateway@${SUPERGATEWAY_VERSION} --no-audit --no-fund \
+    && ln -sf /usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin/supergateway /usr/local/bin/supergateway
 
-# gerrit-mcp-server（venv；PyPI 安装源待需求方核定——不可得时如实记录）
-RUN python3 -m venv /opt/gerrit-mcp \
-    && /opt/gerrit-mcp/bin/pip install --no-cache-dir "gerrit-mcp-server==${GERRIT_MCP_VERSION}" \
-    || echo "WARN: gerrit-mcp-server PyPI 不可得（安装源待需求方核定）" | tee /var/log/mcp-gw-install-gerrit.log
+# gerrit-mcp-server（venv；PyPI 官方源实测 1.0.8 在版——venv 内安装成功实证）
+RUN apt-get install -y --no-install-recommends python3-venv \
+    && python3 -m venv /opt/gerrit-mcp \
+    && /opt/gerrit-mcp/bin/pip install --no-cache-dir --index-url https://pypi.org/simple/ "gerrit-mcp-server==${GERRIT_MCP_VERSION}"
 
-# mcp-atlassian（venv；PyPI 官方）
+# mcp-atlassian（venv；PyPI 官方源 0.23.1 在版）
 RUN python3 -m venv /opt/atlassian-mcp \
-    && /opt/atlassian-mcp/bin/pip install --no-cache-dir "mcp-atlassian==${MCP_ATLASSIAN_VERSION}" \
-    || echo "WARN: mcp-atlassian 安装失败" | tee /var/log/mcp-gw-install-atlassian.log
+    && /opt/atlassian-mcp/bin/pip install --no-cache-dir --index-url https://pypi.org/simple/ "mcp-atlassian==${MCP_ATLASSIAN_VERSION}"
 
-# jenkins-mcp-server（npm；安装源待需求方核定——不可得时如实记录）
-RUN npm install -g "jenkins-mcp-server@${JENKINS_MCP_VERSION}" --no-audit --no-fund \
-    || echo "WARN: jenkins-mcp-server npm 不可得（安装源待需求方核定）" | tee /var/log/mcp-gw-install-jenkins.log
+# jenkins-mcp-server（npm；nodes/mcp-gw.md 1.0.3——npm registry 实测 1.0.3 在版）
+RUN npm install -g "jenkins-mcp-server@${JENKINS_MCP_VERSION}" --no-audit --no-fund
 
 # Caddy（GitHub release，probe 版本；反代四站本地端口）；tarball 预下载 docker/mcp-gw/
 COPY docker/mcp-gw/caddy_2.11.9_linux_amd64.tar.gz /tmp/caddy.tgz

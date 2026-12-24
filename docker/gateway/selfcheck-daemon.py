@@ -52,6 +52,22 @@ def _sock_request(method, path):
     finally:
         s.close()
     head, _, body = buf.partition(b"\r\n\r\n")
+    # Transfer-Encoding: chunked 解包（docker sock API 对该请求返回 chunked——
+    # 诊断实证：body 前缀 "2dba\r\n" 残留致 json.loads 失败 → 动态发现降级）
+    if "chunked" in head.lower():
+        out = b""
+        rest = body
+        while True:
+            line_end = rest.find(b"\r\n")
+            if line_end < 0:
+                break
+            size = int(rest[:line_end].split(b";")[0], 16)
+            rest = rest[line_end + 2:]
+            if size == 0:
+                break
+            out += rest[:size]
+            rest = rest[size + 2:]
+        body = out
     return head.decode(errors="replace"), body
 
 

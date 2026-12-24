@@ -54,6 +54,10 @@ fi
 # 特权需求（绑 22/hostkeys 0600）与 dev 降权互斥，选型①（chown hostkeys 给 dev）
 # 需同时解决绑 22 的 caps 丢失问题，复杂度高且偏离 sshd 标准运行模型）
 case "${1:-}" in
+  */supervisord|supervisord)
+    # supervisord 服务编排（R3）：root 起（conf 内 su dev 降权 ttyd/filebrowser）
+    exec "$@"
+    ;;
   */sshd|sshd)
     # hostkeys 运行时保险（镜像构建期已生成；卷/清理场景兜底）
     [ -f /etc/ssh/ssh_host_ed25519_key ] || ssh-keygen -A
