@@ -36,6 +36,7 @@ RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
 DOCKER_CLI = os.path.join(ROOT, "common", "docker", "cli.sh")
 BACKUP_CLI = os.path.join(ROOT, "common", "backup", "cli.sh")
 PREFLIGHT = os.path.join(ROOT, "scripts", "preflight.sh")
+CLI_GW = os.path.join(ROOT, "common", "gateway", "cli.sh")
 
 sys.path.insert(0, os.path.join(ROOT, "common", "core"))
 import core  # noqa: E402  —— 复用事件流与统一出口
@@ -160,10 +161,13 @@ def do_config_locate(argv):
         if not os.path.isfile(config_path):
             return None, EXIT_CFG, skip_pf, deploy_root, solution, "config"
         answers.update(read_answers(config_path))
+        # 显式 config 的 SOLUTION 权威——回填 solution（拉起段端口映射/挂载接线依赖）
+        solution = answers.get("SOLUTION", solution)
         return answers, 0, skip_pf, deploy_root, solution, "config"
     existing = os.path.join(deploy_root, solution + ".env")
     if os.path.isfile(existing):
         answers.update(read_answers(existing))
+        solution = answers.get("SOLUTION", solution)
         return answers, 0, skip_pf, deploy_root, solution, "deploy-root"
     # 备份（本地快照）恢复路径
     r = _sh(["/bin/sh", BACKUP_CLI, "bak_latest", solution,
@@ -183,10 +187,29 @@ def do_config_locate(argv):
     return answers, 0, skip_pf, deploy_root, solution, "defaults"
 
 
+def declared_host_port(solution, answers):
+    """PF-001 语义修正（批 2 收敛）：preflight 端口占用检查=声明 host_port
+    （config/ports.yaml 真源；宿主侧检查）——非容器内 port。无声明回退容器 port。"""
+    ports_yaml = os.path.join(ROOT, "config", "ports.yaml")
+    try:
+        import yaml
+        doc = yaml.safe_load(open(ports_yaml, encoding="utf-8"))
+        for e in doc.get("ports", []):
+            if e.get("solution") == solution and e.get("published") is True:
+                hp = e.get("host_port")
+                if isinstance(hp, int) and 1 <= hp <= 65535:
+                    return hp
+    except Exception:
+        pass
+    return answers.get("PORT")
+
+
 def do_preflight(deploy_root, answers):
-    r = _sh(["/bin/sh", PREFLIGHT,
-             "--deploy-root", deploy_root,
-             "--port", answers["PORT"]])
+    hp = declared_host_port(answers.get("SOLUTION", ""), answers)
+    if hp is None:
+        # 无端口语义（defaults 形态）——preflight 端口检查跳过
+        return True
+    r = _sh(["/bin/sh", PREFLIGHT, "--deploy-root", deploy_root, "--port", str(hp)])
     return r.returncode == 0
 
 
@@ -265,6 +288,10 @@ def deploy_suite_run(argv):
     emit("INFO", "配置来源: %s（solution=%s container=%s）" % (cfg_src, solution, container))
     print("answers=%s" % cfg_src)
 
+    # 拆旧（批 2 收敛任务 2）：本项目容器按名过滤拆除——旧实例占用声明 host_port
+    # 时 preflight 不再自阻断（幂等重部署：真占用=非本项目进程才阻断）
+    stop_container(answers.get("CONTAINER_NAME", ""))
+
     # ② preflight
     if not skip_pf:
         ok = do_preflight(deploy_root, answers)
@@ -326,13 +353,55 @@ def deploy_suite_run(argv):
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
         run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
-    # F4 编排挂载（声明驱动）：sock_ro=true → docker.sock 只读挂载（R-A 标签发现）；
-    # caddyfile 渲染产物 → /etc/caddy/Caddyfile（入口脚本缺省烘焙基线兜底）
+    # G+D 同网互通前置：声明 network 在位 → docker network create（幂等）
+    net_name = declkv.get("network")
+    if net_name:
+        _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "network", "create", net_name], capture=True)
+
+    # R-C 前置：gateway 部署时宿主 certgen（自签产物落部署根 certs/——渲染 TLS 路径）
+    if solution == "gateway":
+        certs_dir = os.path.join(deploy_root, "certs")
+        cg = _sh(["bash", os.path.join(ROOT, "docker", "gateway", "certgen.sh"),
+                  certs_dir, "gateway.ai-infra.lan"], capture=True)
+        if cg.returncode != 0:
+            emit("WARN", "certgen 失败: %s" % (cg.stderr or "").strip()[-200:])
+        # env 值=容器内路径（Caddyfile tls 引用容器内路径；宿主产物经 certs 挂载可达）
+        os.environ.setdefault("GW_TLS_CERT", "/etc/gateway/certs/gateway.crt")
+        os.environ.setdefault("GW_TLS_KEY", "/etc/gateway/certs/gateway.key")
+
+    # serving 传导（批 2 收敛）：gateway 部署时调用 gw_render_entries（启用集=声明）
+    # → 渲染产物 Caddyfile（含 homepage 片段/devbox 路由）挂载 /etc/caddy/Caddyfile；
+    # F4 编排挂载：sock_ro=true → docker.sock 只读挂载（R-A 标签发现）
     if declkv.get("sock_ro") == "true":
         run_args += ["-v", "/var/run/docker.sock:/var/run/docker.sock:ro"]
+    # gateway TLS 证书挂载（宿主 certgen 产物 → 容器 /etc/gateway/certs——Caddyfile tls 引用容器内路径）
+    if solution == "gateway":
+        certs_host = os.path.join(deploy_root, "certs")
+        if os.path.isfile(os.path.join(certs_host, "gateway.crt")):
+            run_args += ["-v", certs_host + ":/etc/gateway/certs:ro"]
     caddy_rendered = os.path.join(deploy_root, ".state", "render", "Caddyfile")
+    if solution == "gateway" and os.path.isfile(CLI_GW):
+        gr = _sh(["/bin/sh", "-c",
+                  'GW_TLS_CERT="$GW_TLS_CERT" GW_TLS_KEY="$GW_TLS_KEY" '
+                  '/bin/sh "$0" gw_render_entries --config "$1" --out "$2" '
+                  '--services-out "$3" --components-out "$4"',
+                  CLI_GW, decl, caddy_rendered,
+                  os.path.join(deploy_root, ".state", "render", "homepage-services.yaml"),
+                  os.path.join(deploy_root, ".state", "render", "gw-components.env")],
+                 capture=True)
+        if gr.returncode != 0:
+            emit("WARN", "gw_render_entries 失败（降级烘焙基线）: %s"
+                 % (gr.stderr or "").strip()[-200:])
     if os.path.isfile(caddy_rendered):
         run_args += ["-v", caddy_rendered + ":/etc/caddy/Caddyfile:ro"]
+    if declkv.get("network"):
+        run_args += ["--network", declkv["network"]]
+    # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
+    # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
+    for env_key in ("PUID", "PGID", "GW_HTTPS_PORT"):
+        val = declkv.get(env_key) or answers.get(env_key)
+        if val:
+            run_args += ["-e", f"{env_key}={val}"]
     run_args.append(declkv["image"])
     emit("INFO", "拉起参数: %s" % " ".join(run_args))
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)

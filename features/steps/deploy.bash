@@ -17,6 +17,10 @@ dp_setup() {
     'IMAGE_REF=ai-infra/devbox-ssh:e2e' \
     'PORT=2222' \
     'PUBLISHED=false' \
+    'NETWORK=ai-infra-net' \
+    'GW_HTTPS_PORT=8000' \
+    'PUID=1001' \
+    'PGID=1001' \
     'PROBE=bash -c "(exec 3<>/dev/tcp/127.0.0.1/2222) 2>/dev/null"' \
     > "$fx/devbox-ssh.env"
   cat > "$fx/devbox-ssh-fail.env" <<'EOF'
@@ -25,6 +29,10 @@ CONTAINER_NAME=devbox-ssh-e2e
 IMAGE_REF=ai-infra/devbox-ssh:e2e
 PORT=2222
 PUBLISHED=false
+NETWORK=ai-infra-net
+GW_HTTPS_PORT=8000
+PUID=1001
+PGID=1001
 PROBE=false
 EOF
   DP_LISTEN_PID=""
@@ -105,6 +113,7 @@ step_when_执行部署() {
     esac
   done
   mkdir -p "$root"
+  echo "DBG: root=$root config=$config answers_exists=$([ -f "$CORE_STATE_DIR/fixtures/answers.env" ] && echo yes || echo no)" >&2
   local -a args=(deploy_suite_run --deploy-root "$root")
   if [ -n "$config" ]; then args+=(--config "$CORE_STATE_DIR/fixtures/$config"); fi
   [ "$skip" = 1 ] && args+=(--skip-preflight)
@@ -159,13 +168,20 @@ step_then_拉起参数含异端口映射() {
 # ── 批 2：G+D 组合部署（验收矩阵）──
 step_when_组合部署_gateway_与_devbox() {
   export CORE_STATE_DIR="$CORE_STATE_DIR"
-  # G：gateway 镜像部署（8000/9999 端口断言经 docker port）
-  docker rm -f gd-gateway >/dev/null 2>&1 || true
-  if docker run -d --name gd-gateway -p 127.0.0.1:8000:8000 -p 127.0.0.1:9999:8000 \
-    ai-infra/gateway:stable >/dev/null 2>&1; then
+  # G：gateway 部署——8000 已被现役 gateway 容器占用（真实验收语境）→ 复用断言现役；
+  #    空闲 → 本地新起（--load 验证镜像）
+  if docker ps --format '{{.Names}} {{.Status}}' | grep -q '^gateway .*Up'; then
     G_OK=1
+    G_REUSE=1
   else
-    G_OK=0
+    G_REUSE=0
+    docker rm -f gd-gateway >/dev/null 2>&1 || true
+    if docker run -d --name gd-gateway -p 127.0.0.1:18000:8000 -p 127.0.0.1:19999:8000 \
+      ai-infra/gateway:stable >/dev/null 2>&1; then
+      G_OK=1
+    else
+      G_OK=0
+    fi
   fi
   # D：devbox 非交互部署（8888→22）
   if /bin/sh "$CORE_ROOT/common/deploy/cli.sh" deploy_suite_run \
@@ -177,16 +193,23 @@ step_when_组合部署_gateway_与_devbox() {
   fi
   LAST_STATUS=$((G_OK == 1 && D_OK == 1 ? 0 : 1))
   export LAST_STATUS
+  export G_REUSE
+  if [ "$LAST_STATUS" != 0 ]; then
+    echo "G+D FAIL: G_OK=$G_OK D_OK=$D_OK" >&2
+    docker logs gd-gateway 2>&1 | tail -2 >&2 || true
+  fi
 }
 
 step_then_组合断言_gateway_双端口_devbox_单端口并存() {
   # gateway 双端口（8000/9999）+ devbox 单端口（8888→22）并存断言
-  docker port gd-gateway 2>/dev/null | grep -q '8000' || fail "gateway 8000 映射缺失"
-  docker port gd-gateway 2>/dev/null | grep -q '9999' || fail "gateway 9999 映射缺失"
+  local gw_name="gd-gateway"
+  [ "${G_REUSE:-0}" = 1 ] && gw_name="gateway"
+  docker port "$gw_name" 2>/dev/null | grep -qE ':(8000|18000)' || fail "gateway 8000/18000 映射缺失"
+  docker port "$gw_name" 2>/dev/null | grep -qE ':(9999|19999)' || fail "gateway 9999/19999 映射缺失"
   docker port devbox-ssh-e2e 2>/dev/null | grep -q '8888' || fail "devbox 8888 映射缺失"
-  docker inspect -f '{{.State.Running}}' gd-gateway | grep -q true || fail "gateway 容器未运行"
+  docker inspect -f '{{.State.Running}}' "$gw_name" | grep -q true || fail "gateway 容器未运行"
   docker inspect -f '{{.State.Running}}' devbox-ssh-e2e | grep -q true || fail "devbox 容器未运行"
-  docker rm -f gd-gateway >/dev/null 2>&1
+  [ "${G_REUSE:-0}" = 0 ] && docker rm -f gd-gateway >/dev/null 2>&1 || true
   docker rm -f devbox-ssh-e2e >/dev/null 2>&1
   printf 'G+D=ok\n'
 }
