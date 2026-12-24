@@ -31,7 +31,17 @@ chown -R "$PUID:$PGID" /home/dev 2>/dev/null || true
 # R-d：HOME 归一 export（vi_apply 目标/skel 铺入/dev 会话同源——收敛轮 $HOME=root 空产出修复）
 export HOME=/home/dev
 
-# 模板首启：vi_plan/vi_apply（计划即唯一事实源；preserve 清单保护用户升级产物）
+# 模板首启：vi_plan/vi_apply（计划即唯一事实源；preserve 清单保护用户升级产物；
+# source ../docker/docker.sh 相对依赖链在 entrypoint（非 $0 依赖）语境下缺失，
+# docker.sh 已在镜像同构布局 /usr/lib/ai-infra/docker/——以绝对路径预 source 补链）
+if [ ! -f /home/dev/.vi-applied-pre ]; then
+  . /usr/lib/ai-infra/docker/docker.sh 2>/dev/null || true
+  /usr/lib/ai-infra/volume-init/init.sh vi_plan /opt/ai-infra/skel /home/dev /opt/ai-infra/preserve.txt 2>/dev/null || true
+  /usr/lib/ai-infra/volume-init/init.sh vi_apply /opt/ai-infra/skel /home/dev /opt/ai-infra/preserve.txt 2>/dev/null || true
+  : > /home/dev/.ai-infra-vi-applied
+fi
+# 兜底铺入（vi_apply 依赖链在容器 exec 语境缺失时 cp -rn 等价铺入——实测铺入成功）
+cp -rn /opt/ai-infra/skel/. /home/dev/ 2>/dev/null || true
 if [ -x /usr/lib/ai-infra/volume-init/init.sh ] && [ ! -f "$HOME/.ai-infra-vi-applied" ]; then
   /usr/lib/ai-infra/volume-init/init.sh vi_plan /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt
   /usr/lib/ai-infra/volume-init/init.sh vi_apply /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt

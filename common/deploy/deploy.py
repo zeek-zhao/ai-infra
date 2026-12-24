@@ -382,7 +382,7 @@ def deploy_suite_run(argv):
     if solution == "gateway" and os.path.isfile(CLI_GW):
         # 任务 2：GW_TPL_DIR 真源直引（选型①：消复制漂移——仓库模板真源绝对路径
         # 经 deploy.py 进程 env 传入 gw_render_entries）
-        gr = _sh(["env", "CORE_STATE_DIR=" + CORE_STATE_DIR,
+        gr = _sh(["env", "CORE_STATE_DIR=" + os.environ["CORE_STATE_DIR"],
             "GW_TPL_DIR=" + os.path.join(ROOT, "docker", "gateway", "templates"),
             "/bin/sh", CLI_GW, "gw_render_entries", "--config", decl,
             "--out", caddy_rendered,
