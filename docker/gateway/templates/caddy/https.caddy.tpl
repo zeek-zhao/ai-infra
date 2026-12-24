@@ -1,22 +1,17 @@
-# BEGIN https（R-C：8000 即 HTTPS——certgen 自签；端口参数化 GW_HTTPS_PORT 对齐 ports.yaml；
-# caddy env 语法 {$GW_HTTPS_PORT:8000}——容器 env 由 deploy.py -e 传导）
-https://:{$GW_HTTPS_PORT:8000} {
-	tls {$TLS_CERT} {$TLS_KEY}
+# BEGIN https（R-C：8000 即 HTTPS——certgen 自签；端口参数化 GW_HTTPS_PORT 对齐 ports.yaml）
+# mcp 路由由 gw_render_entries 启用集（GATEWAY_MCP=on）经 mcp.caddy.tpl 独立拼装
+https://:{{GW_HTTPS_PORT}} {
+	tls {{TLS_CERT}} {{TLS_KEY}}
 	handle /selfcheck/* {
 		reverse_proxy 127.0.0.1:9998
 	}
-{{#if_eq GATEWAY_MCP "on"}}
-	handle /mcp/* {
-		reverse_proxy mcp-gw:8888
-	}
-{{/if_eq}}
 	handle {
 		respond "ai-infra gateway"
 	}
 }
 
-https://home.{{SITE_DOMAIN}}:{$GW_HTTPS_PORT:8000} {
-	tls {$TLS_CERT} {$TLS_KEY}
+https://home.{{SITE_DOMAIN}}:{{GW_HTTPS_PORT}} {
+	tls {{TLS_CERT}} {{TLS_KEY}}
 	handle /ttyd/* {
 		reverse_proxy devbox-ssh:7681
 	}

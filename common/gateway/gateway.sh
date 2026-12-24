@@ -9,13 +9,13 @@
 # GATEWAY_CLOUDFLARED/GATEWAY_VPN(exit-node|upstream)/SITE_DOMAIN/VPN_UPSTREAM
 
 _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# M6：TPL_DIR 解耦——优先参数注入（GW_TPL_DIR），缺省按部署根派生（部署期文件随部署根）
-TPL_DIR="${GW_TPL_DIR:-${GW_DEPLOY_ROOT:-}/gateway/templates}"
-if [ ! -d "$TPL_DIR" ] && [ -n "${GW_TPL_DIR:-}" ]; then
-  TPL_DIR="${GW_TPL_DIR}"
-elif [ ! -d "$TPL_DIR" ]; then
-  # 兼容仓内开发形态（仅本地验证；部署态由部署根携带模板）
-  TPL_DIR="$_here/../../solutions/gateway/templates"
+# M6+D28：TPL_DIR 解耦——优先参数注入（GW_TPL_DIR），缺省=模板唯一真源
+# docker/gateway/templates（相对 gateway.sh 自身路径，不依赖 $0/cwd 语境——
+# 收敛轮诊断实证 source 语境 _here 漂移；solutions 落点已迁唯源，本地开发形态
+# 同路径可达）
+TPL_DIR="${GW_TPL_DIR:-$_here/../../docker/gateway/templates}"
+if [ ! -d "$TPL_DIR" ]; then
+  TPL_DIR="$(CDPATH= cd -- "$TPL_DIR" 2>/dev/null && pwd)"
 fi
 . "$_here/../render/render.sh"
 # shellcheck source=../core/core.sh
