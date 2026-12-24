@@ -3,7 +3,7 @@
 #
 # 用法:
 #   ./features/run.sh all              # 全部场景（core + docker）
-#   ./features/run.sh evt|report|fs|util|auth|confirm|lock|env|net|cli|volume
+#   ./features/run.sh evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|magpie
 #
 # 环境变量:
 #   IMPL=sh|py    被测实现（默认 sh；py 为镜像实现）
@@ -31,8 +31,8 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe magpie" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|magpie) targets="$1" ;;
   *)
     echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe]" >&2
     exit 1
@@ -40,6 +40,16 @@ case "${1:-all}" in
 esac
 
 # docker / volume / config / render-backup 组步骤按需加载（含 all）
+case " $targets " in
+  *" magpie "*)
+    if [ ! -r "$ROOT/features/steps/magpie.bash" ]; then
+      echo "错误: 缺少 features/steps/magpie.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/magpie.bash
+    . "$ROOT/features/steps/magpie.bash"
+    ;;
+esac
 case " $targets " in
   *" cli "*|*" volume "*|*" init "*)
     if [ ! -r "$ROOT/features/steps/docker.bash" ]; then
@@ -167,6 +177,13 @@ load '../steps/volume'"
       gen="$ROOT/features/probe/.gen-$t.bats"
       extra_load="load '../steps/probe'"
       setup_line='setup() { core_setup; }'
+      teardown_line='teardown() { core_teardown; }'
+      ;;
+    magpie)
+      feat="$ROOT/features/magpie-gw/magpie.feature"
+      gen="$ROOT/features/magpie-gw/.gen-magpie.bats"
+      extra_load="load '../steps/magpie'"
+      setup_line='setup() { magpie_setup; }'
       teardown_line='teardown() { core_teardown; }'
       ;;
     render)
