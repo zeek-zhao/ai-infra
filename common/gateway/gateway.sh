@@ -33,6 +33,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       --config)       cfg=$2; shift 2 ;;
       --out)          out=$2; shift 2 ;;
       --services-out)  sout=$2; shift 2 ;;
+      --certs)         certs_dir=$2; shift 2 ;;
       --components-out) comps_out=$2; shift 2 ;;
       *)              shift ;;
     esac
@@ -98,9 +99,9 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     rm -f "$frag_out"
   done
   # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入）→ 拼装 https TLS 站点段
-  local tls_cert="${GW_TLS_CERT:-}" tls_key="${GW_TLS_KEY:-}"
-  if [ -n "$tls_cert" ] && [ -n "$tls_key" ] && [ -s "$tls_cert" ] && [ -s "$tls_key" ]; then
-    printf 'cert=%s\nkey=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
+  local tls_cert="${certs_dir:-}/gateway.crt" tls_key="${certs_dir:-}/gateway.key"
+  if [ -n "${certs_dir:-}" ] && [ -s "$tls_cert" ] && [ -s "$tls_key" ]; then
+    printf 'TLS_CERT=%s\nTLS_KEY=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
     rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag" >/dev/null
   fi
 

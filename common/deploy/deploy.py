@@ -161,10 +161,13 @@ def do_config_locate(argv):
         if not os.path.isfile(config_path):
             return None, EXIT_CFG, skip_pf, deploy_root, solution, "config"
         answers.update(read_answers(config_path))
+        # 显式 config 的 SOLUTION 权威——回填 solution（拉起段端口映射/挂载接线依赖）
+        solution = answers.get("SOLUTION", solution)
         return answers, 0, skip_pf, deploy_root, solution, "config"
     existing = os.path.join(deploy_root, solution + ".env")
     if os.path.isfile(existing):
         answers.update(read_answers(existing))
+        solution = answers.get("SOLUTION", solution)
         return answers, 0, skip_pf, deploy_root, solution, "deploy-root"
     # 备份（本地快照）恢复路径
     r = _sh(["/bin/sh", BACKUP_CLI, "bak_latest", solution,
@@ -285,6 +288,10 @@ def deploy_suite_run(argv):
     emit("INFO", "配置来源: %s（solution=%s container=%s）" % (cfg_src, solution, container))
     print("answers=%s" % cfg_src)
 
+    # 拆旧（批 2 收敛任务 2）：本项目容器按名过滤拆除——旧实例占用声明 host_port
+    # 时 preflight 不再自阻断（幂等重部署：真占用=非本项目进程才阻断）
+    stop_container(container)
+
     # ② preflight
     if not skip_pf:
         ok = do_preflight(deploy_root, answers)
@@ -363,7 +370,8 @@ def deploy_suite_run(argv):
                   "--services-out", os.path.join(deploy_root, ".state", "render",
                                                  "homepage-services.yaml"),
                   "--components-out", os.path.join(deploy_root, ".state", "render",
-                                                   "gw-components.env")], capture=True)
+                                                   "gw-components.env"),
+                  "--certs", os.path.join(deploy_root, "certs")], capture=True)
         if gr.returncode != 0:
             emit("WARN", "gw_render_entries 失败（降级烘焙基线）: %s"
                  % (gr.stderr or "").strip()[-200:])
@@ -387,6 +395,10 @@ def deploy_suite_run(argv):
     probe = declkv.get("probe") or "true"
     probe_cmd = ["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "bash", "-c", probe]
     r = _sh(probe_cmd, capture=True)
+    # 诊断取证：VER 失败时输出探针 rc/stdout/stderr 全文
+    if r.returncode != 0:
+        emit("WARN", "VER probe 诊断: rc=%d stdout=%r stderr=%r"
+             % (r.returncode, (r.stdout or "")[-400:], (r.stderr or "")[-400:]))
     if r.returncode == 0:
         report_add("VERIFY", "自检探针", "PASS", detail=declkv.get("probe"))
     else:

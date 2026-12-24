@@ -8,7 +8,7 @@ port={{PORT}}
 host_port_https={{HOST_PORT_HTTPS}}
 host_port_vpn={{HOST_PORT_VPN}}
 published={{PUBLISHED}}
-probe=caddy version
+probe=for i in $(seq 1 30); do curl -sk https://127.0.0.1:8000/ 2>/dev/null | grep -q gateway && exit 0; sleep 1; done; exit 1
 # 组件开关（渲染位——gw_render_entries 启用集输出 Caddy 片段；homepage 默认启用 D20）
 gateway_homepage={{GATEWAY_HOMEPAGE}}
 gateway_tailscale={{GATEWAY_TAILSCALE}}
