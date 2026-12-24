@@ -380,13 +380,17 @@ def deploy_suite_run(argv):
             run_args += ["-v", certs_host + ":/etc/gateway/certs:ro"]
     caddy_rendered = os.path.join(deploy_root, ".state", "render", "Caddyfile")
     if solution == "gateway" and os.path.isfile(CLI_GW):
-        gr = _sh(["/bin/sh", CLI_GW, "gw_render_entries", "--config", decl,
-                  "--out", caddy_rendered,
-                  "--services-out", os.path.join(deploy_root, ".state", "render",
-                                                 "homepage-services.yaml"),
-                  "--components-out", os.path.join(deploy_root, ".state", "render",
-                                                   "gw-components.env"),
-                  "--certs", os.path.join(deploy_root, "certs")], capture=True)
+        # 任务 2：GW_TPL_DIR 真源直引（选型①：消复制漂移——仓库模板真源绝对路径
+        # 经 deploy.py 进程 env 传入 gw_render_entries）
+        gr = _sh(["env", "CORE_STATE_DIR=" + CORE_STATE_DIR,
+            "GW_TPL_DIR=" + os.path.join(ROOT, "docker", "gateway", "templates"),
+            "/bin/sh", CLI_GW, "gw_render_entries", "--config", decl,
+            "--out", caddy_rendered,
+            "--services-out", os.path.join(deploy_root, ".state", "render",
+                                           "homepage-services.yaml"),
+            "--components-out", os.path.join(deploy_root, ".state", "render",
+                                             "gw-components.env"),
+            "--certs", os.path.join(deploy_root, "certs")], capture=True)
         if gr.returncode != 0:
             emit("WARN", "gw_render_entries 失败（降级烘焙基线）: %s"
                  % (gr.stderr or "").strip()[-200:])
