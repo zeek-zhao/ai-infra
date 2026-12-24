@@ -391,6 +391,8 @@ def deploy_suite_run(argv):
             "--components-out", os.path.join(deploy_root, ".state", "render",
                                              "gw-components.env"),
             "--certs", os.path.join(deploy_root, "certs")], capture=True)
+        # GW_HTTPS_PORT 传导（渲染变量——declaration 渲染键 gw_https_port 由
+        # gw_render_entries 读取 cfg 后注入 varsf；-e 传导给 caddy {$GW_HTTPS_PORT}）
         if gr.returncode != 0:
             emit("WARN", "gw_render_entries 失败（降级烘焙基线）: %s"
                  % (gr.stderr or "").strip()[-200:])

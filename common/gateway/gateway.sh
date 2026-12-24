@@ -8,11 +8,14 @@
 # 启用集 KEY=VALUE：GATEWAY_HOMEPAGE/GATEWAY_TAILSCALE/GATEWAY_EASYTIER/
 # GATEWAY_CLOUDFLARED/GATEWAY_VPN(exit-node|upstream)/SITE_DOMAIN/VPN_UPSTREAM
 
-_here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# M6+D28：TPL_DIR 解耦——优先参数注入（GW_TPL_DIR），缺省=模板唯一真源
-# docker/gateway/templates（相对 gateway.sh 自身路径，不依赖 $0/cwd 语境——
-# 收敛轮诊断实证 source 语境 _here 漂移；solutions 落点已迁唯源，本地开发形态
-# 同路径可达）
+# 探测优先级：cwd 仓库布局（本地 bash source 开发）→ $0（部署编排 $0=CLI_GW）
+_here=""
+if [ -f "common/gateway/gateway.sh" ] && [ -f "common/core/core.sh" ]; then
+  _here=$(CDPATH= cd -- "common/gateway" && pwd)
+elif [ -f "$(dirname -- "$0")/../core/core.sh" ]; then
+  _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+fi
+[ -n "$_here" ] || _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 TPL_DIR="${GW_TPL_DIR:-$_here/../../docker/gateway/templates}"
 if [ ! -d "$TPL_DIR" ]; then
   TPL_DIR="$(CDPATH= cd -- "$TPL_DIR" 2>/dev/null && pwd)"
@@ -71,12 +74,19 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       return $?
       ;;
   esac
-  # 渲染变量（同源：片段与 services.yaml 共用）
+  # 渲染变量（同源：片段与 services.yaml 共用；GW_HTTPS_PORT 参数化 https 站点）
+  local https_port=$(_gw_var GW_HTTPS_PORT "8000")
+  while IFS= read -r line; do
+    case $line in
+      gw_https_port=*) https_port=${line#gw_https_port=} ;;
+    esac
+  done < "$cfg"
   local varsf="$CORE_STATE_DIR/gw-vars.env"
   {
     printf 'SITE_DOMAIN=%s\n' "$site_domain"
     printf 'PORT_HOMEPAGE=3000\n'
     printf 'VPN_UPSTREAM=%s\n' "$vpn_upstream"
+    printf 'GW_HTTPS_PORT=%s\n' "$https_port"
   } > "$varsf"
   mkdir -p "$(dirname -- "$out")"
   local frag="$CORE_STATE_DIR/gw-frag.caddy"
@@ -107,9 +117,12 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     rm -f "$frag_out_mcp"
   fi
 
-  # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入）→ 拼装 https TLS 站点段
-  local tls_cert="${certs_dir:-}/gateway.crt" tls_key="${certs_dir:-}/gateway.key"
-  if [ -n "${certs_dir:-}" ] && [ -s "$tls_cert" ] && [ -s "$tls_key" ]; then
+  # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入=容器内路径——
+  # Caddyfile tls 引用容器内路径，宿主产物经 certs 挂载可达；--certs=宿主视角仅校验）
+  local tls_cert="${GW_TLS_CERT:-${certs_dir:-}/gateway.crt}"
+  local tls_key="${GW_TLS_KEY:-${certs_dir:-}/gateway.key}"
+  local tls_cert_probe="${certs_dir:-}/gateway.crt"
+  if [ -z "${certs_dir:-}" ] || [ -s "$tls_cert_probe" ]; then
     printf 'TLS_CERT=%s\nTLS_KEY=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
     rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag" >/dev/null
   fi
@@ -123,6 +136,12 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   [ "$en_cloudflared" = true ] && printf 'CLOUDFLARED_TOKEN_SOURCE=token_get:CF_KEY\n' >> "$mf"
   [ -n "$vpn_mode" ] && printf 'VPN_MODE=%s\n' "$vpn_mode" >> "$mf"
   core_emit_event INFO core.gateway - "入口渲染完成: $out（homepage=$en_homepage tailscale=$en_tailscale easytier=$en_easytier cloudflared=$en_cloudflared vpn=${vpn_mode:-off}）"
+  # 空产物检测（收敛轮 4 R-c：渲染产物 <50 字节即 CORE-FS-001 快速失败——消静默空配置；
+  # 部署态 VER 探针 30s 失败回滚的根因即此处静默空产物——实证见 gw-final.log）
+  if [ ! -s "$out" ] || [ "$(wc -c < "$out")" -lt 50 ]; then
+    core_fail CORE-FS-001 "gw_render_entries 产物为空或过小（$(wc -c < "$out") 字节）——静默空配置快速失败"
+    return $?
+  fi
   printf 'entries=%s\n' "$out"
   if [ -n "$sout" ]; then
     if [ "$en_homepage" = true ]; then

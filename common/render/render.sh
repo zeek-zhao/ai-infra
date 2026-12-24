@@ -10,7 +10,9 @@
 # 值可含空格；值中的 & 与 \ 做替换转义；模板约定：值不含 {{VAR}} 形态（不递归展开）。
 # 渲染失败（缺变量等）不落盘。
 
-_here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+# _here 兜底：source 语境（gateway.sh 已定义 _here）直接继承；$0 语境（独立
+# 执行）按 $0 推导——消 render.sh 独立 source 时 core.sh 路径漂移
+_here="${_here:-$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)}"
 # shellcheck source=../core/core.sh
 . "$_here/../core/core.sh"
 
