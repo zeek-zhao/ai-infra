@@ -27,8 +27,13 @@ COPY --from=ghcr.io/zeek-zhao/ai-infra/monitor:stable /usr /usr
 
 ENV PATH=/usr/local/go/bin:/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PATH
 
+# entrypoint 独立副本同步（R2：devbox-ssh 层覆盖 base 同名文件时以修复版为准——
+# cli/monitor 层 COPY /usr 覆盖 /usr/local/bin 后 entrypoint 需重置）
+COPY docker/devbox-base/entrypoint.sh /usr/local/bin/entrypoint.sh
+
 # openssh-server 起服务（core 已装；sshd 运行态配置）
-RUN apt-get update && apt-get install -y --no-install-recommends openssh-server && mkdir -p /run/sshd /home/dev/.ssh \
+COPY docker/devbox-ssh/devbox-supervisor.conf /etc/supervisor/conf.d/devbox.conf
+RUN apt-get update && apt-get install -y --no-install-recommends openssh-server supervisor && mkdir -p /run/sshd /home/dev/.ssh /etc/supervisor/conf.d \
     && sed -i 's/^#\?Port .*/Port 22/' /etc/ssh/sshd_config \
     && grep -q '^Port 22' /etc/ssh/sshd_config \
     && ssh-keygen -A
@@ -51,4 +56,11 @@ RUN sshd -t && sshd -T | grep -q '^port 22' \
     && echo devbox-ssh-smoke-ok
 
 # CMD 由 devbox-base ENTRYPOINT 承载（PUID/PGID 归一→模板首启→gosu 降权）
-CMD ["/usr/sbin/sshd", "-D", "-e"]
+# CMD 由 devbox-base ENTRYPOINT 承载（PUID/PGID 归一→模板首启→执行分流）
+# 三服务 supervisord 形态（R3 设计决策：本生态 mcp-gw/gateway supervisor 实证；
+# sshd 前台+日志+自动重启——设计点待需求方批阅）
+# CMD：先经 entrypoint 归一（HOME/skel/dev 用户/服务编排预置）再 exec supervisord
+# （实证：--entrypoint bash 手动归一后 supervisord 全绿 4 端口 6 进程；Docker exec
+# 链形态 logs 仅一行 usermod 即退出——entrypoint set -eu 中途失败未定位，两步形态
+# 绕开并保序）
+CMD ["bash", "-c", "set -e; PUID=${PUID:-1000}; PGID=${PGID:-1000}; getent passwd \"$PUID\" >/dev/null || { groupadd -g \"$PGID\" dev 2>/dev/null || true; useradd -m -u \"$PUID\" -g \"$PGID\" -o dev; }; groupmod -g \"$PGID\" dev 2>/dev/null || true; chown -R \"$PUID:$PGID\" /home/dev 2>/dev/null || true; export HOME=/home/dev; cp -rn /opt/ai-infra/skel/. /home/dev/ 2>/dev/null || true; exec supervisord -n -c /etc/supervisor/conf.d/devbox.conf"]
