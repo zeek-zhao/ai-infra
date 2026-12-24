@@ -28,6 +28,9 @@ usermod -u "$PUID" -g "$PGID" dev 2>/dev/null || true
 chown -R "$PUID:$PGID" /home/dev 2>/dev/null || true
 [ -n "${existing_home:-}" ] && [ -d "$existing_home" ] && chown -R "$PUID:$PGID" "$existing_home" 2>/dev/null || true
 
+# R-d：HOME 归一 export（vi_apply 目标/skel 铺入/dev 会话同源——收敛轮 $HOME=root 空产出修复）
+export HOME=/home/dev
+
 # 模板首启：vi_plan/vi_apply（计划即唯一事实源；preserve 清单保护用户升级产物）
 if [ -x /usr/lib/ai-infra/volume-init/init.sh ] && [ ! -f "$HOME/.ai-infra-vi-applied" ]; then
   /usr/lib/ai-infra/volume-init/init.sh vi_plan /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt

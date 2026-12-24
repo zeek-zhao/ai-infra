@@ -67,5 +67,10 @@ RUN node --version && npm --version \
     && test -x /usr/bin/tini \
     && echo mcp-gw-smoke-ok
 
+# CMD（R-a：tini 需显式 PROGRAM——选型记录：supergateway sse 输出三参启动形态
+# （streamableHttp 不在 supergateway choices 实证）；github stdio 子进程；
+# 四站聚合经 servers.yaml 为后续扩展）
+CMD ["/usr/local/bin/supergateway", "--stdio", "github-mcp-server stdio", "--port", "8888", "--outputTransport", "sse", "--baseUrl", "http://localhost:8888"]
+
 ENTRYPOINT ["/usr/bin/tini", "--"]
 USER 10001
