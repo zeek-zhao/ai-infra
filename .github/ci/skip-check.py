@@ -33,7 +33,10 @@ def input_hash() -> str:
             dirs.sort()
             for fn in sorted(files):
                 p = os.path.join(root, fn)
-                h.update(p.encode())
+                # 内容 hash（收敛轮 2 复核修正：仅编入文件相对路径+内容——消纯 rename
+                # 误漏检；路径变更但内容不变 → hash 稳定，跳过判定不受 rename 干扰）
+                rel = os.path.relpath(p, ctx)
+                h.update(rel.encode())
                 h.update(open(p, "rb").read())
     return h.hexdigest()
 

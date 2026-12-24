@@ -114,8 +114,8 @@ RUN mkdir -p /opt/homepage/config \
 ENV NODE_ENV=production \
     HOMEPAGE_ENABLED_DEFAULT=true
 
-# 渲染模板与入口（部署期 templates 留 solutions/gateway/templates，镜像内含默认基线）
-COPY solutions/gateway/templates /usr/lib/ai-infra/gateway/templates
+# 渲染模板与入口（D28：模板唯一真源=docker/gateway/templates，镜像内含默认基线）
+COPY docker/gateway/templates /usr/lib/ai-infra/gateway/templates
 
 # 冒烟自检（caddy validate 语义由部署配置校验承担；此处组件二进制在位 + homepage 产物在位）
 RUN caddy version \
