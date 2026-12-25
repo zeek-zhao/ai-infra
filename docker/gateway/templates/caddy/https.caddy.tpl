@@ -1,10 +1,11 @@
 # BEGIN https（R-C：8000 即 HTTPS——certgen 自签；端口参数化 GW_HTTPS_PORT 对齐 ports.yaml）
-# mcp 路由由 gw_render_entries 启用集（GATEWAY_MCP=on）经 mcp.caddy.tpl 独立拼装
+# 服务路由=容器内标签动态发现（ai-infra.service.*）经 route-sync 拼装 import 段
 https://:{{GW_HTTPS_PORT}} {
 	tls {{TLS_CERT}} {{TLS_KEY}}
 	handle /selfcheck/* {
 		reverse_proxy 127.0.0.1:9998
 	}
+	import /etc/caddy/dynamic/*.caddy
 	handle {
 		respond "ai-infra gateway"
 	}

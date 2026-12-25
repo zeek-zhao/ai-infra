@@ -22,10 +22,10 @@ step_given_网关启用集已就绪() {
   while [ $# -gt 0 ]; do
     case $1 in
       全关)        : ;;
-      homepage)    printf 'GATEWAY_HOMEPAGE=true\n' >> "$f" ;;
-      tailscale)   printf 'GATEWAY_TAILSCALE=true\n' >> "$f" ;;
-      easytier)    printf 'GATEWAY_EASYTIER=true\n' >> "$f" ;;
-      cloudflared) printf 'GATEWAY_CLOUDFLARED=true\n' >> "$f" ;;
+      homepage)    printf 'gateway_homepage=true\n' >> "$f" ;;
+      tailscale)   printf 'gateway_tailscale=true\n' >> "$f" ;;
+      easytier)    printf 'gateway_easytier=true\n' >> "$f" ;;
+      cloudflared) printf 'gateway_cloudflared=true\n' >> "$f" ;;
       vpn)         mode="$2"; shift; printf 'GATEWAY_VPN=%s\n' "$mode" >> "$f" ;;
     esac
     shift
@@ -39,6 +39,10 @@ step_given_已就绪_caddy() {
       | tar -xz -C /usr/local/bin caddy || fail "caddy 下载失败（官方 GitHub release 上游）"
   fi
   command -v caddy >/dev/null 2>&1 || fail "caddy 二进制不可得"
+  # v2：渲染产物 TLS 段恒渲染（tls /etc/gateway/certs/…）——validate/启动需证书在位
+  mkdir -p /etc/gateway/certs
+  bash "$CORE_ROOT/docker/gateway/certgen.sh" /etc/gateway/certs gw.local >/dev/null 2>&1 \
+    || fail "certgen 失败（validate 前置）"
 }
 
 # ── When ─────────────────────────────────────────────────────────
@@ -90,8 +94,10 @@ step_then_两次渲染_byte_一致() {
 }
 
 step_then_渲染输出不含组件片段标记() {
-  if grep -q '# BEGIN' "$GW_OUT"; then
-    fail "全关默认不应含组件片段（$GW_OUT）"
+  # BEGIN https=站点段（恒渲染）；组件片段=homepage/tailscale/easytier/cloudflared/vpn
+  # v2：homepage 默认启用（恒渲染）；全关判定=不含组网件片段
+  if grep -qE '# BEGIN (tailscale|easytier|cloudflared|vpn)' "$GW_OUT"; then
+    fail "全关默认不应含组网件片段（$GW_OUT）"
   fi
 }
 
@@ -186,12 +192,17 @@ step_given_gateway_镜像已构建() {
 
 step_when_启动_gateway_容器并等待_3_秒() {
   docker rm -f gw-entry-e2e >/dev/null 2>&1 || true
-  if docker run -d --name gw-entry-e2e ai-infra/gateway:stable >/dev/null 2>&1; then
-    sleep 3
-    LAST_STATUS=0
-  else
-    LAST_STATUS=1
-  fi
+  # v2：证书=部署侧产物（容器 ro 使用）——测试语境 docker cp 注入后二次启动
+  mkdir -p /tmp/gw-entry-certs
+  bash "$CORE_ROOT/docker/gateway/certgen.sh" /tmp/gw-entry-certs gw.local >/dev/null 2>&1 \
+    || fail "certgen 失败"
+  docker run -d --name gw-entry-e2e ai-infra/gateway:stable >/dev/null 2>&1 || { LAST_STATUS=1; export LAST_STATUS; return; }
+  sleep 1
+  docker exec gw-entry-e2e mkdir -p /etc/gateway/certs /etc/caddy/dynamic >/dev/null 2>&1 || true
+  docker cp /tmp/gw-entry-certs/. gw-entry-e2e:/etc/gateway/certs/ >/dev/null 2>&1 || { LAST_STATUS=1; export LAST_STATUS; return; }
+  docker start gw-entry-e2e >/dev/null 2>&1
+  sleep 3
+  LAST_STATUS=0
   export LAST_STATUS
 }
 

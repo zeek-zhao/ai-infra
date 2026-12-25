@@ -56,14 +56,14 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       VPN_UPSTREAM=*) vpn_upstream=${line#VPN_UPSTREAM=} ;;
     esac
   done < "$cfg"
-  local en_homepage=false en_tailscale=false en_easytier=false en_cloudflared=false en_mcp=false vpn_mode=""
+  # 收敛 v2：服务类静态开关废止（homepage 默认启用=固定拼装；mcp 等服务路由=
+  # 容器内标签动态发现）；仅组网件开关保留（TAILSCALE/EASYTIER/CLOUDFLARED/VPN）
+  local en_tailscale=false en_easytier=false en_cloudflared=false vpn_mode=""
   while IFS= read -r line; do
     case $line in
-      gateway_homepage=true)  en_homepage=true ;;
       gateway_tailscale=true) en_tailscale=true ;;
       gateway_easytier=true)  en_easytier=true ;;
       gateway_cloudflared=true) en_cloudflared=true ;;
-      gateway_mcp=on)          en_mcp=true ;;
       GATEWAY_VPN=*) vpn_mode=${line#GATEWAY_VPN=} ;;
     esac
   done < "$cfg"
@@ -100,7 +100,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       easytier)    [ "$en_easytier" = true ] || continue ;;
       cloudflared) [ "$en_cloudflared" = true ] || continue ;;
       vpn)         [ -n "$vpn_mode" ] || continue ;;
-      homepage)    [ "$en_homepage" = true ] || continue ;;
+      homepage)    : ;;
     esac
     local tplf="$TPL_DIR/caddy/$comp.caddy.tpl"
     [ "$comp" = vpn ] && tplf="$TPL_DIR/caddy/vpn-$vpn_mode.caddy.tpl"
@@ -109,22 +109,19 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     { printf '\n'; cat "$frag_out"; printf '\n'; } >> "$frag"
     rm -f "$frag_out"
   done
-  # G+MCP 组合（批 4）：GATEWAY_MCP=on → mcp 片段拼装（/mcp/* 反代 mcp-gw:8888；默认关）
-  if [ "$en_mcp" = true ]; then
-    local frag_out_mcp="$CORE_STATE_DIR/gw-frag-mcp.caddy"
-    rnd_render "$TPL_DIR/caddy/mcp.caddy.tpl" "$varsf" "$frag_out_mcp" >/dev/null
-    { printf '\n'; cat "$frag_out_mcp"; printf '\n'; } >> "$frag"
-    rm -f "$frag_out_mcp"
-  fi
-
-  # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入=容器内路径——
-  # Caddyfile tls 引用容器内路径，宿主产物经 certs 挂载可达；--certs=宿主视角仅校验）
+  # R-C 全程 HTTPS：--certs（部署侧证书目录）在位且证书就绪才渲染 https 段
+  # （tls 路径=容器内路径 GW_TLS_CERT/KEY 兜底，宿主产物经 certs ro 挂载可达；
+  #   BDD 纯渲染语境（无 --certs）跳过 https——validate 无证书依赖）
   local tls_cert="${GW_TLS_CERT:-${certs_dir:-}/gateway.crt}"
   local tls_key="${GW_TLS_KEY:-${certs_dir:-}/gateway.key}"
   local tls_cert_probe="${certs_dir:-}/gateway.crt"
-  if [ -z "${certs_dir:-}" ] || [ -s "$tls_cert_probe" ]; then
+  if [ -n "${certs_dir:-}" ] && [ -s "$tls_cert_probe" ]; then
     printf 'TLS_CERT=%s\nTLS_KEY=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
-    rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag" >/dev/null
+    # 追加渲染（rnd_render 覆盖写 $out——直写 $frag 会覆盖已拼装的基线/组件片段）
+    local frag_out_https="$CORE_STATE_DIR/gw-frag-https.caddy"
+    rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag_out_https" >/dev/null
+    { printf '\n'; cat "$frag_out_https"; printf '\n'; } >> "$frag"
+    rm -f "$frag_out_https"
   fi
 
   cp -f "$frag" "$out"
@@ -135,7 +132,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   [ "$en_tailscale" = true ] && printf 'TAILSCALE_AUTHKEY_SOURCE=token_get:TS_AUTHKEY\n' >> "$mf"
   [ "$en_cloudflared" = true ] && printf 'CLOUDFLARED_TOKEN_SOURCE=token_get:CF_KEY\n' >> "$mf"
   [ -n "$vpn_mode" ] && printf 'VPN_MODE=%s\n' "$vpn_mode" >> "$mf"
-  core_emit_event INFO core.gateway - "入口渲染完成: $out（homepage=$en_homepage tailscale=$en_tailscale easytier=$en_easytier cloudflared=$en_cloudflared vpn=${vpn_mode:-off}）"
+  core_emit_event INFO core.gateway - "入口渲染完成: $out（homepage=on tailscale=$en_tailscale easytier=$en_easytier cloudflared=$en_cloudflared vpn=${vpn_mode:-off}）"
   # 空产物检测（收敛轮 4 R-c：渲染产物 <50 字节即 CORE-FS-001 快速失败——消静默空配置；
   # 部署态 VER 探针 30s 失败回滚的根因即此处静默空产物——实证见 gw-final.log）
   if [ ! -s "$out" ] || [ "$(wc -c < "$out")" -lt 50 ]; then
@@ -144,12 +141,8 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   fi
   printf 'entries=%s\n' "$out"
   if [ -n "$sout" ]; then
-    if [ "$en_homepage" = true ]; then
-      rnd_render "$TPL_DIR/homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
-      printf 'services_out=%s\n' "$sout"
-    else
-      printf 'services_out=\n'
-    fi
+    rnd_render "$TPL_DIR/homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
+    printf 'services_out=%s\n' "$sout"
   fi
   return 0
 }

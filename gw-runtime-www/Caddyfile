@@ -1,0 +1,12 @@
+# BEGIN https（ai-infra gateway）
+https://:8000 {
+	tls /etc/gateway/certs/gateway.crt /etc/gateway/certs/gateway.key
+	handle /selfcheck/* {
+		reverse_proxy 127.0.0.1:9998
+	}
+	import /etc/caddy/dynamic/*.caddy
+	handle {
+		respond "ai-infra gateway"
+	}
+}
+# END https
