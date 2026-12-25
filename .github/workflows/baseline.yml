@@ -188,7 +188,7 @@ jobs:
           # ── gateway 部署声明模板 ──
           g = open('solutions/gateway/deploy/declaration.tpl', encoding='utf-8').read()
           chk('host_port_https' in g and 'host_port_vpn' in g, 'gateway 模板宿主映射可配')
-          chk('gateway_homepage' in g, 'gateway 模板组件渲染位')
+          chk('gateway_tailscale' in g, 'gateway 模板组网件渲染位（收敛 v2：服务类开关废止）')
 
           # ── prune-list 单测（行为迁 CI）──
           out = subprocess.run(['python3', 'scripts/prune-list.py', '--tags',

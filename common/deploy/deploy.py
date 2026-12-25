@@ -146,7 +146,8 @@ def do_config_locate(argv):
         else:
             i += 1
     os.makedirs(deploy_root, exist_ok=True)
-    os.environ["CORE_STATE_DIR"] = os.path.join(deploy_root, ".state")
+    os.environ["CORE_STATE_DIR"] = os.path.join(deploy_root, solution, "state")
+    os.makedirs(os.environ["CORE_STATE_DIR"], exist_ok=True)
     core.state_ready()
 
     answers = {
@@ -218,7 +219,8 @@ def do_render(solution, deploy_root, answers):
     tpl = os.path.join(ROOT, "solutions", solution, "deploy", "declaration.tpl")
     if not os.path.isfile(tpl):
         return None, "声明模板缺失: %s" % tpl
-    work = os.path.join(deploy_root, ".state", "render")
+    # 收敛 v2：声明渲染工作目录=方案子目录 state/（按方案隔离）
+    work = os.path.join(deploy_root, solution, "state", "render")
     os.makedirs(work, exist_ok=True)
     outs = []
     for i in (1, 2):
@@ -288,6 +290,59 @@ def deploy_suite_run(argv):
     emit("INFO", "配置来源: %s（solution=%s container=%s）" % (cfg_src, solution, container))
     print("answers=%s" % cfg_src)
 
+    # ── 收敛 v2：按方案隔离部署目录 + config.yaml 唯一源（gateway 最小可用）──
+    sol_dir = os.path.join(deploy_root, solution)
+    os.makedirs(sol_dir, exist_ok=True)
+    for sub in ("certs", "render", "state"):
+        os.makedirs(os.path.join(sol_dir, sub), exist_ok=True)
+    config_yaml = os.path.join(sol_dir, "config.yaml")
+    if solution == "gateway":
+        # CORE_STATE_DIR=方案子目录（gateway 部署全部读写限定 gateway/ 内）
+        os.environ["CORE_STATE_DIR"] = os.path.join(sol_dir, "state")
+        core.state_ready()
+        # PUID/PGID 缺省=宿主探测（id -u/id -g 动态）
+        answers.setdefault("PUID", str(os.getuid()))
+        answers.setdefault("PGID", str(os.getgid()))
+        # 最小交互提示（仅 TTY 且无显式 answers 文件——问三样：部署根/HTTPS 端口/组网开关）
+        if cfg_src == "defaults" and sys.stdin.isatty():
+            try:
+                val = input(f"[deploy] 部署根 [{deploy_root}]: ").strip()
+                if val:
+                    deploy_root = os.path.expanduser(val)
+                    sol_dir = os.path.join(deploy_root, solution)
+                    for sub in ("certs", "render", "state"):
+                        os.makedirs(os.path.join(sol_dir, sub), exist_ok=True)
+                    os.environ["CORE_STATE_DIR"] = os.path.join(sol_dir, "state")
+                val = input("[deploy] HTTPS 端口 [8000]: ").strip()
+                if val:
+                    answers["GW_HTTPS_PORT"] = val
+                for comp in ("TAILSCALE", "EASYTIER", "CLOUDFLARED"):
+                    yn = input(f"[deploy] 组网组件 {comp} 启用? [y/N]: ").strip().lower()
+                    if yn == "y":
+                        answers[f"GATEWAY_{comp}"] = "true"
+            except EOFError:
+                pass
+        # config.yaml 唯一源：不存在=answers 种子落盘；存在=读回权威覆盖 answers
+        if os.path.isfile(config_yaml):
+            with open(config_yaml, encoding="utf-8") as fh:
+                for line in fh:
+                    line = line.strip()
+                    if not line or line.startswith("#") or ":" not in line:
+                        continue
+                    k, v = line.split(":", 1)
+                    answers[k.strip()] = v.strip()
+            # GW_HTTPS_PORT 手编联动：PORT 声明/端口映射/probe 同源
+            if answers.get("GW_HTTPS_PORT"):
+                answers["PORT"] = answers["GW_HTTPS_PORT"]
+            emit("INFO", "config.yaml 读回（唯一源）: %s" % config_yaml)
+        else:
+            with open(config_yaml, "w", encoding="utf-8") as fh:
+                fh.write("# ai-infra gateway 配置唯一源（手编后重部署生效）\n")
+                for k in sorted(answers):
+                    if k != "ANSWERS_FILE":
+                        fh.write(f"{k}: {answers[k]}\n")
+            emit("INFO", "config.yaml 种子落盘: %s" % config_yaml)
+
     # 拆旧（批 2 收敛任务 2）：本项目容器按名过滤拆除——旧实例占用声明 host_port
     # 时 preflight 不再自阻断（幂等重部署：真占用=非本项目进程才阻断）
     stop_container(container)
@@ -308,7 +363,7 @@ def deploy_suite_run(argv):
         report_add("PF", "部署前预检", "SKIP", detail="--skip-preflight 跳过")
 
     # ③ 渲染（幂等复验）
-    answers_env = os.path.join(deploy_root, ".state", "answers.env")
+    answers_env = os.path.join(deploy_root, solution, "state", "answers.env")
     os.makedirs(os.path.dirname(answers_env), exist_ok=True)
     with open(answers_env, "w", encoding="utf-8") as fh:
         for k in sorted(answers):
@@ -353,14 +408,31 @@ def deploy_suite_run(argv):
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
         run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
+    # 收敛 v2：GW_HTTPS_PORT 手编联动（gateway）——映射宿主端口与 caddy 监听同源
+    # （重建 -p 对：移除旧 "-p","宿主:容器" 二元组，替换为 GW_HTTPS_PORT 成对映射）
+    if solution == "gateway" and (declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")):
+        hp = declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")
+        cleaned = []
+        skip_next = False
+        for a in run_args:
+            if skip_next:
+                skip_next = False
+                continue
+            if a == "-p":
+                skip_next = True
+                continue
+            cleaned.append(a)
+        run_args = cleaned + ["-p", "127.0.0.1:%s:%s" % (hp, hp),
+                              "-p", "127.0.0.1:9999:9999"]
     # G+D 同网互通前置：声明 network 在位 → docker network create（幂等）
     net_name = declkv.get("network")
     if net_name:
         _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "network", "create", net_name], capture=True)
 
-    # R-C 前置：gateway 部署时宿主 certgen（自签产物落部署根 certs/——渲染 TLS 路径）
+    # R-C 前置：gateway 部署时宿主 certgen（收敛 v2：产物落 <部署根>/gateway/certs/
+    # ——部署侧可写；容器 ro 挂载使用，消容器内 openssl 生成的 ro 报错）
+    certs_dir = os.path.join(sol_dir, "certs")
     if solution == "gateway":
-        certs_dir = os.path.join(deploy_root, "certs")
         cg = _sh(["bash", os.path.join(ROOT, "docker", "gateway", "certgen.sh"),
                   certs_dir, "gateway.ai-infra.lan"], capture=True)
         if cg.returncode != 0:
@@ -373,14 +445,14 @@ def deploy_suite_run(argv):
     # F4 编排挂载：sock_ro=true → docker.sock 只读挂载（R-A 标签发现）
     if declkv.get("sock_ro") == "true":
         run_args += ["-v", "/var/run/docker.sock:/var/run/docker.sock:ro"]
-    # gateway TLS 证书挂载（宿主 certgen 产物 → 容器 /etc/gateway/certs——Caddyfile tls 引用容器内路径）
+    # gateway TLS 证书挂载（收敛 v2：宿主 certgen 产物 <部署根>/gateway/certs/ →
+    # 容器 /etc/gateway/certs:ro——certgen 部署侧可写，容器只读使用）
     if solution == "gateway":
-        certs_host = os.path.join(deploy_root, "certs")
+        certs_host = os.path.join(sol_dir, "certs")
         if os.path.isfile(os.path.join(certs_host, "gateway.crt")):
             run_args += ["-v", certs_host + ":/etc/gateway/certs:ro"]
-    caddy_rendered = os.path.join(deploy_root, ".state", "render", "Caddyfile")
-    # 渲染前清除旧产物（过期渲染遮蔽：上轮产物残留=挂载旧配置——先删后渲，
-    # 挂载路径=本次渲染输出路径同一文件）
+    # 收敛 v2：渲染产物=<部署根>/<方案>/render/Caddyfile（渲染前清旧——过期遮蔽）
+    caddy_rendered = os.path.join(sol_dir, "render", "Caddyfile")
     if solution == "gateway" and os.path.isfile(caddy_rendered):
         os.remove(caddy_rendered)
     if solution == "gateway" and os.path.isfile(CLI_GW):
@@ -390,9 +462,9 @@ def deploy_suite_run(argv):
             "GW_TPL_DIR=" + os.path.join(ROOT, "docker", "gateway", "templates"),
             "/bin/sh", CLI_GW, "gw_render_entries", "--config", decl,
             "--out", caddy_rendered,
-            "--services-out", os.path.join(deploy_root, ".state", "render",
+            "--services-out", os.path.join(sol_dir, "render",
                                            "homepage-services.yaml"),
-            "--components-out", os.path.join(deploy_root, ".state", "render",
+            "--components-out", os.path.join(sol_dir, "render",
                                              "gw-components.env"),
             "--certs", os.path.join(deploy_root, "certs")], capture=True)
         # GW_HTTPS_PORT 传导（渲染变量——declaration 渲染键 gw_https_port 由
