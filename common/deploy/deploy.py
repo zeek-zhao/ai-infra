@@ -485,12 +485,19 @@ def deploy_suite_run(argv):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
-    for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "GATEWAY_MCP",
-                    "GATEWAY_HOMEPAGE", "GATEWAY_TAILSCALE", "GATEWAY_EASYTIER",
-                    "GATEWAY_CLOUDFLARED"):
+    for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "GATEWAY_TAILSCALE",
+                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED"):
         val = declkv.get(env_key) or answers.get(env_key)
         if val:
             run_args += ["-e", f"{env_key}={val}"]
+    # 服务路由标签注入（mcp 路由方案 ii：纯动态发现——labels 驱动 route-sync）
+    for label_key in ("LABELS",):
+        val = declkv.get(label_key) or answers.get(label_key)
+        if val:
+            for lbl in val.split(";"):
+                lbl = lbl.strip()
+                if lbl:
+                    run_args += ["-l", lbl]
     run_args.append(declkv["image"])
     emit("INFO", "拉起参数: %s" % " ".join(run_args))
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
