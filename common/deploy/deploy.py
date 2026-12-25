@@ -379,6 +379,10 @@ def deploy_suite_run(argv):
         if os.path.isfile(os.path.join(certs_host, "gateway.crt")):
             run_args += ["-v", certs_host + ":/etc/gateway/certs:ro"]
     caddy_rendered = os.path.join(deploy_root, ".state", "render", "Caddyfile")
+    # 渲染前清除旧产物（过期渲染遮蔽：上轮产物残留=挂载旧配置——先删后渲，
+    # 挂载路径=本次渲染输出路径同一文件）
+    if solution == "gateway" and os.path.isfile(caddy_rendered):
+        os.remove(caddy_rendered)
     if solution == "gateway" and os.path.isfile(CLI_GW):
         # 任务 2：GW_TPL_DIR 真源直引（选型①：消复制漂移——仓库模板真源绝对路径
         # 经 deploy.py 进程 env 传入 gw_render_entries）
@@ -396,7 +400,14 @@ def deploy_suite_run(argv):
         if gr.returncode != 0:
             emit("WARN", "gw_render_entries 失败（降级烘焙基线）: %s"
                  % (gr.stderr or "").strip()[-200:])
-    if os.path.isfile(caddy_rendered):
+    # 产物内容校验（收敛 R2：<50 字节或缺 ai-infra/BEGIN 标记 → CORE-FS-001 快速
+    # 失败——非空但过期/空壳产物防遮蔽；字节数检查不防「非空但过期」）
+    if solution == "gateway" and os.path.isfile(caddy_rendered):
+        body = open(caddy_rendered, encoding="utf-8", errors="replace").read()
+        if len(body) < 50 or "ai-infra" not in body or "# BEGIN" not in body:
+            core_fail("CORE-FS-001",
+                      f"渲染产物缺失/过期（{len(body)} 字节，标记校验未过）")
+    if solution == "gateway" and os.path.isfile(caddy_rendered):
         run_args += ["-v", caddy_rendered + ":/etc/caddy/Caddyfile:ro"]
     if declkv.get("network"):
         run_args += ["--network", declkv["network"]]

@@ -1,7 +1,13 @@
 #!/bin/sh
 # docker/devbox-base/entrypoint.sh —— devbox 容器入口（阶段 C 计划式首启）
 # 流程：PUID/PGID 归一（dev 用户）→ vi_plan/vi_apply（模板首启 + preserve 保护）→ gosu 降权执行
+# 收敛 R2 调试追踪：set -x 全量 trace 入容器日志（ENTRYPOINT_TRACE=0 关闭——
+# 定位 exit 2 静默失败命令实证；修复后默认关闭保留关键日志行）
+if [ "${ENTRYPOINT_TRACE:-0}" = "1" ]; then
+  set -x
+fi
 set -eu
+echo "[entrypoint] start PUID=$PUID PGID=$PGID CMD=$*"
 
 PUID="${PUID:-1000}"
 PGID="${PGID:-1000}"
@@ -27,25 +33,35 @@ usermod -u "$PUID" -g "$PGID" dev 2>/dev/null || true
 # uid/gid 变更后目录属主同步（幂等：属主已对齐则 no-op；烘焙 HOME 与新 HOME 双覆盖）
 chown -R "$PUID:$PGID" /home/dev 2>/dev/null || true
 [ -n "${existing_home:-}" ] && [ -d "$existing_home" ] && chown -R "$PUID:$PGID" "$existing_home" 2>/dev/null || true
+# VOLUME 匿名卷初始化属主 root（copy-on-first-run 不改属主）——chown 失败兜底：
+# 容器单用户场景 chmod 开放安全（/home/dev 仅 dev 可达）
+if [ "$(stat -c %u /home/dev 2>/dev/null)" != "$PUID" ]; then
+  chmod -R a+rwX /home/dev 2>/dev/null || true
+fi
 
 # R-d：HOME 归一 export（vi_apply 目标/skel 铺入/dev 会话同源——收敛轮 $HOME=root 空产出修复）
 export HOME=/home/dev
+echo "[entrypoint] HOME normalized: $(id dev 2>/dev/null | head -c 40)"
 
 # 模板首启：vi_plan/vi_apply（计划即唯一事实源；preserve 清单保护用户升级产物；
 # source ../docker/docker.sh 相对依赖链在 entrypoint（非 $0 依赖）语境下缺失，
 # docker.sh 已在镜像同构布局 /usr/lib/ai-infra/docker/——以绝对路径预 source 补链）
 if [ ! -f /home/dev/.vi-applied-pre ]; then
-  . /usr/lib/ai-infra/docker/docker.sh 2>/dev/null || true
+  # POSIX sh 中 `.` 文件不存在=shell 立即退出（不可 || true 恢复）——必须前置检查
+  if [ -f /usr/lib/ai-infra/docker/docker.sh ]; then
+    . /usr/lib/ai-infra/docker/docker.sh
+  fi
   /usr/lib/ai-infra/volume-init/init.sh vi_plan /opt/ai-infra/skel /home/dev /opt/ai-infra/preserve.txt 2>/dev/null || true
   /usr/lib/ai-infra/volume-init/init.sh vi_apply /opt/ai-infra/skel /home/dev /opt/ai-infra/preserve.txt 2>/dev/null || true
-  : > /home/dev/.ai-infra-vi-applied
+  true > /home/dev/.ai-infra-vi-applied 2>/dev/null || true
 fi
+echo "[entrypoint] pre-dispatch"
 # 兜底铺入（vi_apply 依赖链在容器 exec 语境缺失时 cp -rn 等价铺入——实测铺入成功）
 cp -rn /opt/ai-infra/skel/. /home/dev/ 2>/dev/null || true
 if [ -x /usr/lib/ai-infra/volume-init/init.sh ] && [ ! -f "$HOME/.ai-infra-vi-applied" ]; then
   /usr/lib/ai-infra/volume-init/init.sh vi_plan /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt
-  /usr/lib/ai-infra/volume-init/init.sh vi_apply /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt
-  touch "$HOME/.ai-infra-vi-applied"
+  /usr/lib/ai-infra/volume-init/init.sh vi_apply /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt 2>/dev/null || true
+  touch "$HOME/.ai-infra-vi-applied" 2>/dev/null || true
 fi
 
 # 执行分流（批 3 收口选型②：sshd 以 root 起服务——特权端口 22 绑定+hostkeys
