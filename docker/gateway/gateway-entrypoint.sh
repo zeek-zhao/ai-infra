@@ -25,6 +25,7 @@ if [ ! -s "$CADDYFILE" ]; then
   cat > "$CADDYFILE" <<CADDY
 {
 	auto_https off
+	admin 127.0.0.1:2019
 }
 
 https://:${HTTPS_PORT} {
@@ -32,6 +33,7 @@ https://:${HTTPS_PORT} {
 	handle /selfcheck/* {
 		reverse_proxy 127.0.0.1:9998
 	}
+	import /etc/caddy/dynamic/*.caddy
 	handle {
 		respond "ai-infra gateway"
 	}

@@ -56,6 +56,8 @@ if [ ! -f /home/dev/.vi-applied-pre ]; then
   true > /home/dev/.ai-infra-vi-applied 2>/dev/null || true
 fi
 echo "[entrypoint] pre-dispatch"
+# supervisord 日志目录（0377：程序级 setuid 后 logfile 打开 EACCES 防护）
+mkdir -p /tmp/devbox-logs && chmod 0777 /tmp/devbox-logs 2>/dev/null || true
 # 兜底铺入（vi_apply 依赖链在容器 exec 语境缺失时 cp -rn 等价铺入——实测铺入成功）
 cp -rn /opt/ai-infra/skel/. /home/dev/ 2>/dev/null || true
 if [ -x /usr/lib/ai-infra/volume-init/init.sh ] && [ ! -f "$HOME/.ai-infra-vi-applied" ]; then

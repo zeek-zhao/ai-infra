@@ -136,7 +136,7 @@ step_dispatch() {
   local cand fname="" rest="$text" p norm
   while [ -n "$rest" ]; do
     norm=$(printf '%s' "$rest" | sed 's/[[:space:]]\+/_/g')
-    for p in step_then_ step_when_ step_given_; do
+    for p in step_then_ step_when_ step_given_ step_and_ step_but_; do
       cand="$p$norm"
       if declare -F -- "$cand" >/dev/null 2>&1; then fname=$cand; break 2; fi
     done

@@ -23,3 +23,7 @@ dp-debug.log
 *.avi
 *.mov
 *.pdf
+
+# 运行时验收自签证书（不入库）
+gw-runtime-certs/
+gw-runtime-www/

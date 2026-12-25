@@ -125,3 +125,21 @@ Feature: 组件化网关与入口联动渲染
     Then 退出码为 0
     And 烘焙基线含 GW_HTTPS_PORT 参数化
     And 烘焙基线 handle 路由先于兜底 respond
+
+  @contract(route-sync, 60)
+  Scenario: 带标签夹具后起路由自动出现
+    Given 网关运行时已就绪
+    When 带标签夹具容器启动
+    And 等待动态发现巡检
+    Then 路由自动出现且内容反代实测
+    And 运行时清理
+
+  @contract(route-sync, 60)
+  Scenario: 夹具移除路由消失
+    Given 网关运行时已就绪
+    When 带标签夹具容器启动
+    And 等待动态发现巡检
+    Then 路由自动出现且内容反代实测
+    When 夹具移除
+    Then 路由消失
+    And 运行时清理

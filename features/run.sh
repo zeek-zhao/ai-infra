@@ -91,6 +91,16 @@ case " $targets " in
     ;;
 esac
 case " $targets " in
+  *" gateway "*)
+    if [ ! -r "$ROOT/features/steps/runtime.bash" ]; then
+      echo "错误: 缺少 features/steps/runtime.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/runtime.bash
+    . "$ROOT/features/steps/runtime.bash"
+    ;;
+esac
+case " $targets " in
   *" probe "*)
     if [ ! -r "$ROOT/features/steps/probe.bash" ]; then
       echo "错误: 缺少 features/steps/probe.bash" >&2
@@ -168,7 +178,13 @@ load '../steps/volume'"
     gateway)
       feat="$ROOT/features/gateway/$t.feature"
       gen="$ROOT/features/gateway/.gen-$t.bats"
-      extra_load="load '../steps/gateway'"
+      if [ "$t" = runtime-discovery ]; then
+        extra_load="load '../steps/gateway'
+load '../steps/runtime'"
+      else
+        extra_load="load '../steps/gateway'
+load '../steps/runtime'"
+      fi
       setup_line='setup() { core_setup; }'
       teardown_line='teardown() { core_teardown; }'
       ;;

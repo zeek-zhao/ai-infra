@@ -74,8 +74,11 @@ def discover_services():
         path = labels.get(LABEL_PREFIX + "path")
         if not port or not path:
             continue
-        name = labels.get(LABEL_PREFIX + "name") or (c.get("Names") or ["?"])[0].lstrip("/")
-        out.append({"name": name, "port": port, "path": path.rstrip("/")})
+        disp = labels.get(LABEL_PREFIX + "name") or (c.get("Names") or ["?"])[0].lstrip("/")
+        # 反代目标=容器真实名（Docker DNS 按容器名解析——标签 name 仅展示用，
+        # 标签名≠容器名时 DNS lookup 失败 502 实证）
+        host = (c.get("Names") or ["?"])[0].lstrip("/")
+        out.append({"name": disp, "host": host, "port": port, "path": path.rstrip("/")})
     out.sort(key=lambda x: x["path"])
     return out
 
@@ -84,7 +87,7 @@ def render_snippet(services):
     lines = ["# BEGIN ai-infra services（动态发现——勿手编，route-sync 管理）"]
     for svc in services:
         lines.append(f"handle {svc['path']}/* {{")
-        lines.append(f"\treverse_proxy {svc['name']}:{svc['port']}")
+        lines.append(f"\treverse_proxy {svc['host']}:{svc['port']}")
         lines.append("}")
     lines.append("# END ai-infra services")
     return "\n".join(lines) + "\n"
@@ -113,6 +116,8 @@ def main():
         try:
             changed, services = sync_once()
             if changed:
+                for svc in services:
+                    print(f"route-sync: 服务 {svc['path']} → {svc['host']}:{svc['port']}（{svc['name']}）", flush=True)
                 print(f"route-sync: 变更 → {len(services)} 服务重载", flush=True)
                 rc = os.system(
                     "caddy reload --config ${CADDYFILE:-/etc/caddy/Caddyfile} "

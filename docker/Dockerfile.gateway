@@ -100,7 +100,8 @@ COPY --from=homepage-builder /build/public /opt/homepage/public
 COPY docker/gateway/selfcheck-daemon.py /opt/ai-infra/selfcheck-daemon.py
 COPY docker/gateway/route-sync.py /opt/ai-infra/route-sync.py
 COPY docker/gateway/gateway-entrypoint.sh /opt/ai-infra/gateway-entrypoint.sh
-RUN chmod 0755 /opt/ai-infra/selfcheck-daemon.py /opt/ai-infra/route-sync.py /opt/ai-infra/gateway-entrypoint.sh
+RUN chmod 0755 /opt/ai-infra/selfcheck-daemon.py /opt/ai-infra/route-sync.py /opt/ai-infra/gateway-entrypoint.sh \
+    && mkdir -p /etc/gateway/certs /etc/caddy/dynamic
 
 # homepage 统一质检卡片（指向 /selfcheck 报告页——点击=触发+看报告）
 RUN mkdir -p /opt/homepage/config \

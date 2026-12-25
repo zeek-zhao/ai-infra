@@ -109,14 +109,19 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     { printf '\n'; cat "$frag_out"; printf '\n'; } >> "$frag"
     rm -f "$frag_out"
   done
-  # R-C 全程 HTTPS：certgen 产物在位（GW_TLS_CERT/GW_TLS_KEY 注入=容器内路径——
-  # Caddyfile tls 引用容器内路径，宿主产物经 certs 挂载可达；--certs=宿主视角仅校验）
+  # R-C 全程 HTTPS：--certs（部署侧证书目录）在位且证书就绪才渲染 https 段
+  # （tls 路径=容器内路径 GW_TLS_CERT/KEY 兜底，宿主产物经 certs ro 挂载可达；
+  #   BDD 纯渲染语境（无 --certs）跳过 https——validate 无证书依赖）
   local tls_cert="${GW_TLS_CERT:-${certs_dir:-}/gateway.crt}"
   local tls_key="${GW_TLS_KEY:-${certs_dir:-}/gateway.key}"
   local tls_cert_probe="${certs_dir:-}/gateway.crt"
-  if [ -z "${certs_dir:-}" ] || [ -s "$tls_cert_probe" ]; then
+  if [ -n "${certs_dir:-}" ] && [ -s "$tls_cert_probe" ]; then
     printf 'TLS_CERT=%s\nTLS_KEY=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
-    rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag" >/dev/null
+    # 追加渲染（rnd_render 覆盖写 $out——直写 $frag 会覆盖已拼装的基线/组件片段）
+    local frag_out_https="$CORE_STATE_DIR/gw-frag-https.caddy"
+    rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag_out_https" >/dev/null
+    { printf '\n'; cat "$frag_out_https"; printf '\n'; } >> "$frag"
+    rm -f "$frag_out_https"
   fi
 
   cp -f "$frag" "$out"
