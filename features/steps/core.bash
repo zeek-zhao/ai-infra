@@ -37,6 +37,7 @@ core_setup() {
 }
 
 core_teardown() {
+  [ -n "${SKIP_TEARDOWN:-}" ] && { echo "[dbg] teardown skip（保留现场）"; return; }
   if [ -n "${LISTEN_PID:-}" ]; then kill "$LISTEN_PID" 2>/dev/null; fi
   unset RUN_AS FAULT_ENV STDIN_PAYLOAD AI_INFRA_TEST_TOKEN DEPLOY_ROOT
   if [ -n "${CORE_STATE_DIR:-}" ]; then rm -rf "$CORE_STATE_DIR"; fi
