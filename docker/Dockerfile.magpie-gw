@@ -1,25 +1,60 @@
 # docker/Dockerfile.magpie-gw —— 自建候选·双轨恒备（D18；触发条件：官方镜像升级保不住数据）
+# 批 5（W9 门控候选转正结构）：
+#   B4 关闭：移除 pip install magpie（PyPI 同名无关包占名——安装源错包）及 WARN 占位注记；
+#   安装落位（B2 关闭，docs/global/05 §7.6）：yetone/magpie 官方 release 二进制 +
+#   SHA256SUMS 校验（sha256sum -c 防源头替换）→ /usr/local/bin/magpie；
+#   /data 卷 volume-init 首启播种（升级=换镜像不换卷，D18 自建候选核心价值）
 FROM ghcr.io/zeek-zhao/ai-infra/base:stable
 
-# magpie 运行时（安装源如实记录：PyPI "magpie" 名被同名小包占用，Catalyst Magpie
-# 上游 GitHub 定位待需求方提供——安装待核定；数据/配置全落 /data 卷）
-RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-venv \
-    && rm -rf /var/lib/apt/lists/* \
-    && python3 -m venv /opt/magpie \
-    && { /opt/magpie/bin/pip install --no-cache-dir magpie \
-         && /opt/magpie/bin/pip show magpie | head -2 \
-         || echo "WARN: magpie 运行时安装源不可得（PyPI 名被占/上游待需求方提供）"; }
+# 版本定版（probe 实测最新稳定 2026-12-24；§7.6 最新稳定版策略。B2 落档值 v0.1.7220，
+# 如需钉回改此 ARG 即可；登记表 config/image-registry.yaml artifacts.magpie-gw.software 同步）
+ARG MAGPIE_VERSION=v0.1.7425
+# 资产选型（lead 2026-12-24 拍板 CLI）：CLI 无头件——节点为服务容器（3425 gateway/3430 面板，
+# 经 gateway 反代）；GUI 件 magpie-linux-amd64 需 webkit2gtk 221 包且容器内无显示服务不可用；
+# CLI 件 --version 零依赖可执行，`magpie web --gateway --lan` 即面板+gateway 服务模式
+# （WSL/SSH server 场景官方明示）。若 W9 实测确需 GUI 形态，改此 ARG 一行切换
+ARG MAGPIE_ASSET=magpie-cli-linux-amd64
 
+# 运行时依赖（base 层无 curl；tini 服务信号语义）
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl ca-certificates tini \
+    && rm -rf /var/lib/apt/lists/*
+
+# 官方二进制安装（下载 → SHA256SUMS 校验 → 落位；安装器独立成 docker/magpie-gw/install.sh，
+# BDD 以 file:// 夹具直测同一实现——正夹具安装成功 / 篡改夹具校验失败拒绝）
+COPY docker/magpie-gw/install.sh /tmp/magpie-install.sh
+RUN /tmp/magpie-install.sh "${MAGPIE_VERSION}" /usr/local/bin \
+    && rm -f /tmp/magpie-install.sh
+
+# 运行用户选型（登记表 software.user 同步）：专用非 root magpie(10002:10002)——服务容器
+# 最小权限；避开 base PUID 1000 与 mcp-gw 10001；/data 构建期烘焙属主，首启空命名卷
+# 继承镜像目录属主，升级换镜像不换卷时卷内属主稳定
+RUN groupadd -g 10002 magpie \
+    && useradd -m -u 10002 -g 10002 -s /usr/sbin/nologin magpie \
+    && mkdir -p /data && chown magpie:magpie /data
+
+# volume-init 语义层（+原语层依赖 common/docker）+ 入口（首启播种 /data）+ 种子
 COPY common/volume-init /usr/lib/ai-infra/volume-init
-RUN chmod 0755 /usr/lib/ai-infra/volume-init/init.sh
+COPY common/docker /usr/lib/ai-infra/docker
+COPY docker/magpie-gw/seed /opt/magpie-gw/seed
+COPY docker/magpie-gw/entrypoint.sh /usr/local/bin/magpie-entrypoint.sh
+RUN chmod 0755 /usr/lib/ai-infra/volume-init/init.sh /usr/local/bin/magpie-entrypoint.sh \
+    && chown -R magpie:magpie /opt/magpie-gw/seed
 
 VOLUME ["/data"]
 
 EXPOSE 3425 3430
 
-# 冒烟自检（结构在位；magpie 运行时安装成功则输出版本——未闭环时 WARN 如实）
-RUN test -x /usr/lib/ai-infra/volume-init/init.sh \
-    && { /opt/magpie/bin/python3 -c "import importlib.metadata as m; print('magpie', m.version('magpie'))" 2>/dev/null \
-         || echo "WARN: magpie 运行时未装（安装源待需求方提供）"; } \
+# 冒烟自检（结构在位 + 二进制可执行；容器内运行期冒烟由 BDD 实测）
+RUN test -x /usr/local/bin/magpie \
+    && test -x /usr/lib/ai-infra/volume-init/init.sh \
+    && test -x /usr/local/bin/magpie-entrypoint.sh \
+    && test -d /data \
     && echo magpie-gw-structure-ok
+
+# 服务入口（实测：magpie web --gateway --lan --no-open 监听 3430 面板绑 *（反代可达）、
+# 3425 gateway 绑 loopback（API 经面板代理，不对外））；W9 投产实测后如有服务形态调整，
+# 以部署 compose 命令覆盖即可
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/magpie-entrypoint.sh"]
+CMD ["magpie", "web", "--gateway", "--lan", "--no-open"]
+USER 10002

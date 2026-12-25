@@ -81,7 +81,11 @@ artifacts:
     from: base                  # 自建候选：官方镜像保不住数据才启用（W9 实测）
     def: docker/Dockerfile.magpie-gw
     ports: {api: {container: 3425, host: null, via: gateway, note: D29 需求方指定}, panel: {container: 3430, host: null, via: gateway}}
-    software: {magpie: "安装源待需求方提供（PyPI 名被同名包占用；上游 GitHub 定位待定——运行时安装未闭环如实记录）", volume: /data（升级换镜像不换卷）}
+    # 批 5（B2 关闭落位 §7.6）：官方 release 二进制 + SHA256SUMS 校验（sha256sum -c 防源头替换）。
+    # version-probe 兼容性：GitHub latest release 类已支持（scripts/version-probe github=<repo> 探测类现成；
+    # magpie 暂未纳入组件清单，升级登记按 probe 回写流程）。asset 选型=CLI 无头件（lead 2026-12-24 拍板：
+    # 服务容器零 GUI 依赖；GUI 件需 webkit2gtk 221 包，W9 实测确需 GUI 时 ARG MAGPIE_ASSET 一行切换）
+    software: {magpie: "v0.1.7425（ARG MAGPIE_VERSION；probe 最新稳定 2026-12-24 实测；B2 落档值 v0.1.7220，钉版改 ARG）", asset: "magpie-cli-linux-amd64", install: github-release-binary, sha256: "afee8f8f533c9a38bb0e61f35cfb004ec56f66667402c8707857a20e16c5cebd", user: 10002, volume: /data（升级换镜像不换卷；volume-init 首启播种）}
   - name: deploy-kit
     from: base                  # D19：base + docker CLI（官方 apt 仓）
     def: docker/Dockerfile.deploy-kit
