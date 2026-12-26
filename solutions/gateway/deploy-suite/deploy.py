@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# common/deploy/deploy.py —— deploy 部署套件编排（python 权威，步骤 10）
+# solutions/gateway/deploy-suite/deploy.py —— gateway 部署编排（python 权威；原 common/deploy）
 #
 # 契约：contracts/deploy.yaml（deploy@1.0.0，待需求方确认）。
 # 编排者原则：一切能力复用既有模块——preflight/render/backup/docker/core rpt
@@ -36,7 +36,7 @@ RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
 DOCKER_CLI = os.path.join(ROOT, "common", "docker", "cli.sh")
 BACKUP_CLI = os.path.join(ROOT, "common", "backup", "cli.sh")
 PREFLIGHT = os.path.join(ROOT, "scripts", "preflight.sh")
-CLI_GW = os.path.join(ROOT, "common", "gateway", "cli.sh")
+CLI_GW = os.path.join(ROOT, "solutions", "gateway", "core-gw", "cli.sh")
 
 sys.path.insert(0, os.path.join(ROOT, "common", "core"))
 import core  # noqa: E402  —— 复用事件流与统一出口

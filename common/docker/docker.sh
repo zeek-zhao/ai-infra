@@ -20,6 +20,11 @@ for _d in "$(dirname -- "$0")" /usr/lib/ai-infra/docker; do
     break
   fi
 done
+# volume-init 归位子目录语境（$_here=common/docker/volume-init）→ 上一级即 docker 根
+[ -n "${_here:-}" ] && [ -f "$_here/docker.sh" ] || {
+  _p=$(CDPATH= cd -- "$(dirname -- "$0")/.." 2>/dev/null && pwd)
+  [ -f "$_p/docker.sh" ] && [ -f "$_p/../core/core.sh" ] && _here=$_p
+}
 [ -n "${_here:-}" ] || _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 # shellcheck source=../core/core.sh
 . "$_here/../core/core.sh"

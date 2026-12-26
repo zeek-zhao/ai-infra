@@ -14,8 +14,8 @@
 # （* 不跨目录、不匹配点开头文件）。
 
 _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=../docker/docker.sh
-. "$_here/../docker/docker.sh"
+# shellcheck source=../docker.sh
+. "$_here/../docker.sh"
 
 # ── 保留清单解析（修缺陷 #5）─────────────────────────────────────
 vi_preserve_resolve() { # <list_file> <target_root> → stdout: 命中的目标相对路径（逐行）

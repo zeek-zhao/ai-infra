@@ -3,7 +3,7 @@
 # 夹具：普通目录模式用 $CORE_STATE_DIR/fixtures/{src,vol} 与 preserve.list
 # （setup 即建，含空格路径与子目录 glob）；卷模式复用 steps/docker.bash 的
 # 标签卷夹具（teardown 按标签过滤清理，红线合规）。
-# 被测入口：common/volume-init/cli.sh（shell 权威单实现）。
+# 被测入口：common/docker/volume-init/cli.sh（shell 权威单实现）。
 
 VI_PLAN_OUT=""
 VI_APPLY_OUT=""
@@ -58,9 +58,9 @@ volume_call() {
     redir="$payload_file"
   fi
   if [ -n "$payload_file" ]; then
-    run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/volume-init/cli.sh" "$f" "$@" < "$redir"
+    run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/docker/volume-init/cli.sh" "$f" "$@" < "$redir"
   else
-    run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/volume-init/cli.sh" "$f" "$@"
+    run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/docker/volume-init/cli.sh" "$f" "$@"
   fi
   if [ -n "$payload_file" ]; then rm -f "$payload_file"; fi
   core_record "$f"

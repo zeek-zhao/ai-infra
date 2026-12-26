@@ -34,7 +34,7 @@ RUN groupadd -g 10002 magpie \
     && mkdir -p /data && chown magpie:magpie /data
 
 # volume-init 语义层（+原语层依赖 common/docker）+ 入口（首启播种 /data）+ 种子
-COPY common/volume-init /usr/lib/ai-infra/volume-init
+COPY common/docker/volume-init /usr/lib/ai-infra/volume-init
 COPY common/docker /usr/lib/ai-infra/docker
 COPY docker/magpie-gw/seed /opt/magpie-gw/seed
 COPY docker/magpie-gw/entrypoint.sh /usr/local/bin/magpie-entrypoint.sh

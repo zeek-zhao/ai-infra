@@ -1,6 +1,6 @@
 # features/steps/deploy.bash —— 部署套件步骤（依赖 steps/core.bash 已加载）
 #
-# 被测入口：common/deploy/cli.sh（python 编排 + shell 入口）。
+# 被测入口：solutions/gateway/deploy-suite/cli.sh（python 编排 + shell 入口）。
 # 环境要求：docker.sock（真实拉起 devbox 容器于宿主 daemon）、ghcr 登录
 # （devbox 镜像 FROM 私有 base）。teardown 按容器名过滤清理（红线合规）。
 
@@ -48,7 +48,7 @@ dp_teardown() {
 d_call() { # <fn> [args...]
   local f=$1; shift
   local -a pre=(env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8)
-  run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/common/deploy/cli.sh" "$f" "$@"
+  run --separate-stderr "${pre[@]}" $FAULT_ENV /bin/sh "$CORE_ROOT/solutions/gateway/deploy-suite/cli.sh" "$f" "$@"
   core_record "$f"
 }
 
@@ -184,7 +184,7 @@ step_when_组合部署_gateway_与_devbox() {
     fi
   fi
   # D：devbox 非交互部署（8888→22）
-  if /bin/sh "$CORE_ROOT/common/deploy/cli.sh" deploy_suite_run \
+  if /bin/sh "$CORE_ROOT/solutions/gateway/deploy-suite/cli.sh" deploy_suite_run \
     --deploy-root "$CORE_STATE_DIR/gd-deploy-root" \
     --config "$CORE_STATE_DIR/fixtures/devbox-ssh.env" --skip-preflight >/dev/null 2>&1; then
     D_OK=1

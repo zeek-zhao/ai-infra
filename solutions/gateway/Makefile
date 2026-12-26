@@ -68,7 +68,7 @@ certs:
 
 check: certs
 	@python3 $(VARS_SCRIPT) $(CONFIG_YAML) > $(SOL_DIR)/config.yaml
-	@/bin/sh $(CURDIR)/../../common/deploy/cli.sh deploy_suite_run \
+	@/bin/sh $(CURDIR)/../../solutions/gateway/deploy-suite/cli.sh deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
 		--config $(SOL_DIR)/config.yaml \
@@ -76,7 +76,7 @@ check: certs
 
 up: certs
 	@python3 $(VARS_SCRIPT) $(CONFIG_YAML) > $(SOL_DIR)/config.yaml
-	@/bin/sh $(CURDIR)/../../common/deploy/cli.sh deploy_suite_run \
+	@/bin/sh $(CURDIR)/../../solutions/gateway/deploy-suite/cli.sh deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
 		--config $(SOL_DIR)/config.yaml
@@ -90,7 +90,7 @@ logs:
 	docker logs -f gateway
 
 reload:
-	@/bin/sh $(CURDIR)/../../common/gateway/cli.sh gw_render_entries \
+	@/bin/sh $(CURDIR)/../../solutions/gateway/core-gw/cli.sh gw_render_entries \
 		--config $(SOL_DIR)/state/declaration.1.env \
 		--out $(RENDER) \
 		--certs $(CERTS)

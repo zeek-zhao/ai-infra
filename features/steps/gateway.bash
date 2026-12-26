@@ -1,6 +1,6 @@
 # features/steps/gateway.bash —— gateway 步骤（依赖 steps/core.bash 已加载）
 #
-# 被测入口：common/gateway/cli.sh。渲染产物 caddy validate 需 caddy 二进制
+# 被测入口：solutions/gateway/core-gw/cli.sh。渲染产物 caddy validate 需 caddy 二进制
 # （Given 已就绪 caddy：GitHub release 固定版本官方上游直连）。
 # 场景零明文红线：凭据仅以 token_get:<名> 引用形式断言，不出现真实/authkey 明文。
 
@@ -8,7 +8,7 @@ GW_OUT=""
 
 gw_call() { # <fn> [args...]
   local f=$1; shift
-  run --separate-stderr env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8 $FAULT_ENV /bin/sh "$CORE_ROOT/common/gateway/cli.sh" "$f" "$@"
+  run --separate-stderr env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8 $FAULT_ENV /bin/sh "$CORE_ROOT/solutions/gateway/core-gw/cli.sh" "$f" "$@"
   core_record "$f"
 }
 
@@ -237,7 +237,7 @@ step_when_渲染拉起参数（sock_ro_启用）() {
   # port_mappings/挂载接线单测：gateway 双发布映射 + sock ro 挂载（deploy.py 模块级函数复用）
   run --separate-stderr python3 -c "
 import sys
-sys.path.insert(0, '$CORE_ROOT/common/deploy')
+sys.path.insert(0, '$CORE_ROOT/solutions/gateway/deploy-suite')
 import deploy
 maps = deploy.port_mappings('gateway', 8000)
 assert '127.0.0.1:8000:8000' in maps, f'https 映射缺失: {maps}'
