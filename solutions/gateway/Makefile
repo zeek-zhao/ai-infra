@@ -10,7 +10,8 @@ DEPLOY_ROOT   ?= $(CURDIR)
 SOL_DIR       := $(DEPLOY_ROOT)/$(SOLUTION)
 RENDER        := $(SOL_DIR)/render/Caddyfile
 CERTS         := $(SOL_DIR)/certs
-CONFIG_YAML   := $(GATEWAY_YAML)
+CONFIG_YAML   ?= $(CURDIR)/gateway.yaml
+VARS_SCRIPT   := $(CURDIR)/../../scripts/gw-yaml-to-vars.py
 
 IMAGE         ?= ghcr.io/zeek-zhao/ai-infra/gateway:stable
 PORT          ?= 8000
@@ -65,18 +66,20 @@ certs:
 	@mkdir -p $(CERTS)
 	@bash $(CURDIR)/../../docker/gateway/certgen.sh $(CERTS) gateway.ai-infra.lan
 
-check: certs $(CONFIG_YAML)
+check: certs
+	@python3 $(VARS_SCRIPT) $(CONFIG_YAML) > $(SOL_DIR)/config.yaml
 	@/bin/sh $(CURDIR)/../../common/deploy/cli.sh deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
-		--config $(CONFIG_YAML) \
+		--config $(SOL_DIR)/config.yaml \
 		--skip-preflight=false
 
-up: certs $(CONFIG_YAML)
+up: certs
+	@python3 $(VARS_SCRIPT) $(CONFIG_YAML) > $(SOL_DIR)/config.yaml
 	@/bin/sh $(CURDIR)/../../common/deploy/cli.sh deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
-		--config $(CONFIG_YAML)
+		--config $(SOL_DIR)/config.yaml
 	@echo "gateway 已部署（HTTPS:$(PORT)）"
 
 down:
