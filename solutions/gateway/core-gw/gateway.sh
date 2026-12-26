@@ -14,9 +14,19 @@ TPL_DIR="${GW_TPL_DIR:-$_here/../../../docker/gateway/templates}"
 if [ ! -d "$TPL_DIR" ]; then
   TPL_DIR="$(CDPATH= cd -- "$TPL_DIR" 2>/dev/null && pwd)"
 fi
-. "$_here/../../common/render/render.sh"
+# PR #59 重组后本目录=solutions/gateway/core-gw/（三层深）——共享库回溯仓根
+# 3×..；render.sh 约定 source 语境继承调用方 _here（消独立 $0 语境漂移），
+# 故逐库前置 _here=库目录（common/render→common/core），sourcing 后还原本目录
+_gw_lib="$(CDPATH= cd -- "$_here/../../../common" && pwd)"
+_gw_self="$_here"
+_here="$_gw_lib/render"
+# shellcheck source=../../../common/render/render.sh
+. "$_here/render.sh"
+_here="$_gw_lib/core"
 # shellcheck source=../../../common/core/core.sh
-. "$_here/../../common/core/core.sh"
+. "$_here/core.sh"
+_here="$_gw_self"
+unset _gw_lib _gw_self
 
 _gw_var() { # <key> <default>
   eval "printf '%s' \"\${$1:-$2}\""
@@ -182,7 +192,7 @@ gw_component_start() { # <component> [config]
         core_fail CORE-NET-001 "caddy 配置不可得: $cfg"
         return $?
       fi
-      /bin/sh "$_here/../gateway/cli.sh" gw_validate "$cfg" >/dev/null
+      /bin/sh "$_here/cli.sh" gw_validate "$cfg" >/dev/null
       rc=$?
       if [ "$rc" -ne 0 ]; then
         return "$rc"
