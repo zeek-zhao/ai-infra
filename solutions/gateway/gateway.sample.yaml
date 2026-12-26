@@ -7,6 +7,8 @@
 #   3) make up   （读 gateway.yaml 唯一源部署；手编后重部署生效）
 # 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓；
 #       恢复=从备份仓拉回放回本目录原位（solutions/gateway/gateway.yaml）。
+# 注意：gw-yaml-to-vars.py 不剥离行内注释（`#` 后内容并入值）——注释一律写在
+#       键的上一行，值行不加行内注释（需求方 2026-12-26 批准清理）。
 # =====================================================================
 
 # ── 镜像 ──
@@ -30,22 +32,35 @@ pgid: auto
 
 # ── 组件开关（收敛 v2：仅组网件 env 驱动；服务路由=标签动态发现）──
 components:
-  tailscale: false      # 默认：false（authkey 经 token_get 零明文引用）
-  easytier: false       # 默认：false
-  cloudflared: false    # 默认：false（token 经 token_get:CF_KEY）
-  vpn: none             # 默认：none（关）；可取值：none | exit-node | upstream
+  # tailscale 默认 false（authkey 经 token_get 零明文引用）
+  tailscale: false
+  # easytier 默认 false
+  easytier: false
+  # cloudflared 默认 false（token 经 token_get:CF_KEY）
+  cloudflared: false
+  # vpn 默认 none（关）；可取值 none | exit-node | upstream
+  vpn: none
 
 # ── 挂载与质检 ──
-sock_ro: true          # 默认：true（docker.sock 只读挂载/动态发现通道）
-selfcheck_port: 9998   # 默认：9998（网关 /selfcheck/* 反代目标）
+# docker.sock 只读挂载（动态发现通道）
+# 默认：true
+sock_ro: true
+# 网关 /selfcheck/* 反代目标
+# 默认：9998
+selfcheck_port: 9998
 
 # ── 证书路径（容器内路径）──
 # 部署侧 certgen 产物 <部署根>/gateway/certs/ 经 ro 挂载至容器内路径
 tls_cert: /etc/gateway/certs/gateway.crt
+# 与 tls_cert 成对
 tls_key: /etc/gateway/certs/gateway.key
 
 # ── 网络 ──
-network: ai-infra-net  # 默认：ai-infra-net（动态发现依赖同网容器名解析）
+# 动态发现依赖同网容器名解析
+# 默认：ai-infra-net
+network: ai-infra-net
 
 # ── 域名 ──
-site_domain: gateway.lan  # 默认：ai-infra.lan；可取值：LAN 可解析域名
+# LAN 可解析域名
+# 默认：ai-infra.lan
+site_domain: ai-infra.lan
