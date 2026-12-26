@@ -86,11 +86,6 @@ artifacts:
     # magpie 暂未纳入组件清单，升级登记按 probe 回写流程）。asset 选型=CLI 无头件（lead 2026-12-24 拍板：
     # 服务容器零 GUI 依赖；GUI 件需 webkit2gtk 221 包，W9 实测确需 GUI 时 ARG MAGPIE_ASSET 一行切换）
     software: {magpie: "v0.1.7425（ARG MAGPIE_VERSION；probe 最新稳定 2026-12-24 实测；B2 落档值 v0.1.7220，钉版改 ARG）", asset: "magpie-cli-linux-amd64", install: github-release-binary, sha256: "afee8f8f533c9a38bb0e61f35cfb004ec56f66667402c8707857a20e16c5cebd", user: 10002, volume: /data（升级换镜像不换卷；volume-init 首启播种）}
-  - name: deploy-kit
-    from: base                  # D19：base + docker CLI（官方 apt 仓）
-    def: docker/Dockerfile.deploy-kit
-    software: {docker_cli: "官方 apt 仓（26.04 ubuntu 仓无 docker-ce-cli 实测；登记于 bases.alternatives）", compose_v2: ubuntu 仓}
-    ports: {note: 交互式无端口}
 
 # ── mirror ×18（stub Dockerfile FROM+LABEL；nightly 02:20 UTC；只放仓不开发使用侧 D10/D31）──
 mirrors:
@@ -124,7 +119,7 @@ prune:
 
 # visibility 按消费角色（v2.1.0 §7.5；撤销 public blanket）
 visibility:
-  artifacts_public: [gateway, mcp-gw, deploy-kit, devbox-ssh, devbox-ssh-plus, devbox-dsh]
+  artifacts_public: [gateway, mcp-gw, devbox-ssh, devbox-ssh-plus, devbox-dsh]
   candidates_private_pending_w9: [magpie-gw, magpie]
   layers_private: all-13
   mirrors_private_release_when_consumed: all-18
