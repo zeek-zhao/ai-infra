@@ -499,8 +499,14 @@ def deploy_suite_run(argv):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
+    # mcp-gw 站点凭证传导（需求方 2026-12-27 拍板：services 配置→容器 env→各站进程
+    # 消费——github 双键/jenkins/gerrit/atlassian 全键；answers 在场才 -e）
     for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "GATEWAY_TAILSCALE",
-                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED"):
+                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED", "GITHUB_MCP_TOKEN",
+                    "GITHUB_PERSONAL_ACCESS_TOKEN", "JENKINS_URL", "JENKINS_USERNAME",
+                    "JENKINS_API_TOKEN", "GERRIT_URL", "GERRIT_USERNAME",
+                    "GERRIT_HTTP_PASSWORD", "CONFLUENCE_URL", "CONFLUENCE_PERSONAL_TOKEN",
+                    "JIRA_URL", "JIRA_PERSONAL_TOKEN"):
         val = declkv.get(env_key) or answers.get(env_key)
         if val:
             run_args += ["-e", f"{env_key}={val}"]
