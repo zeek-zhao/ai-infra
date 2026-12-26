@@ -67,6 +67,7 @@ up:
 	@if [ "$$($(BACKEND_GET) endpoint)" != "" ] && [ "$$($(BACKEND_GET) model)" != "" ]; then \
 		E=$$($(BACKEND_GET) endpoint); M=$$($(BACKEND_GET) model); K=$$($(BACKEND_GET) api_key); \
 		E=$${E%/chat/completions}; \
+		docker exec $(NAME) magpie provider rm $(PROVIDER_ID) >/dev/null 2>&1 || true; \
 		docker exec -i -e MG_URL="$$E" -e MG_MODEL="$$M" $(NAME) \
 			sh -c 'exec magpie provider add $(PROVIDER_ID) url="$$MG_URL" key=- models="$$MG_MODEL"' >/dev/null && \
 		printf '%s' "$$K" | docker exec -i $(NAME) magpie provider key $(PROVIDER_ID) - >/dev/null || { \
@@ -75,7 +76,7 @@ up:
 	else \
 		echo "backend_api 未配全——裸网关启动（/v1/models 为空目录；测试用例②自配临时 provider）"; \
 	fi
-	@echo "magpie-gw 已部署（容器 $(NAME)；宿主零端口映射，出口经 gateway 反代）"
+	@echo "magpie-gw 已部署（容器 $(NAME)；宿主映射见 docker port $(NAME)，默认零暴露经 gateway 反代）"
 
 down:
 	@docker rm -f $(NAME) >/dev/null 2>&1 || true

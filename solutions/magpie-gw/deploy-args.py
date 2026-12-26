@@ -30,6 +30,54 @@ def load(path: str) -> dict:
         fail(f"YAML 语法错误: {e}")
 
 
+def _hostport(x) -> bool:
+    """合法宿主端口：int 或纯数字串"""
+    return isinstance(x, int) or (isinstance(x, str) and x.isdigit())
+
+
+def norm_ports(ports):
+    """ports 配置 → docker -p 参数列表（Makefile/自检共用唯一实现）。
+
+    兼容形态（D29 默认零暴露：空 None/{}/[] → 不带 -p）：
+    1. 字典（唯一推荐写法）{容器端口: 宿主绑定}——键=magpie 容器内端口（3425=gateway API /
+       3430=web 面板），宿主绑定三形态：
+       a) 3425（int 或数字串）      → -p 3425:3425（宿主全部网卡）
+       b) "127.0.0.1:3425"（ip:宿主端口）→ -p 127.0.0.1:3425:3425（仅回环，推荐）
+       c) 完整 docker -p 右值（含宿主端口+容器端口两段/三段）原样透传
+    2. 列表（块级/内联）：每项=完整 docker -p 右值字符串，如 ["3425:3425"]
+    """
+    if not ports:
+        return []
+    out = []
+    if isinstance(ports, dict):
+        for k, v in ports.items():
+            cp = str(k)
+            if not cp.isdigit():
+                fail(f"ports 键必须是容器端口数字（magpie: 3425=gateway API / 3430=web 面板），得到 {k!r}")
+            if _hostport(v):
+                out += ["-p", f"{v}:{cp}"]
+            elif isinstance(v, str) and v.count(":") == 1:
+                left, right = v.split(":")
+                if left.replace(".", "").isdigit() and "." in left:
+                    out += ["-p", f"{v}:{cp}"]          # ip:宿主端口 → 补容器端口段
+                elif left.isdigit() and right.isdigit():
+                    out += ["-p", v]                     # 宿主端口:容器端口 原样
+                else:
+                    fail(f"ports[{k}]={v!r} 不是合法宿主绑定：应为 宿主端口数字 / ip:宿主端口 / 宿主端口:容器端口")
+            elif isinstance(v, str) and 2 <= v.count(":") <= 3:
+                out += ["-p", v]                          # 完整 docker -p 右值（ip:宿主:容器[:proto]）
+            else:
+                fail(f"ports[{k}]={v!r} 不是合法宿主绑定：应为 宿主端口数字 / ip:宿主端口 / docker -p 右值")
+    elif isinstance(ports, list):
+        for v in ports:
+            if not isinstance(v, str) or ":" not in v:
+                fail(f"ports 列表项 {v!r} 必须为完整 docker -p 右值字符串（如 \"3425:3425\"）")
+            out += ["-p", v]
+    else:
+        fail("ports 必须为 {}（默认零暴露）/ 字典（唯一推荐写法）/ 列表（docker -p 右值）")
+    return out
+
+
 def main() -> None:
     argv = sys.argv[1:]
     check = "--check" in argv
@@ -52,11 +100,6 @@ def main() -> None:
 
     # ── 预检（up 前与 check 目标共用）──
     ports = d.get("ports") or {}
-    if not isinstance(ports, dict):
-        fail("ports 必须为映射（容器端口 → docker -p 值）或空 {}")
-    for k, v in ports.items():
-        if not isinstance(v, str) or v.count(":") < 1:
-            fail(f"ports[{k}]={v!r} 不是合法 docker -p 值")
     backend = d.get("backend_api") or {}
     if not isinstance(backend, dict):
         fail("backend_api 必须为映射（endpoint/api_key/model）")
@@ -68,6 +111,7 @@ def main() -> None:
         fail(f"backend_api 三项须全填或全空，当前仅填: {','.join(filled)}")
     tls = d.get("tls") or {}
     tls_on = bool(tls.get("enabled"))
+    port_args = norm_ports(ports)
     if tls_on and not check:
         certs_dir = opts.get("certs", "")
         crt = os.path.join(certs_dir, "magpie-gw.crt")
@@ -78,7 +122,7 @@ def main() -> None:
         image = d.get("image") or opts.get("image", "")
         if not image:
             fail("image 未配置")
-        print(f"预检通过: {cfg_path}（ports={len(ports)} 映射, backend_api={'全填' if len(filled) == 3 else '空占位'}, tls={'开' if tls_on else '关'}）")
+        print(f"预检通过: {cfg_path}（ports={len(port_args)//2} 映射, backend_api={'全填' if len(filled) == 3 else '空占位'}, tls={'开' if tls_on else '关'}）")
         return
 
     # ── docker run 参数拼装 ──
@@ -94,8 +138,8 @@ def main() -> None:
         args += ["-v", f"{certs_dir}:/run/magpie-tls:ro"]
         args += ["-e", f"MAGPIE_TLS_CERT={d['tls'].get('cert') or '/run/magpie-tls/magpie-gw.crt'}"]
         args += ["-e", f"MAGPIE_TLS_KEY={d['tls'].get('key') or '/run/magpie-tls/magpie-gw.key'}"]
-    for _k, v in ports.items():
-        args += ["-p", str(v)]
+    for a in port_args:
+        args += [a]
 
     image = d.get("image") or opts.get("image")
     if not image:
