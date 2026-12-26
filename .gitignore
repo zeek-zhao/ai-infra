@@ -36,3 +36,16 @@ gw-runtime-www/
 .venv/
 crane/
 fixtures/_generated/
+
+solutions/backups/
+
+solutions/gateway/gateway.yaml
+solutions/gateway/certs/
+
+# 运行时部署产物与验收证书（不入库）
+solutions/backups/
+solutions/gateway/gateway.yaml
+solutions/gateway/certs/
+solutions/gateway/gateway/
+gw-runtime-certs/
+gw-runtime-www/

@@ -1,0 +1,5 @@
+id=ROLLBACK
+name=回滚
+status=PASS
+detail=容器已停 + 快照已恢复
+fix=

@@ -1,0 +1,5 @@
+id=RND
+name=声明渲染
+status=PASS
+detail=幂等复验通过
+fix=

@@ -1,0 +1,5 @@
+- Gateway:
+    - Homepage:
+        icon: homepage.png
+        href: http://home.gateway.lan:3000
+        description: gateway 导航首页（端口真源 config/ports.yaml：3000）

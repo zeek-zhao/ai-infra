@@ -6,17 +6,15 @@
 # 前置：docker 已登录 ghcr；ai-infra-net 网络可自动创建
 
 SOLUTION      := gateway
-DEPLOY_ROOT   ?= $(CURDIR)
+DEPLOY_ROOT   ?= $(CURDIR)/..
 SOL_DIR       := $(DEPLOY_ROOT)/$(SOLUTION)
 RENDER        := $(SOL_DIR)/render/Caddyfile
 CERTS         := $(SOL_DIR)/certs
-CONFIG_YAML   := $(GATEWAY_YAML)
+CONFIG_YAML   ?= $(CURDIR)/gateway.yaml
 
 IMAGE         ?= ghcr.io/zeek-zhao/ai-infra/gateway:stable
 PORT          ?= 8000
 VPN_PORT      ?= 9999
-PUID          ?= $$(id -u)
-PGID          ?= $$(id -g)
 SOCK_RO       ?= true
 SELFCHECK_PORT?= 9998
 SITE_DOMAIN   ?= ai-infra.lan
@@ -24,7 +22,7 @@ NETWORK       ?= ai-infra-net
 GATEWAY_TAILSCALE ?= false
 GATEWAY_EASYTIER  ?= false
 GATEWAY_CLOUDFLARED?= false
-GATEWAY_VPN   ?=
+GATEWAY_VPN   ?= none
 
 .PHONY: up down logs certs check reload config help
 
@@ -38,28 +36,37 @@ help:
 	@echo "  make reload  - route-sync 触发重渲染+热加载"
 	@echo "  make config  - 生成/显示 config.yaml"
 
-config: $(CONFIG_YAML)
-
-$(CONFIG_YAML):
-	@mkdir -p $(SOL_DIR)
-	@printf '%s\n' \
-		"SOLUTION: $(SOLUTION)" \
-		"CONTAINER_NAME: $(SOLUTION)" \
-		"IMAGE_REF: $(IMAGE)" \
-		"PORT: $(PORT)" \
-		"VPN_PORT: $(VPN_PORT)" \
-		"PUID: $(shell id -u)" \
-		"PGID: $(shell id -g)" \
-		"SOCK_RO: $(SOCK_RO)" \
-		"SELFCHECK_PORT: $(SELFCHECK_PORT)" \
-		"SITE_DOMAIN: $(SITE_DOMAIN)" \
-		"NETWORK: $(NETWORK)" \
-		"GW_HTTPS_PORT: $(PORT)" \
-		"GATEWAY_TAILSCALE: $(GATEWAY_TAILSCALE)" \
-		"GATEWAY_EASYTIER: $(GATEWAY_EASYTIER)" \
-		"GATEWAY_CLOUDFLARED: $(GATEWAY_CLOUDFLARED)" \
-		"GATEWAY_VPN: $(GATEWAY_VPN)" 		"CADDYFILE: /etc/caddy/Caddyfile" 		"TLS_CERT: /etc/gateway/certs/gateway.crt" 		"TLS_KEY: /etc/gateway/certs/gateway.key" > $(CONFIG_YAML)
-	@echo "config.yaml 生成: $(CONFIG_YAML)（手编后 make up 重部署生效）"
+# config.yaml 唯一源生成（存在则不覆盖——手编保护；删除后重跑本目标重新生成）
+config:
+	@if [ -f "$(CONFIG_YAML)" ]; then \
+		echo "config.yaml 在位（手编保护，不覆盖）: $(CONFIG_YAML)"; \
+	else \
+		mkdir -p $(SOL_DIR); \
+		printf '%s\n' \
+			"SOLUTION: $(SOLUTION)" \
+			"CONTAINER_NAME: $(SOLUTION)" \
+			"IMAGE_REF: $(IMAGE)" \
+			"PORT: $(PORT)" \
+			"VPN_PORT: $(VPN_PORT)" \
+			"PUBLISHED: true" \
+			"PUID: $(shell id -u)" \
+			"PGID: $(shell id -g)" \
+			"SOCK_RO: $(SOCK_RO)" \
+			"SELFCHECK_PORT: $(SELFCHECK_PORT)" \
+			"SITE_DOMAIN: $(SITE_DOMAIN)" \
+			"NETWORK: $(NETWORK)" \
+			"GW_HTTPS_PORT: $(PORT)" \
+			"HOST_PORT_HTTPS: $(PORT)" \
+			"HOST_PORT_VPN: $(VPN_PORT)" \
+			"GATEWAY_TAILSCALE: $(GATEWAY_TAILSCALE)" \
+			"GATEWAY_EASYTIER: $(GATEWAY_EASYTIER)" \
+			"GATEWAY_CLOUDFLARED: $(GATEWAY_CLOUDFLARED)" \
+			"GATEWAY_VPN: $(GATEWAY_VPN)" \
+			"CADDYFILE: /etc/caddy/Caddyfile" \
+			"TLS_CERT: /etc/gateway/certs/gateway.crt" \
+			"TLS_KEY: /etc/gateway/certs/gateway.key" > $(CONFIG_YAML); \
+		echo "config.yaml 生成: $(CONFIG_YAML)"; \
+	fi
 
 certs:
 	@mkdir -p $(CERTS)
@@ -69,14 +76,15 @@ check: certs $(CONFIG_YAML)
 	@/bin/sh $(CURDIR)/../../common/deploy/cli.sh deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
-		--config $(CONFIG_YAML) \
-		--skip-preflight=false
+		--config $(CONFIG_YAML)
 
 up: certs $(CONFIG_YAML)
+	@mkdir -p $(SOL_DIR)
+	@cp $(CONFIG_YAML) $(SOL_DIR)/config.yaml
 	@/bin/sh $(CURDIR)/../../common/deploy/cli.sh deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
-		--config $(CONFIG_YAML)
+		--config $(SOL_DIR)/config.yaml
 	@echo "gateway 已部署（HTTPS:$(PORT)）"
 
 down:

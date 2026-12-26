@@ -1,0 +1,73 @@
+{
+	admin 127.0.0.1:2019
+}
+
+# 纯局域网基线（全关默认）：健康自述 + 统一质检中心 HTTP 反代
+:80 {
+	respond "ai-infra gateway"
+}
+
+# 统一质检中心（R-A）：/selfcheck/* 反代自检守护进程（容器内 127.0.0.1:9998）
+:80/selfcheck/* {
+	reverse_proxy 127.0.0.1:9998
+}
+
+# BEGIN homepage
+# 导航首页（config/ports.yaml 真源：gateway/homepage 3000）
+http://home.gateway.lan:80 {
+	reverse_proxy 127.0.0.1:3000
+}
+# END homepage
+
+# 统一质检卡片同站路由（homepage 卡片点击 → /selfcheck 报告页）
+http://home.gateway.lan:80/selfcheck/* {
+	reverse_proxy 127.0.0.1:9998
+}
+
+# G+D 组合：devbox 服务路由（G+D 同网容器名解析——deploy 编排 network 前置）
+http://home.gateway.lan:80/ttyd/* {
+	reverse_proxy devbox-ssh:7681
+}
+
+http://home.gateway.lan:80/files/* {
+	reverse_proxy devbox-ssh:8081
+}
+
+http://home.gateway.lan:80/files-sys/* {
+	reverse_proxy devbox-ssh:8082
+}
+
+
+# BEGIN https（R-C：8000 即 HTTPS——certgen 自签；端口参数化 GW_HTTPS_PORT 对齐 ports.yaml）
+# 服务路由=容器内标签动态发现（ai-infra.service.*）经 route-sync 拼装 import 段
+https://:8000 {
+	tls /etc/gateway/certs/gateway.crt /etc/gateway/certs/gateway.key
+	handle /selfcheck/* {
+		reverse_proxy 127.0.0.1:9998
+	}
+	import /etc/caddy/dynamic/*.caddy
+	handle {
+		respond "ai-infra gateway"
+	}
+}
+
+https://home.gateway.lan:8000 {
+	tls /etc/gateway/certs/gateway.crt /etc/gateway/certs/gateway.key
+	handle /ttyd/* {
+		reverse_proxy devbox-ssh:7681
+	}
+	handle /files/* {
+		reverse_proxy devbox-ssh:8081
+	}
+	handle /files-sys/* {
+		reverse_proxy devbox-ssh:8082
+	}
+	handle /selfcheck/* {
+		reverse_proxy 127.0.0.1:9998
+	}
+	handle {
+		reverse_proxy 127.0.0.1:3000
+	}
+}
+# END https
+

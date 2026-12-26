@@ -1,0 +1,5 @@
+id=SNAP
+name=pre-restore 快照
+status=PASS
+detail=/work/solutions/gateway/../backups/gateway/86aa74349b83/20261226-070317
+fix=

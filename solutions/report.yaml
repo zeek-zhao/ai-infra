@@ -1,0 +1,38 @@
+schema: report/v1
+kind: "deploy"
+trace: "preflight-20261226070316-44ff"
+target:
+  solution: "gateway"
+  host: "86aa74349b83"
+summary: {total: 6, pass: 5, fail: 1, skip: 0, verdict: FAILED}
+items:
+  - id: "PF"
+    name: "部署前预检"
+    status: PASS
+    detail: "preflight 全部 PASS"
+    fix: ""
+  - id: "RND"
+    name: "声明渲染"
+    status: PASS
+    detail: "幂等复验通过"
+    fix: ""
+  - id: "SNAP"
+    name: "pre-restore 快照"
+    status: PASS
+    detail: "/work/solutions/gateway/../backups/gateway/86aa74349b83/20261226-070317"
+    fix: ""
+  - id: "RUN"
+    name: "拉起容器"
+    status: PASS
+    detail: "gateway"
+    fix: ""
+  - id: "VERIFY"
+    name: "自检探针"
+    status: FAIL
+    detail: "探针失败: for i in $(seq 1 30); do curl -sk https://127.0.0.1:8000/ 2>/dev/null | grep -q gateway && exit 0; sleep 1; done; exit 1"
+    fix: "按探针输出修复后重试；回滚快照见报告 artifacts"
+  - id: "ROLLBACK"
+    name: "回滚"
+    status: PASS
+    detail: "容器已停 + 快照已恢复"
+    fix: ""

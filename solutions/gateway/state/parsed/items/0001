@@ -1,0 +1,5 @@
+id=PF
+name=部署前预检
+status=PASS
+detail=preflight 全部 PASS
+fix=

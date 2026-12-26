@@ -1,0 +1,5 @@
+id=VERIFY
+name=自检探针
+status=FAIL
+detail=探针失败: for i in $(seq 1 30); do curl -sk https://127.0.0.1:8000/ 2>/dev/null | grep -q gateway && exit 0; sleep 1; done; exit 1
+fix=按探针输出修复后重试；回滚快照见报告 artifacts
