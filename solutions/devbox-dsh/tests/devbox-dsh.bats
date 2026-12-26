@@ -1,0 +1,242 @@
+#!/usr/bin/env bats
+# solutions/devbox-dsh/tests/devbox-dsh.bats —— devbox-dsh 功能实证（14 测试块；
+# 用例编号 ①-⑫，其中 ⑫=DSH 三连测 a/b/c）
+#
+# 运行：make test（推荐——自动注入 devbox-dsh.yaml 变量）或
+#       DEVBOX_CONTAINER=devbox-dsh DEVBOX_DEV_USER=dev bats tests/devbox-dsh.bats
+#
+# 用例构成：①-⑪ 全量沿用 solutions/devbox-ssh/tests/devbox-ssh.bats（容器名/端口/服务集
+# 按 devbox-dsh 调整：SUPERVISOR_CONF=devbox-dsh.conf、③ 三服务→四服务）；⑫ DSH 三连测
+# 新增（安装/服务/插件）。⑦ 复用同款 ttyd-ws-probe.py WebSocket 实发命令探针。
+#
+# 只读口径：①-⑪ 与 devbox-ssh 同口径（临时 helper 容器 --rm 即弃，探针从容器网络内部
+# 发起，同时实证「容器间容器名互通」）；⑫c 为唯一变更性用例——在登录用户 HOME 卷内
+# 的 DSH profile 安装/升级一个官方插件（@deepseek-ai/dsh-skill-badge）并自证登记，
+# 卷数据随 HOME 卷持久、不外溢；⑫a/⑫b 只读。
+# 输出：bats TAP 编号 + 用例名（①…⑫ 编号+测什么）+ 结果（ok/not ok）。
+
+# ── 可注入变量（缺省=默认部署形态）────────────────────────────────
+CONTAINER="${DEVBOX_CONTAINER:-devbox-dsh}"
+DEV_USER="${DEVBOX_DEV_USER:-dev}"
+SSH_KEY="${DEVBOX_SSH_KEY:-}"
+USER_PASSWORD="${DEVBOX_USER_PASSWORD:-123}"
+FB_KIND="${DEVBOX_FB_KIND:-home}"
+EXPECTED_PORTS="${DEVBOX_PORTS:-}"
+DSH_PROFILE="${DEVBOX_DSH_PROFILE:-web}"
+DSH_WEB_PORT="${DEVBOX_DSH_WEB_PORT:-8080}"
+DSH_VERSION_EXPECTED="${DEVBOX_DSH_VERSION:-}"
+SUPERVISOR_CONF="/etc/supervisor/conf.d/devbox-dsh.conf"
+
+setup_file() {
+    docker inspect "$CONTAINER" >/dev/null 2>&1 \
+        || { echo "容器不存在: $CONTAINER（先 make up）" >&3; return 1; }
+    NET=$(docker inspect -f '{{range $k,$_ := .NetworkSettings.Networks}}{{$k}}
+{{end}}' "$CONTAINER" | head -1)
+    HELPER_IMAGE=$(docker inspect -f '{{.Config.Image}}' "$CONTAINER")
+    # 登录用户以容器运行态为准（dev_user 可配置），缺省 dev
+    DEV_USER=$(docker exec "$CONTAINER" printenv DEV_USER 2>/dev/null || echo "$DEV_USER")
+    DEV_HOME_C=$(docker exec "$CONTAINER" printenv DEV_HOME 2>/dev/null || echo "/home/$DEV_USER")
+    DSH_HOME_C=$(docker exec "$CONTAINER" printenv DSH_HOME 2>/dev/null || echo "$DEV_HOME_C/.dsh")
+    export NET HELPER_IMAGE DEV_USER DEV_HOME_C DSH_HOME_C
+}
+
+# helper_ssh '远程命令' —— 同网临时容器走 SSH 公钥登录（容器名直达，零暴露依赖）
+helper_ssh() {
+    local cmd="$1"
+    docker run --rm --network "$NET" \
+        -v "$(realpath "$SSH_KEY"):/id_ed25519:ro" \
+        --entrypoint /usr/bin/ssh "$HELPER_IMAGE" \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=10 \
+        -i /id_ed25519 "$DEV_USER@$CONTAINER" "$cmd"
+}
+
+# helper_curl <curl 参数...> —— 同网临时容器 curl（容器名直达）
+helper_curl() {
+    docker run --rm --network "$NET" \
+        --entrypoint /usr/bin/curl "$HELPER_IMAGE" "$@"
+}
+
+@test "① 容器常驻: docker ps Up 状态" {
+    run docker inspect -f '{{.State.Status}}' "$CONTAINER"
+    [ "$status" -eq 0 ]
+    [ "$output" = "running" ]
+    run docker ps --filter "name=^/${CONTAINER}$" --format '{{.Status}}'
+    [ "$status" -eq 0 ]
+    [[ "$output" == Up* ]]
+    echo "  容器 $CONTAINER 状态: $output" >&3
+}
+
+@test "② UID/GID 与宿主一致: 容器 $DEV_USER 对比宿主 id -u/-g" {
+    host_uid=$(id -u)
+    host_gid=$(id -g)
+    run docker exec "$CONTAINER" id -u "$DEV_USER"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$host_uid" ]
+    run docker exec "$CONTAINER" id -g "$DEV_USER"
+    [ "$status" -eq 0 ]
+    [ "$output" = "$host_gid" ]
+    echo "  宿主 $host_uid:$host_gid == 容器 $DEV_USER $output（uid 行已比对）" >&3
+}
+
+@test "③ 四服务状态: supervisorctl sshd/ttyd/filebrowser/dsh 全 RUNNING" {
+    run docker exec "$CONTAINER" supervisorctl -c "$SUPERVISOR_CONF" status
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    for svc in sshd ttyd filebrowser dsh; do
+        echo "$output" | grep -qE "^${svc}[[:space:]]+RUNNING"
+    done
+}
+
+@test "④ SSH 真实登录+执行: whoami && id -u && echo ok" {
+    [ -f "$SSH_KEY" ] || skip "部署密钥不存在（make certs 生成后重试）"
+    run helper_ssh 'whoami && id -u && echo ok'
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    [[ "$output" == *"$DEV_USER"* ]]      # whoami → 登录用户名
+    [[ "$output" == *"$(id -u)"* ]]       # id -u → 宿主 uid（归一实证）
+    [[ "$output" == *ok* ]]               # echo ok → 命令执行回路
+}
+
+@test "⑤ omz 实际加载: zsh -ic \$ZSH_VERSION 输出版本" {
+    run helper_ssh 'zsh -ic "echo \$ZSH_VERSION"'
+    [ "$status" -eq 0 ]
+    echo "  $output" >&3
+    [[ "$output" =~ [0-9]+\.[0-9]+(\.[0-9]+)? ]]   # 如 zsh 5.9 → 5.9
+}
+
+@test "⑥ vim/LazyVim 功能: vim 版本 + ~/lazyvim starter 完整" {
+    run helper_ssh 'vim --version | head -1 && ls ~/lazyvim'
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    [[ "$output" == *"VIM - Vi IMproved"* ]]   # vim 可用（镜像悬空链接已被 entrypoint 修复）
+    [[ "$output" == *init.lua* ]]              # starter 补全（init.lua 等）
+    [[ "$output" == *lua* ]]                   # skel 携入 lua/config
+}
+
+@test "⑦ ttyd WebSocket 功能实发命令回显（终端可操作——非仅页面 200）" {
+    # ttyd 1.7.x 默认只读终端（--help: readonly by default），未加 --writable 时输入被
+    # 服务端静默丢弃=「网页无法操作」根因；本探针按页面 JS 同款协议实发命令断言回显。
+    probe="$(dirname "$BATS_TEST_FILENAME")/ttyd-ws-probe.py"
+    [ -f "$probe" ] || skip "探针缺失: $probe"
+    run docker run --rm --network "$NET" \
+        -v "$(realpath "$probe"):/probe.py:ro" \
+        --entrypoint /usr/bin/python3 "$HELPER_IMAGE" /probe.py "$CONTAINER" 7681
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+}
+
+@test "⑧ FileBrowser API 只读: login+resources 与挂载根一致（挂载根=$FB_KIND）" {
+    fb_script='tok=$(curl -s -X POST -H "Content-Type: application/json" -d "{\"username\":\"\",\"password\":\"\"}" "http://'"$CONTAINER"':8081/api/login")
+[ -n "$tok" ] || { echo "FB login failed"; exit 3; }
+curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
+    run docker run --rm --network "$NET" \
+        --entrypoint /bin/sh "$HELPER_IMAGE" -c "$fb_script"
+    [ "$status" -eq 0 ]
+    echo "$output" | head -c 200 | sed 's/^/  /' >&3
+    echo "  …" >&3
+    [[ "$output" == *'"items":'* ]]            # /api/resources 返回根目录清单
+    case "$FB_KIND" in
+        home) [[ "$output" == *'"name":"lazyvim"'* ]] ;;   # home 根 → 模板 starter 目录在列
+        work) [[ "$output" == *'"name":"Makefile"'* ]] ;;  # work 根（缺省=方案目录）→ Makefile 在列
+        *) : ;;                                          # 自定义容器绝对路径 → 仅断言清单有效
+    esac
+}
+
+@test "⑨ /home 权限可写: ssh touch+rm 可创建可删除" {
+    run helper_ssh 'touch ~/.devbox-rw-probe && rm ~/.devbox-rw-probe && echo rw-ok'
+    [ "$status" -eq 0 ]
+    echo "  $output" >&3
+    [[ "$output" == *rw-ok* ]]
+}
+
+@test "⑩ 端口默认零暴露: docker port 与 ports 配置一致" {
+    run docker port "$CONTAINER"
+    [ "$status" -eq 0 ]
+    if [ -z "$EXPECTED_PORTS" ]; then
+        [ -z "$output" ]    # ports 空 → 断言零映射（默认形态）
+        echo "  断言: ports 配置空 → docker port 输出空（零暴露；DSH Web 亦然，经 gateway 反代）" >&3
+    else
+        n_expected=$(echo "$EXPECTED_PORTS" | wc -w)
+        n_actual=$(echo "$output" | grep -c -- '->' || true)
+        [ "$n_actual" -eq "$n_expected" ]
+        for pair in $EXPECTED_PORTS; do
+            hp="${pair%%:*}"
+            cp="${pair##*:}"
+            echo "$output" | grep -q "${cp}/tcp -> .*:${hp}"
+        done
+        echo "  断言: ports 配置 $EXPECTED_PORTS → 映射全部生效（n=$n_actual）" >&3
+    fi
+}
+
+@test "⑪ SSH 密码登录: sshpass -p \$DEVBOX_USER_PASSWORD（user_password 配置生效）" {
+    run docker run --rm --network "$NET" \
+        --entrypoint /usr/bin/sshpass "$HELPER_IMAGE" \
+        -p "$USER_PASSWORD" /usr/bin/ssh \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=10 \
+        -o LogLevel=ERROR \
+        -o PreferredAuthentications=password \
+        -o PubkeyAuthentication=no \
+        "$DEV_USER@$CONTAINER" 'whoami'
+    [ "$status" -eq 0 ]
+    echo "  sshpass 密码登录 whoami → $output" >&3
+    [ "$output" = "$DEV_USER" ]
+}
+
+# ── ⑫ DSH 三连测（devbox-dsh 新增）─────────────────────────────────
+
+@test "⑫a DSH 安装在位: npm ls -g 全局 + dsh --version 版本输出" {
+    run docker exec "$CONTAINER" sh -c 'command -v dsh && npm ls -g --depth=0 2>/dev/null | grep "@deepseek-ai/dsh" && dsh --version'
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    dsh_v=$(echo "$output" | tail -1)
+    [[ "$dsh_v" =~ ^0\.[0-9]+\.[0-9]+ ]]     # 版本号形态（npm registry 0.x.y 序列）
+    if [ -n "$DSH_VERSION_EXPECTED" ]; then
+        [ "$dsh_v" = "$DSH_VERSION_EXPECTED" ]   # YAML dsh.version 口径比对（已填时）
+        echo "  断言: 版本=$dsh_v 与 YAML dsh.version 口径一致" >&3
+    else
+        echo "  版本: $dsh_v（YAML dsh.version 未填，仅断言在位）" >&3
+    fi
+}
+
+@test "⑫b DSH 服务在位: supervisor dsh RUNNING + 网页探活+页面特征（容器内 $DSH_WEB_PORT）" {
+    run docker exec "$CONTAINER" supervisorctl -c "$SUPERVISOR_CONF" status
+    [ "$status" -eq 0 ]
+    echo "$output" | grep -qE "^dsh[[:space:]]+RUNNING"
+    # dsh web 仅收具体接口地址（wildcard 拒收）——curl 走运行态容器主接口 IP
+    ip=$(docker exec "$CONTAINER" hostname -i | awk '{print $1}' | head -1)
+    [ -n "$ip" ]
+    run docker exec "$CONTAINER" sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://$ip:$DSH_WEB_PORT/'"
+    [ "$status" -eq 0 ]
+    echo "  HTTP=$output（401=信任门页【无 token 实测形态】/200=已进入）" >&3
+    [ "$output" = "401" ] || [ "$output" = "200" ]
+    run docker exec "$CONTAINER" sh -c "curl -s --max-time 10 'http://$ip:$DSH_WEB_PORT/' | grep -o '<title>[^<]*</title>'"
+    [ "$status" -eq 0 ]
+    echo "  页面特征: $output" >&3
+    [[ "$output" == *"Connect to this Host"* ]]   # DSH web 信任门页标题（2026-12-27 实测）
+}
+
+@test "⑫c DSH 插件装上+更上: dsh plugin add 官方插件 rc.4→rc.5（profile 登记实证；本套件唯一变更性用例）" {
+    # 依赖 npm registry 可达；写态=self HOME 卷内 $DSH_HOME/profiles/$DSH_PROFILE（持久卷自愈，
+    # 重跑幂等：allow-version 重复放行幂等，add 同版/换版均收敛）
+    dsh_v=$(docker exec "$CONTAINER" dsh --version)
+    [ -n "$dsh_v" ]
+    pkg_json="$DSH_HOME_C/profiles/$DSH_PROFILE/package.json"
+    # 装上：旧一版（0.3.0-rc.4 对 dsh $dsh_v 属跨版——按 dsh 自身引导的 allow-version 门放行）
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "dsh plugin --profile $DSH_PROFILE allow-version @deepseek-ai/dsh-skill-badge@0.3.0-rc.4 --dsh-version $dsh_v --accept-risk >/dev/null 2>&1; dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.4 >/dev/null 2>&1; grep -o '\"@deepseek-ai/dsh-skill-badge\": \"[^\"]*\"' '$pkg_json'"
+    [ "$status" -eq 0 ]
+    echo "  装上: $output" >&3
+    [[ "$output" == *'"0.3.0-rc.4"'* ]]
+    # 更上：add 换版至与运行版同线的 0.3.0-rc.5（update --latest 受 profile pnpm peers
+    # 检查限此形态未收敛——2026-12-27 实测，见交付报告），再 why 断言登记可见
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.5 >/dev/null 2>&1; grep -o '\"@deepseek-ai/dsh-skill-badge\": \"[^\"]*\"' '$pkg_json'; dsh plugin --profile $DSH_PROFILE why @deepseek-ai/dsh-skill-badge 2>&1 | head -2"
+    [ "$status" -eq 0 ]
+    echo "  更上: $output" >&3
+    [[ "$output" == *'"0.3.0-rc.5"'* ]]
+    [[ "$output" == *"dsh-skill-badge@0.3.0-rc.5"* ]]   # why → profile 依赖登记可见（功能可用）
+}
