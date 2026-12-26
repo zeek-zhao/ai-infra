@@ -1,0 +1,58 @@
+#!/bin/sh
+# docker/mcp-gw/entrypoint.sh —— mcp-gw 容器入口（PUID/PGID 归一 → gosu 降权执行）
+# 模式继承：docker/devbox-base/entrypoint.sh 继承式归一（目标 UID 在位→usermod 改名保数据；
+# 空闲→useradd 新建）。差异点：降权用数值 uid:gid（消改名失败残留旧身份语义——
+# name 形态依赖 usermod 全成功，数值形态 identity 权威）。
+# 契约：PUID/PGID env；缺省 1000（与基底 ENV 一致）；auto=宿主探测在部署侧
+# （solutions/mcp-gw/Makefile M2 变量区 make 时解析）——entrypoint 只做非数值兜底。
+set -eu
+
+PUID="${PUID:-1000}"
+PGID="${PGID:-1000}"
+# 防御：auto/非数值 → 缺省 1000（基底默认；容器内 id -u 恒为 0 无宿主探测意义）
+case "$PUID" in ''|*[!0-9]*) PUID=1000 ;; esac
+case "$PGID" in ''|*[!0-9]*) PGID=1000 ;; esac
+echo "[entrypoint] start PUID=$PUID PGID=$PGID CMD=$*"
+
+# 显式 root 语义（PUID=0）：跳过归一直跑（防 usermod 改名 root 的灾难路径）
+if [ "$PUID" = "0" ]; then
+  echo "[entrypoint] PUID=0 root 直跑（显式 root 语义）"
+  if [ "$#" -eq 0 ]; then
+    set -- /usr/local/bin/supergateway --stdio github-mcp-server stdio --port 8888 \
+      --outputTransport sse --baseUrl http://localhost:8888
+  fi
+  exec "$@"
+fi
+
+RUN_USER=mcp
+
+# 继承式归一（devbox-base 同款幂等形态）：UID 在位→改名 mcp 语义；空闲→新建
+if getent passwd "$PUID" >/dev/null 2>&1; then
+  existing=$(getent passwd "$PUID" | cut -d: -f1)
+  if [ "$existing" != "$RUN_USER" ]; then
+    groupadd -g "$PGID" "$RUN_USER" 2>/dev/null || true
+    usermod -l "$RUN_USER" -d "/home/$RUN_USER" -m "$existing" 2>/dev/null || \
+      usermod -l "$RUN_USER" -d "/home/$RUN_USER" "$existing" 2>/dev/null || true
+  fi
+else
+  groupadd -g "$PGID" "$RUN_USER" 2>/dev/null || true
+  useradd -m -u "$PUID" -g "$PGID" -s /bin/sh "$RUN_USER" 2>/dev/null || \
+    useradd -m -u "$PUID" -g "$PGID" "$RUN_USER"
+fi
+groupmod -g "$PGID" "$RUN_USER" 2>/dev/null || true
+usermod -u "$PUID" -g "$PGID" "$RUN_USER" 2>/dev/null || true
+
+# HOME/数据卷属主同步（幂等：属主已对齐则 no-op；失败兜底开放权限保可用——
+# /data 为运行时数据目录，bind 语义见 solutions/mcp-gw/mcp-gw.sample.yaml data_dir 项）
+mkdir -p "/home/$RUN_USER" /data
+chown -R "$PUID:$PGID" "/home/$RUN_USER" /data 2>/dev/null || \
+  chmod -R a+rwX "/home/$RUN_USER" /data 2>/dev/null || true
+export HOME="/home/$RUN_USER"
+echo "[entrypoint] normalized: $(id "$RUN_USER" 2>/dev/null | head -c 60)"
+
+# 全部进程以宿主用户运行（无 CMD 形态防御=缺省 supergateway sse，与 Dockerfile CMD 同源）
+if [ "$#" -eq 0 ]; then
+  set -- /usr/local/bin/supergateway --stdio github-mcp-server stdio --port 8888 \
+    --outputTransport sse --baseUrl http://localhost:8888
+fi
+exec gosu "$PUID:$PGID" "$@"
