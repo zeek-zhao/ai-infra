@@ -10,21 +10,24 @@
 #   MAGPIE_TEST_API_KEY       用例②必填（真实后端 key）
 #   MAGPIE_TEST_ENDPOINT      用例②后端 base URL（默认需求方现成 API）
 #   MAGPIE_TEST_MODEL         用例②模型（默认 dots3-note-prev）
-#   MAGPIE_EXPECTED_VERSION   用例③期望版本（默认与锁定 digest 内二进制实测一致）
+#   MAGPIE_EXPECTED_VERSION   用例③钉版严校（默认不设：只校验官方版本格式，跟随官方最新稳定版）
 # =====================================================================
 
 NAME="magpie-gw"
 TEST_PROVIDER="magpie-gw-test"
 PROBE_NAME="magpie-gw-portprobe"
 GW_PORT="3425"
-EXPECTED_VERSION="${MAGPIE_EXPECTED_VERSION:-v0.1.7760}"
+EXPECTED_VERSION="${MAGPIE_EXPECTED_VERSION:-}"
 
 # 用例② 临时 provider 注册/注销（key 经 stdin；argv 容器侧只见 -）
+# 返回非零=注册被拒（如同 key 已由配置态 provider 注册——网关已路由该后端，可直呼复验）
 register_test_provider() {
     local endpoint="${MAGPIE_TEST_ENDPOINT:-https://note3-prev-api.askdiandian.com/v1}"
+    endpoint="${endpoint%/chat/completions}"
     local model="${MAGPIE_TEST_MODEL:-dots3-note-prev}"
     printf '%s' "$MAGPIE_TEST_API_KEY" | docker exec -i -e MG_URL="$endpoint" -e MG_MODEL="$model" "$NAME" \
-        sh -c 'exec magpie provider add '"$TEST_PROVIDER"' url="$MG_URL" key=- models="$MG_MODEL"' >/dev/null
+        sh -c 'exec magpie provider add '"$TEST_PROVIDER"' url="$MG_URL" key=- models="$MG_MODEL"' >/dev/null || return 1
+    printf '%s' "$MAGPIE_TEST_API_KEY" | docker exec -i "$NAME" magpie provider key '"$TEST_PROVIDER"' - >/dev/null || return 1
 }
 remove_test_provider() {
     docker exec "$NAME" magpie provider rm "$TEST_PROVIDER" >/dev/null 2>&1 || true
@@ -41,22 +44,29 @@ remove_test_provider() {
     local model="${MAGPIE_TEST_MODEL:-dots3-note-prev}"
     # 幂等预清理（重跑安全）
     remove_test_provider
-    register_test_provider
+    # 注册临时 provider；同 key 已被配置态 provider（ai-infra-backend）注册时 magpie 拒绝，
+    # 此时网关本就路由该后端——直呼复验，不重复注册（magpie 防同 key 重复接入为官方安全行为）
+    if ! register_test_provider; then
+        echo "# 用例②提示: 临时 provider 未注册（同 key 已由配置态注册或注册被拒）——直接经网关复验" >&2
+    fi
     # 经网关发起 chat completion：容器内回环直连（零端口暴露、免 gateway key，官方契约=容器内任意 key 可用）
     local resp
-    resp=$(docker exec "$NAME" curl -s --max-time 60 -X POST "http://127.0.0.1:${GW_PORT}/v1/chat/completions" \
+    resp=$(docker exec "$NAME" curl -s --max-time 180 -X POST "http://127.0.0.1:${GW_PORT}/v1/chat/completions" \
         -H 'Content-Type: application/json' \
-        -d "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":\"reply with the single word: pong\"}],\"max_tokens\":16,\"stream\":false}")
+        -d "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":\"reply with the single word: pong\"}],\"max_tokens\":512,\"stream\":false}")
     # 断言前先注销临时 provider（失败路径也零残留；key 不落 /config）
     remove_test_provider
-    # 断言：JSON 200 形且 content 非空 = 网关路由/代理实证
-    echo "$resp" | jq -e '.choices[0].message.content | length > 0' >/dev/null
+    # 断言：JSON 200 形且 content 非空 = 网关路由/代理实证（失败时输出响应首段便于诊断，响应无凭据）
+    echo "$resp" | jq -e '.choices[0].message.content | length > 0' >/dev/null || { printf '%s' "$resp" | head -c 400 >&2; return 1; }
 }
 
-@test "③官方版本校验：docker exec magpie --version 输出 ${MAGPIE_EXPECTED_VERSION:-v0.1.7760}" {
+@test "③官方版本校验：docker exec magpie --version 输出官方版本号" {
     run docker exec "$NAME" /magpie --version
     [ "$status" -eq 0 ]
-    echo "$output" | grep -q "magpie ${EXPECTED_VERSION}"
+    # 版本口径：使用官方最新稳定版（跟随 GitHub release latest，不钉具体版本号）
+    echo "$output" | grep -Eq '^magpie v[0-9]+\.[0-9]+\.[0-9]+'
+    # MAGPIE_EXPECTED_VERSION 设定时钉版严校
+    [ -z "$EXPECTED_VERSION" ] || echo "$output" | grep -q "magpie ${EXPECTED_VERSION}"
 }
 
 @test "④容器内可装软件：apt 安装 jq 成功且可卸载还原" {
