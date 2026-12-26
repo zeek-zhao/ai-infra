@@ -1,0 +1,173 @@
+# Makefile —— devbox-ssh 一键启动（规范 docs/global/11-开发与构建规范.md M1-M5：
+# 包装既有已验收机制，零新封装）
+#
+# 用法：make config（或 cp devbox-ssh.sample.yaml devbox-ssh.yaml 按注释填写）→ make up
+# 配置唯一源：devbox-ssh.yaml（sample=最全配置项版本；正式版 gitignore 不入公开仓）
+# 值零硬编码：IMAGE/dev_user/PUID/PGID/ports/组网件开关/卷挂载全部经
+#   deploy/yaml-vars.sh 从 YAML 读取（PUID/PGID auto=宿主 id -u/id -g 动态探测）
+# 镜像策略（规范 §2）：只从 ghcr 拉取（CI 构建），禁止本地编译
+# 端口策略：ports 为空 = 零 -p 映射（默认；容器间经 network 容器名互通）；
+#   非空 = 按配置映射（调试暴露）
+# 部署期补丁（临时方案，ghcr 镜像 CI 重建前）：entrypoint.sh 与 supervisor conf 以
+#   ro bind-mount 覆盖挂载到镜像上——镜像重建后此挂载可移除（交付报告注明）
+
+SOLUTION        := devbox-ssh
+SOL_DIR         := $(CURDIR)
+ROOT_DIR        := $(abspath $(CURDIR)/../..)
+CONFIG_YAML     ?= $(SOL_DIR)/devbox-ssh.yaml
+SAMPLE_YAML     := $(SOL_DIR)/devbox-ssh.sample.yaml
+YAML_VARS       := $(SOL_DIR)/deploy/yaml-vars.sh
+RUN_DIR         := $(SOL_DIR)/.run
+SSH_KEY         := $(RUN_DIR)/id_ed25519
+DOCKER_DIR      := $(ROOT_DIR)/docker/devbox-ssh
+SUPERVISOR_CONF := /etc/supervisor/conf.d/devbox.conf
+BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
+
+.PHONY: up down logs certs check reload config test help
+
+help:
+	@echo "devbox-ssh 一键启动目标集:"
+	@echo "  make up      - 读 devbox-ssh.yaml 部署（ghcr 镜像；ports 默认零暴露；三服务就绪等待+VER 探针）"
+	@echo "  make down    - 停止并移除容器（按名过滤；home 数据卷保留）"
+	@echo "  make logs    - 容器日志（docker logs -f）"
+	@echo "  make certs   - 部署 SSH keypair 缺失生成（.run/id_ed25519[.pub]，make up 自动调用）"
+	@echo "  make check   - 预检（docker/yaml/镜像/端口冲突/挂载权限一致硬检测/运行态体检）"
+	@echo "  make reload  - supervisor reread+update 热加载（结构性变更仍需 down+up 重建）"
+	@echo "  make config  - 从 sample 生成 devbox-ssh.yaml（已存在则不覆盖）"
+	@echo "  make test    - bats 功能测试（tests/devbox-ssh.bats，10 用例只读实证）"
+
+config:
+	@if [ -f "$(CONFIG_YAML)" ]; then \
+		echo "已存在: $(CONFIG_YAML)（手编后 make up 生效）"; \
+	else \
+		cp "$(SAMPLE_YAML)" "$(CONFIG_YAML)"; \
+		echo "已生成: $(CONFIG_YAML)（按逐项注释填写后 make up）"; \
+	fi
+
+certs:
+	@mkdir -p "$(RUN_DIR)"; \
+	if [ ! -f "$(SSH_KEY)" ]; then \
+		ssh-keygen -t ed25519 -N '' -f "$(SSH_KEY)" -C "$(SOLUTION)-deploy" -q; \
+		chmod 600 "$(SSH_KEY)"; \
+		echo "[certs] 部署密钥已生成: $(SSH_KEY)"; \
+	else \
+		echo "[certs] 部署密钥已存在: $(SSH_KEY)"; \
+	fi
+
+up: certs
+	@set -eu; \
+	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
+	[ -n "$$IMAGE" ] || { echo "ERROR: devbox-ssh.yaml 缺 image（ghcr 镜像引用）"; exit 2; }; \
+	PUID_RES="$$PUID"; [ "$$PUID_RES" = "auto" ] && PUID_RES="$$(id -u)" || true; \
+	PGID_RES="$$PGID"; [ "$$PGID_RES" = "auto" ] && PGID_RES="$$(id -g)" || true; \
+	DEV_HOME="/home/$$DEV_USER"; \
+	for pair in $$PORTS; do \
+		case "$$pair" in \
+			*:*:*|*[!0-9]*:*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
+			*:*) ;; \
+			*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
+		esac; \
+	done; \
+	WORK_ABS="$$(mkdir -p "$$WORK_DIR_RAW" && cd "$$WORK_DIR_RAW" && pwd)"; \
+	docker image inspect "$$IMAGE" >/dev/null 2>&1 || docker pull "$$IMAGE" >/dev/null; \
+	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
+	docker rm -f "$$CONTAINER" >/dev/null 2>&1 || true; \
+	set --; \
+	set -- "$$@" --name "$$CONTAINER" --hostname "$$CONTAINER" --network "$$NETWORK" --restart unless-stopped; \
+	set -- "$$@" -e "PUID=$$PUID_RES" -e "PGID=$$PGID_RES" -e "DEV_USER=$$DEV_USER" -e "TZ=$$TZ"; \
+	set -- "$$@" -e "DEVBOX_TAILSCALE=$$COMP_TAILSCALE" -e "DEVBOX_EASYTIER=$$COMP_EASYTIER" -e "DEVBOX_CLOUDFLARED=$$COMP_CLOUDFLARED"; \
+	set -- "$$@" -e "DEVBOX_SSH_PUBKEY=$$(cat $(SSH_KEY).pub)"; \
+	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
+	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
+	set -- "$$@" -v "$(DOCKER_DIR)/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
+	set -- "$$@" -v "$(DOCKER_DIR)/devbox-supervisor.conf:$(SUPERVISOR_CONF):ro"; \
+	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
+	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c $(SUPERVISOR_CONF); \
+	echo "[up] 镜像: $$IMAGE"; \
+	[ -n "$$PORTS" ] && echo "[up] 端口映射(调试暴露): $$PORTS" || echo "[up] 端口: 零暴露（ports 空；容器间经 $$NETWORK 容器名互通）"; \
+	echo "[up] 登录用户: $$DEV_USER (PUID=$$PUID_RES PGID=$$PGID_RES) HOME=$$DEV_HOME"; \
+	docker run -d "$$@" >/dev/null; \
+	i=0; ok=0; \
+	while [ $$i -lt 90 ]; do \
+		n=$$(docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser)[[:space:]]+RUNNING' || true); \
+		[ -z "$$n" ] && n=0 || true; \
+		[ "$$n" -ge 3 ] && { ok=1; break; } || true; \
+		i=$$((i + 1)); sleep 1; \
+	done; \
+	[ "$$ok" = "1" ] || { echo "ERROR: 三服务 90s 未全部 RUNNING（make logs 排查）"; docker logs --tail 50 "$$CONTAINER" || true; exit 1; }; \
+	echo "[up] devbox-ssh 就绪（sshd/ttyd/filebrowser 全 RUNNING）"; \
+	echo "[up] VER 探针:"; \
+	docker exec "$$CONTAINER" sh -c 'printf "  %s\n" "zsh=$$(zsh --version 2>/dev/null | head -1)" "vim=$$(vim --version 2>/dev/null | head -1)" "node=$$(node --version 2>/dev/null)" "python3=$$(python3 --version 2>&1 | head -1)" "go=$$(go version 2>/dev/null | cut -d" " -f3)" "ttyd=$$(ttyd --version 2>&1 | head -1)" "filebrowser=$$(filebrowser version 2>&1 | head -1)" "sshd=$$(sshd -V 2>&1 | head -1)"'
+
+down:
+	@set -eu; \
+	C="$(SOLUTION)"; H=""; \
+	if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML) 2>/dev/null || true)" && C="$$CONTAINER" && H="$$HOME_VOL" || true; fi; \
+	if docker rm -f "$$C" 2>/dev/null; then \
+		echo "[down] devbox-ssh 容器已移除: $$C（home 数据卷 $${H:-devbox-ssh-home} 保留；重建 make up）"; \
+	else \
+		echo "[down] 容器不存在: $$C"; \
+	fi
+
+logs:
+	@set -eu; \
+	C="$(SOLUTION)"; \
+	if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML) 2>/dev/null || true)" && C="$$CONTAINER" || true; fi; \
+	exec docker logs -f "$$C"
+
+check:
+	@set -eu; \
+	echo "[check 1/6] docker daemon 可达"; \
+	docker info --format '  ok: server {{index .ServerVersion}}' >/dev/null; \
+	echo "[check 2/6] devbox-ssh.yaml 存在"; \
+	[ -f "$(CONFIG_YAML)" ] || { echo "  缺少 $(CONFIG_YAML)——make config 生成后填写"; exit 2; }; \
+	echo "  ok: $(CONFIG_YAML)"; \
+	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
+	PUID_RES="$$PUID"; [ "$$PUID_RES" = "auto" ] && PUID_RES="$$(id -u)" || true; \
+	PGID_RES="$$PGID"; [ "$$PGID_RES" = "auto" ] && PGID_RES="$$(id -g)" || true; \
+	echo "[check 3/6] 镜像可获取: $$IMAGE"; \
+	if docker image inspect "$$IMAGE" >/dev/null 2>&1; then echo "  ok: 本地已有"; \
+	elif docker manifest inspect "$$IMAGE" >/dev/null 2>&1; then echo "  ok: ghcr 可拉取"; \
+	else echo "  FAIL: 镜像不可获取"; exit 1; fi; \
+	echo "[check 4/6] 归一参数（值唯一源=YAML，零硬编码）"; \
+	echo "  ok: dev_user=$$DEV_USER PUID=$$PUID_RES PGID=$$PGID_RES work=$$WORK_DIR_RAW home_vol=$$HOME_VOL network=$$NETWORK"; \
+	echo "[check 5/6] 宿主端口冲突"; \
+	if [ -z "$$PORTS" ]; then echo "  ok: 零暴露（ports 空，无宿主映射）"; else \
+		if command -v ss >/dev/null 2>&1; then \
+			conflict=0; \
+			for pair in $$PORTS; do hp="$${pair%%:*}"; \
+				if ss -ltn 2>/dev/null | awk '{print $$4}' | grep -q ":$$hp$$"; then echo "  FAIL: 宿主端口 $$hp 已被占用"; conflict=1; fi; \
+			done; \
+			[ "$$conflict" = "0" ] && echo "  ok: 所选宿主端口空闲" || exit 1; \
+		else echo "  skip: ss 不可用，跳过冲突检测"; fi; \
+	fi; \
+	echo "[check 6/6] 运行态体检（容器在跑时）"; \
+	if docker inspect "$$CONTAINER" >/dev/null 2>&1; then \
+		WORK_ABS="$$(cd "$$WORK_DIR_RAW" && pwd)"; \
+		if docker exec -u "$$DEV_USER" "$$CONTAINER" sh -c "touch '$$WORK_ABS/.devbox-rw-probe' && rm -f '$$WORK_ABS/.devbox-rw-probe'" 2>/dev/null; then \
+			echo "  ok: 挂载目录宿主/容器权限一致（$$WORK_ABS 容器内可创建可删除——硬性检测通过）"; \
+		else \
+			echo "  FAIL: 挂载目录容器内不可写（PUID/PGID 与宿主不一致？）"; exit 1; \
+		fi; \
+		docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status; \
+	else \
+		echo "  skip: 容器未运行（make up 后重跑本目标可看运行态检测）"; \
+	fi; \
+	echo "[check] 全部通过"
+
+reload:
+	@set -eu; \
+	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
+	echo "[reload] supervisor reread+update 热加载: $$CONTAINER"; \
+	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) reread; \
+	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) update; \
+	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status; \
+	echo "[reload] 完成（结构性变更 dev_user/PUID/PGID/ports/卷挂载/image 需 make down && make up 重建）"
+
+test:
+	@if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))" || true; fi; \
+	DEVBOX_CONTAINER="$${CONTAINER:-$(SOLUTION)}" \
+	DEVBOX_DEV_USER="$${DEV_USER:-dev}" \
+	DEVBOX_SSH_KEY="$(SSH_KEY)" \
+	DEVBOX_PORTS="$${PORTS:-}" \
+	"$(BATS)" "$(SOL_DIR)/tests/devbox-ssh.bats"
