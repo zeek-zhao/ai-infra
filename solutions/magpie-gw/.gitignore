@@ -1,0 +1,5 @@
+# magpie-gw 部署态不入库（AGENTS 硬约束 1/7：真实 backend_api 含 key，配置唯一源只落本地 0600）
+magpie-gw.yaml
+# 运行时证书与本地数据不入库
+certs/
+data/
