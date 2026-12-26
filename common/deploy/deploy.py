@@ -466,7 +466,9 @@ def deploy_suite_run(argv):
                                            "homepage-services.yaml"),
             "--components-out", os.path.join(sol_dir, "render",
                                              "gw-components.env"),
-            "--certs", os.path.join(deploy_root, "certs")], capture=True)
+            # --certs=方案子目录 certs/（certgen 部署侧产物所在——https 段渲染前置；
+            # PR #50 回归实证：旧路径 deploy_root/certs 不存在 → https 段跳过 → 站点丢失）
+            "--certs", os.path.join(sol_dir, "certs")], capture=True)
         # GW_HTTPS_PORT 传导（渲染变量——declaration 渲染键 gw_https_port 由
         # gw_render_entries 读取 cfg 后注入 varsf；-e 传导给 caddy {$GW_HTTPS_PORT}）
         if gr.returncode != 0:
@@ -476,9 +478,18 @@ def deploy_suite_run(argv):
     # 失败——非空但过期/空壳产物防遮蔽；字节数检查不防「非空但过期」）
     if solution == "gateway" and os.path.isfile(caddy_rendered):
         body = open(caddy_rendered, encoding="utf-8", errors="replace").read()
-        if len(body) < 50 or "ai-infra" not in body or "# BEGIN" not in body:
+        # 内容校验补全（gw-mcp-dyn 回归）：非空/ai-infra/BEGIN 之外，还需 HTTPS
+        # 站点段在位（https:// 前缀+tls 证书行）——只查路由不防站点段丢失
+        missing = []
+        if len(body) < 50:
+            missing.append(f"产物仅 {len(body)} 字节")
+        if "ai-infra" not in body or "# BEGIN" not in body:
+            missing.append("缺 ai-infra/BEGIN 标记")
+        if "https://" not in body or "tls " not in body:
+            missing.append("HTTPS 站点段缺失（tls 证书行未渲染）")
+        if missing:
             core_fail("CORE-FS-001",
-                      f"渲染产物缺失/过期（{len(body)} 字节，标记校验未过）")
+                      "渲染产物校验未过（" + "；".join(missing) + "）")
     if solution == "gateway" and os.path.isfile(caddy_rendered):
         run_args += ["-v", caddy_rendered + ":/etc/caddy/Caddyfile:ro"]
     if declkv.get("network"):
