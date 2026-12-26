@@ -50,13 +50,29 @@ http://:80 {
 CADDY
 fi
 
-# 3) selfcheck-daemon + route-sync 后台（统一质检中心 R-A；服务路由动态发现 v2）
+# 3) homepage in-gateway（D20 默认启用）：standalone node 后台常驻（容器内
+#    127.0.0.1:3000；经 caddy home.<域名> 反代——homepage 链路打通本步）
+#    GATEWAY_HOMEPAGE=false 显式关闭；产物缺失仅告警不阻断（caddy/自检仍可用）
+HOMEPAGE_DIR=/opt/homepage
+if [ "${GATEWAY_HOMEPAGE:-${HOMEPAGE_ENABLED_DEFAULT:-true}}" != "false" ] \
+   && [ -f "$HOMEPAGE_DIR/server.js" ]; then
+  echo "gateway-entrypoint: 启动 homepage（容器内 3000；caddy home.<域名> 反代）"
+  GW_SITE="${SITE_DOMAIN:-gateway.lan}"
+  GW_HP="${GW_HTTPS_PORT:-8000}"
+  PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production \
+    HOMEPAGE_ALLOWED_HOSTS="home.${GW_SITE}:${GW_HP},home.${GW_SITE},localhost:${GW_HP},localhost,127.0.0.1:${GW_HP},127.0.0.1" \
+    node "$HOMEPAGE_DIR/server.js" > /var/log/homepage.log 2>&1 &
+else
+  echo "gateway-entrypoint: homepage 关闭（GATEWAY_HOMEPAGE=false 或产物缺失）"
+fi
+
+# 4) selfcheck-daemon + route-sync 后台（统一质检中心 R-A；服务路由动态发现 v2）
 python3 /opt/ai-infra/selfcheck-daemon.py &
 SELFCHECK_PID=$!
 python3 /opt/ai-infra/route-sync.py &
 ROUTE_SYNC_PID=$!
 
-# 4) caddy 前台（PID 1 语义：常驻）
+# 5) caddy 前台（PID 1 语义：常驻）
 export GW_HTTPS_PORT="${GW_HTTPS_PORT:-8000}"
 echo "gateway-entrypoint: 启动 caddy（$CADDYFILE，HTTPS:$GW_HTTPS_PORT）"
 exec caddy run --config "$CADDYFILE" --adapter caddyfile
