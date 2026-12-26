@@ -7,7 +7,6 @@ FROM ghcr.io/zeek-zhao/ai-infra/base:stable
 
 ARG SUPERGATEWAY_VERSION=2.7.0
 ARG GERRIT_MCP_VERSION=1.0.8
-ARG MCP_ATLASSIAN_VERSION=0.23.1
 ARG GITHUB_MCP_VERSION=v2.4.2
 # jenkins-mcp-server 定版 1.0.3（nodes/mcp-gw.md；修复原文件引用 ${JENKINS_MCP_VERSION}
 # 未定义 ARG 的构建缺口——空版本号 npm install 直接失败）
@@ -47,9 +46,10 @@ RUN apt-get install -y --no-install-recommends python3-venv \
     && python3 -m venv /opt/gerrit-mcp \
     && /opt/gerrit-mcp/bin/pip install --no-cache-dir --index-url https://pypi.org/simple/ "gerrit-mcp-server==${GERRIT_MCP_VERSION}" "mcp<2"
 
-# mcp-atlassian（venv；PyPI 官方源 0.23.1 在版）
+# mcp-atlassian（venv；版本口径=最新稳定版，与 magpie 方案统一——需求方 2026-12-26 拍板，
+# 不锁版本拉上游最新稳定发布）
 RUN python3 -m venv /opt/atlassian-mcp \
-    && /opt/atlassian-mcp/bin/pip install --no-cache-dir --index-url https://pypi.org/simple/ "mcp-atlassian==${MCP_ATLASSIAN_VERSION}"
+    && /opt/atlassian-mcp/bin/pip install --no-cache-dir --index-url https://pypi.org/simple/ mcp-atlassian
 
 # jenkins-mcp-server（npm；nodes/mcp-gw.md 1.0.3——npm registry 实测 1.0.3 在版）
 RUN npm install -g "jenkins-mcp-server@${JENKINS_MCP_VERSION}" --no-audit --no-fund
