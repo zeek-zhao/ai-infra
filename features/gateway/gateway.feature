@@ -8,6 +8,7 @@ Feature: 组件化网关与入口联动渲染
 
   @contract(gw_render_entries, 0)
   Scenario: 全关默认输出纯基线且无组件入口
+    Given 已就绪 caddy
     Given 网关启用集已就绪 全关
     When 渲染入口 输出为 caddy.out
     Then 退出码为 0
@@ -15,18 +16,22 @@ Feature: 组件化网关与入口联动渲染
 
   @contract(gw_render_entries, 0)
   Scenario: 渲染幂等复验
+    Given 已就绪 caddy
     Given 网关启用集已就绪 全关
     When 渲染入口 输出为 idem1.out
+    And 渲染输出含 HTTPS 站点段
     And 再次渲染入口 输出为 idem2.out
     Then 退出码为 0
     And 两次渲染 byte 一致
 
   @contract(gw_render_entries, 0)
   Scenario: 启用 homepage 联动渲染 3000 入口与 services.yaml 同源
+    Given 已就绪 caddy
     Given 网关启用集已就绪 homepage
     When 渲染入口 输出为 caddy.out services 输出为 services.yaml
     Then 退出码为 0
     And 渲染输出含片段标记 homepage
+    And 渲染输出含 HTTPS 站点段
     And 渲染输出含 3000
     And services 同源生成含 homepage
 

@@ -19,6 +19,11 @@ dp_setup() {
     'PUBLISHED=false' \
     'NETWORK=ai-infra-net' \
     'LABELS=ai-infra.service.port=2222;ai-infra.service.path=/ssh;ai-infra.service.name=devbox-ssh;homepage.group=服务;homepage.name=devbox-ssh;homepage.icon=mdi-console;homepage.href=/ssh/;homepage.description=SSH 8888 / ttyd 7681' \
+    'HOMEPAGE_GROUP=服务' \
+    'HOMEPAGE_NAME=devbox-ssh' \
+    'HOMEPAGE_ICON=mdi-console' \
+    'HOMEPAGE_HREF=/ssh/' \
+    'HOMEPAGE_DESCRIPTION=SSH 8888 / ttyd 7681' \
     'PROBE=bash -c "for i in 1 2 3 4 5 6 7 8 9 10; do (exec 3<>/dev/tcp/127.0.0.1/22) 2>/dev/null && exit 0; sleep 1; done; exit 1"' \
     > "$fx/devbox-ssh.env"
   cat > "$fx/devbox-ssh-fail.env" <<'EOF'

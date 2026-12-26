@@ -56,8 +56,28 @@ if [ ! -f /home/dev/.vi-applied-pre ]; then
   true > /home/dev/.ai-infra-vi-applied 2>/dev/null || true
 fi
 echo "[entrypoint] pre-dispatch"
+# supervisord 日志目录（0377：程序级 setuid 后 logfile 打开 EACCES 防护）
+mkdir -p /tmp/devbox-logs && chmod 0777 /tmp/devbox-logs 2>/dev/null || true
 # 兜底铺入（vi_apply 依赖链在容器 exec 语境缺失时 cp -rn 等价铺入——实测铺入成功）
 cp -rn /opt/ai-infra/skel/. /home/dev/ 2>/dev/null || true
+# omz：HOME symlink → 共享本体 /opt/ai-infra/omz（.zshrc ZSH=$HOME/.oh-my-zsh 与
+# /opt 直引两态兼容；omz 升级=换镜像统一）；LazyVim starter 并入（cli 层 starter
+# 在 /opt/ai-infra/lazyvim-starter，skel/lazyvim 仅 lua/config——补全 init.lua 等）
+if [ -d /opt/ai-infra/omz ] && [ ! -e /home/dev/.oh-my-zsh ]; then
+  ln -sfn /opt/ai-infra/omz /home/dev/.oh-my-zsh
+fi
+if [ -d /opt/ai-infra/lazyvim-starter ] && [ -d /home/dev/lazyvim ]; then
+  cp -rn /opt/ai-infra/lazyvim-starter/. /home/dev/lazyvim/ 2>/dev/null || true
+fi
+# omz：HOME symlink → 共享本体 /opt/ai-infra/omz（.zshrc ZSH=$HOME/.oh-my-zsh 与
+# /opt 直引两态兼容；omz 升级=换镜像统一）
+if [ -d /opt/ai-infra/omz ] && [ ! -e /home/dev/.oh-my-zsh ]; then
+  ln -sfn /opt/ai-infra/omz /home/dev/.oh-my-zsh
+fi
+# LazyVim starter 并入（cli 层 starter 在 /opt；skel/lazyvim 仅 lua/config——补全 init.lua 等）
+if [ -d /opt/ai-infra/lazyvim-starter ] && [ -d /home/dev/lazyvim ]; then
+  cp -rn /opt/ai-infra/lazyvim-starter/. /home/dev/lazyvim/ 2>/dev/null || true
+fi
 if [ -x /usr/lib/ai-infra/volume-init/init.sh ] && [ ! -f "$HOME/.ai-infra-vi-applied" ]; then
   /usr/lib/ai-infra/volume-init/init.sh vi_plan /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt
   /usr/lib/ai-infra/volume-init/init.sh vi_apply /opt/ai-infra/skel "$HOME" /opt/ai-infra/preserve.txt 2>/dev/null || true

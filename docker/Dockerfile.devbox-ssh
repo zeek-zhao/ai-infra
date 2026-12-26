@@ -29,7 +29,7 @@ ENV PATH=/usr/local/go/bin:/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:$PA
 
 # entrypoint 独立副本同步（R2：devbox-ssh 层覆盖 base 同名文件时以修复版为准——
 # cli/monitor 层 COPY /usr 覆盖 /usr/local/bin 后 entrypoint 需重置）
-COPY docker/devbox-base/entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY docker/devbox-ssh/entrypoint.sh /usr/local/bin/entrypoint.sh
 # cli/monitor 层 COPY /usr /usr 覆盖 /usr/lib/ai-infra/docker（cli 镜像无 docker/）
 # ——重置 base 层 docker.sh（entrypoint vi_apply 依赖链；gateway 同款修复）
 COPY common/docker /usr/lib/ai-infra/docker

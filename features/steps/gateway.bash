@@ -64,11 +64,18 @@ step_when_渲染入口() {
       *)        shift ;;
     esac
   done
-  local -a args=(gw_render_entries --config "$CORE_STATE_DIR/fixtures/gateway-flags.active" --out "$CORE_STATE_DIR/$out")
+  # HTTPS 站点段渲染前置（收敛 v2 R：--certs 在位且证书就绪才拼装 https 段）——
+  # 证书就绪性自愈：probe 缺失时 certgen 现场生成（幂等，已在位则跳过）
+  mkdir -p /etc/gateway/certs
+  [ -s /etc/gateway/certs/gateway.crt ] \
+    || bash "$CORE_ROOT/docker/gateway/certgen.sh" /etc/gateway/certs gw.local >/dev/null 2>&1 \
+    || true
+  local -a args=(gw_render_entries --config "$CORE_STATE_DIR/fixtures/gateway-flags.active" --out "$CORE_STATE_DIR/$out" --certs /etc/gateway/certs)
   if [ -n "$sout" ]; then args+=(--services-out "$CORE_STATE_DIR/$sout"); fi
   if [ -n "$comps" ]; then args+=(--components-out "$CORE_STATE_DIR/$comps"); fi
   GW_OUT="$CORE_STATE_DIR/$out"
   gw_call "${args[@]}"
+  cp "$GW_OUT" /tmp/last-gw-out 2>/dev/null || true
 }
 
 step_when_再次渲染入口() {
@@ -103,6 +110,15 @@ step_then_渲染输出不含组件片段标记() {
 
 step_then_渲染输出含片段标记() {
   grep -qF -- "# BEGIN $*" "$GW_OUT" || fail "渲染输出应含片段标记: # BEGIN $*（$GW_OUT）"
+}
+
+
+step_then_渲染输出含_HTTPS_站点段() {
+  # 回归防护（gw-mcp-dyn）：组件片段在位不防 HTTPS 站点段丢失——断言渲染后形态
+  # （GW_HTTPS_PORT/TLS_CERT 已被值替换：https://:<端口> + tls <cert> <key>）
+  grep -qE '^https://:' "$GW_OUT"     || fail "渲染输出缺 HTTPS 站点（$GW_OUT）"
+  grep -q 'tls ' "$GW_OUT"            || fail "渲染输出缺 tls 证书行（$GW_OUT）"
+  grep -q 'handle /selfcheck' "$GW_OUT" || fail "渲染输出缺 /selfcheck 反代（$GW_OUT）"
 }
 
 step_then_渲染输出含() {
