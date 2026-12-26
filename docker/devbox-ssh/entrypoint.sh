@@ -107,6 +107,17 @@ if [ -n "${DEVBOX_SSH_PUBKEY:-}" ]; then
   chown -R "$PUID:$PGID" "$DEV_HOME/.ssh"
 fi
 
+# ── 登录密码（YAML user_password → DEVBOX_USER_PASSWORD；缺省 123 由 Makefile 传入）──
+# chpasswd 设置 dev_user 密码 + sshd_config.d drop-in 开启 PasswordAuthentication
+# → SSH 密码登录可用。部署态明文经 docker -e 注入（docker inspect 可见；公开仓零入库；
+# 缺省 123 为需求方拍板——样例注释已提示部署时修改）
+if [ -n "${DEVBOX_USER_PASSWORD:-}" ]; then
+  echo "$DEV_USER:$DEVBOX_USER_PASSWORD" | chpasswd
+  echo "[entrypoint] login password set for $DEV_USER"
+fi
+mkdir -p /etc/ssh/sshd_config.d
+printf 'PasswordAuthentication yes\n' > /etc/ssh/sshd_config.d/99-devbox.conf
+
 # ── vim 符号链接运行期修复（ghcr devbox-ssh:stable 实证悬空——CI 重建后可移除）──
 # 根因：cli 层 COPY /usr /usr 携入 /usr/bin/vim → /etc/alternatives/vim 符号链接，
 # 但 /etc 不在 COPY 覆盖范围 → alternatives 条目缺失 → /usr/bin/vim 悬空。
@@ -116,15 +127,7 @@ for v in vim vimdiff view vimview vi; do
   fi
 done
 
-# ── 组网件开关（YAML components.* → DEVBOX_<COMP> env 传导）────────────
-# 当前 ghcr devbox-ssh:stable 未内置 tailscale/easytier/cloudflared 二进制——
-# 开关接线已通（env 传导+状态日志），容器内启动逻辑待镜像补齐后接入（交付报告注明）。
-for comp in DEVBOX_TAILSCALE DEVBOX_EASYTIER DEVBOX_CLOUDFLARED; do
-  eval "comp_val=\${$comp:-false}"
-  if [ "$comp_val" != "false" ]; then
-    echo "[entrypoint] component switch $comp=$comp_val (runtime wiring pending image support)"
-  fi
-done
+# ── 组网件开关已移除（需求方验收反馈③：开关功能不需要）────────────────
 
 # 执行分流（继承 devbox-base 选型②：sshd 以 root 起服务——特权端口 22 绑定+
 # hostkeys 0600 标准权限；ttyd/filebrowser 由 supervisord conf user=%(ENV_DEV_USER)s 降权）

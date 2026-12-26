@@ -3,8 +3,8 @@
 #
 # 用法：make config（或 cp devbox-ssh.sample.yaml devbox-ssh.yaml 按注释填写）→ make up
 # 配置唯一源：devbox-ssh.yaml（sample=最全配置项版本；正式版 gitignore 不入公开仓）
-# 值零硬编码：IMAGE/dev_user/PUID/PGID/ports/组网件开关/卷挂载全部经
-#   deploy/yaml-vars.sh 从 YAML 读取（PUID/PGID auto=宿主 id -u/id -g 动态探测）
+# 值零硬编码：IMAGE/dev_user/PUID/PGID/ports/登录密码/FileBrowser 挂载根/卷挂载
+#   全部经 deploy/yaml-vars.sh 从 YAML 读取（PUID/PGID auto=宿主 id -u/id -g 动态探测）
 # 镜像策略（规范 §2）：只从 ghcr 拉取（CI 构建），禁止本地编译
 # 端口策略：ports 为空 = 零 -p 映射（默认；容器间经 network 容器名互通）；
 #   非空 = 按配置映射（调试暴露）
@@ -61,6 +61,13 @@ up: certs
 	PUID_RES="$$PUID"; [ "$$PUID_RES" = "auto" ] && PUID_RES="$$(id -u)" || true; \
 	PGID_RES="$$PGID"; [ "$$PGID_RES" = "auto" ] && PGID_RES="$$(id -g)" || true; \
 	DEV_HOME="/home/$$DEV_USER"; \
+	WORK_ABS="$$(mkdir -p "$$WORK_DIR_RAW" && cd "$$WORK_DIR_RAW" && pwd)"; \
+	case "$$FB_ROOT_RAW" in \
+		home) FB_ROOT="/home/$$DEV_USER" ;; \
+		work) FB_ROOT="$$WORK_ABS" ;; \
+		/*) FB_ROOT="$$FB_ROOT_RAW" ;; \
+		*) echo "ERROR: filebrowser_root 非法: $$FB_ROOT_RAW（home | work | /容器绝对路径）"; exit 2 ;; \
+	esac; \
 	for pair in $$PORTS; do \
 		case "$$pair" in \
 			*:*:*|*[!0-9]*:*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
@@ -68,15 +75,14 @@ up: certs
 			*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
 		esac; \
 	done; \
-	WORK_ABS="$$(mkdir -p "$$WORK_DIR_RAW" && cd "$$WORK_DIR_RAW" && pwd)"; \
 	docker image inspect "$$IMAGE" >/dev/null 2>&1 || docker pull "$$IMAGE" >/dev/null; \
 	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
 	docker rm -f "$$CONTAINER" >/dev/null 2>&1 || true; \
 	set --; \
 	set -- "$$@" --name "$$CONTAINER" --hostname "$$CONTAINER" --network "$$NETWORK" --restart unless-stopped; \
 	set -- "$$@" -e "PUID=$$PUID_RES" -e "PGID=$$PGID_RES" -e "DEV_USER=$$DEV_USER" -e "TZ=$$TZ"; \
-	set -- "$$@" -e "DEVBOX_TAILSCALE=$$COMP_TAILSCALE" -e "DEVBOX_EASYTIER=$$COMP_EASYTIER" -e "DEVBOX_CLOUDFLARED=$$COMP_CLOUDFLARED"; \
 	set -- "$$@" -e "DEVBOX_SSH_PUBKEY=$$(cat $(SSH_KEY).pub)"; \
+	set -- "$$@" -e "DEVBOX_USER_PASSWORD=$$USER_PASSWORD" -e "DEVBOX_FB_ROOT=$$FB_ROOT"; \
 	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
 	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
 	set -- "$$@" -v "$(DOCKER_DIR)/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
@@ -86,6 +92,8 @@ up: certs
 	echo "[up] 镜像: $$IMAGE"; \
 	[ -n "$$PORTS" ] && echo "[up] 端口映射(调试暴露): $$PORTS" || echo "[up] 端口: 零暴露（ports 空；容器间经 $$NETWORK 容器名互通）"; \
 	echo "[up] 登录用户: $$DEV_USER (PUID=$$PUID_RES PGID=$$PGID_RES) HOME=$$DEV_HOME"; \
+	echo "[up] filebrowser_root: $$FB_ROOT（YAML filebrowser_root=$$FB_ROOT_RAW）"; \
+	echo "[up] 登录密码: 已由 YAML user_password 注入（不回显）"; \
 	docker run -d "$$@" >/dev/null; \
 	i=0; ok=0; \
 	while [ $$i -lt 90 ]; do \
@@ -170,4 +178,7 @@ test:
 	DEVBOX_DEV_USER="$${DEV_USER:-dev}" \
 	DEVBOX_SSH_KEY="$(SSH_KEY)" \
 	DEVBOX_PORTS="$${PORTS:-}" \
+	DEVBOX_USER_PASSWORD="$${USER_PASSWORD:-123}" \
+	DEVBOX_FB_KIND="$${FB_ROOT_RAW:-home}" \
+	DEVBOX_FB_ROOT="$${FB_ROOT:-/home/$${DEV_USER:-dev}}" \
 	"$(BATS)" "$(SOL_DIR)/tests/devbox-ssh.bats"

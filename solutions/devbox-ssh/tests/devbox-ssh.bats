@@ -1,18 +1,22 @@
 #!/usr/bin/env bats
-# solutions/devbox-ssh/tests/devbox-ssh.bats —— devbox-ssh 功能实证（10 用例，全部只读）
+# solutions/devbox-ssh/tests/devbox-ssh.bats —— devbox-ssh 功能实证（11 用例，全部只读）
 #
 # 运行：make test（推荐——自动注入 devbox-ssh.yaml 变量）或
 #       DEVBOX_CONTAINER=devbox-ssh DEVBOX_DEV_USER=dev bats tests/devbox-ssh.bats
 #
 # 只读口径：不改变部署状态；临时 helper 容器（--network 同网 + --rm 即弃）仅作
-# ssh/curl 探针——零暴露模式下宿主无法直达容器端口，探针从容器网络内部发起，
-# 同时实证「容器间容器名互通」；⑨ 的 touch+rm 在容器 HOME 内自清理。
-# 输出：bats TAP 编号 + 用例名（①…⑩ 编号+测什么）+ 结果（ok/not ok）。
+# ssh/sshpass/curl/python 探针——零暴露模式下宿主无法直达容器端口，探针从容器网络
+# 内部发起，同时实证「容器间容器名互通」；⑨ 的 touch+rm 在容器 HOME 内自清理。
+# 输出：bats TAP 编号 + 用例名（①…⑪ 编号+测什么）+ 结果（ok/not ok）。
+# 验收反馈新增：⑦=ttyd WebSocket 实发命令回显（终端可操作实证）；⑧=FileBrowser API
+# login+resources 与挂载根一致；⑪=SSH 密码登录（sshpass）。
 
 # ── 可注入变量（缺省=默认部署形态）────────────────────────────────
 CONTAINER="${DEVBOX_CONTAINER:-devbox-ssh}"
 DEV_USER="${DEVBOX_DEV_USER:-dev}"
 SSH_KEY="${DEVBOX_SSH_KEY:-../.run/id_ed25519}"
+USER_PASSWORD="${DEVBOX_USER_PASSWORD:-123}"
+FB_KIND="${DEVBOX_FB_KIND:-home}"
 EXPECTED_PORTS="${DEVBOX_PORTS:-}"
 SUPERVISOR_CONF="/etc/supervisor/conf.d/devbox.conf"
 
@@ -27,7 +31,7 @@ setup_file() {
     export NET HELPER_IMAGE DEV_USER
 }
 
-# helper_ssh '远程命令' —— 同网临时容器走 SSH（容器名直达，零暴露依赖）
+# helper_ssh '远程命令' —— 同网临时容器走 SSH 公钥登录（容器名直达，零暴露依赖）
 helper_ssh() {
     local cmd="$1"
     docker run --rm --network "$NET" \
@@ -39,7 +43,7 @@ helper_ssh() {
         -i /id_ed25519 "$DEV_USER@$CONTAINER" "$cmd"
 }
 
-# helper_curl <url> —— 同网临时容器 curl（容器名直达）
+# helper_curl <curl 参数...> —— 同网临时容器 curl（容器名直达）
 helper_curl() {
     docker run --rm --network "$NET" \
         --entrypoint /usr/bin/curl "$HELPER_IMAGE" "$@"
@@ -102,21 +106,33 @@ helper_curl() {
     [[ "$output" == *lua* ]]                   # skel 携入 lua/config
 }
 
-@test "⑦ ttyd 容器内直连: curl 容器名:7681 → 200 + 页面特征" {
-    run helper_curl -s -o /dev/null -w '%{http_code}' "http://${CONTAINER}:7681/"
+@test "⑦ ttyd WebSocket 功能实发命令回显（终端可操作——非仅页面 200）" {
+    # ttyd 1.7.x 默认只读终端（--help: readonly by default），未加 --writable 时输入被
+    # 服务端静默丢弃=「网页无法操作」根因；本探针按页面 JS 同款协议实发命令断言回显。
+    probe="$(dirname "$BATS_TEST_FILENAME")/ttyd-ws-probe.py"
+    [ -f "$probe" ] || skip "探针缺失: $probe"
+    run docker run --rm --network "$NET" \
+        -v "$(realpath "$probe"):/probe.py:ro" \
+        --entrypoint /usr/bin/python3 "$HELPER_IMAGE" /probe.py "$CONTAINER" 7681
     [ "$status" -eq 0 ]
-    [ "$output" = "200" ]
-    run helper_curl -s "http://${CONTAINER}:7681/"
-    [ "$status" -eq 0 ]
-    [[ "$output" == *ttyd* ]]                  # ttyd 页面特征（title/文案）
-    echo "  http://${CONTAINER}:7681 → 200 + ttyd 页面特征命中" >&3
+    echo "$output" | sed 's/^/  /' >&3
 }
 
-@test "⑧ FileBrowser 容器内直连: curl 容器名:8081 → 200" {
-    run helper_curl -s -o /dev/null -w '%{http_code}' "http://${CONTAINER}:8081/"
+@test "⑧ FileBrowser API 只读: login+resources 与挂载根一致（挂载根=$FB_KIND）" {
+    fb_script='tok=$(curl -s -X POST -H "Content-Type: application/json" -d "{\"username\":\"\",\"password\":\"\"}" "http://'"$CONTAINER"':8081/api/login")
+[ -n "$tok" ] || { echo "FB login failed"; exit 3; }
+curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
+    run docker run --rm --network "$NET" \
+        --entrypoint /bin/sh "$HELPER_IMAGE" -c "$fb_script"
     [ "$status" -eq 0 ]
-    [ "$output" = "200" ]
-    echo "  http://${CONTAINER}:8081 → 200" >&3
+    echo "$output" | head -c 200 | sed 's/^/  /' >&3
+    echo "  …" >&3
+    [[ "$output" == *'"items":'* ]]            # /api/resources 返回根目录清单
+    case "$FB_KIND" in
+        home) [[ "$output" == *'"name":"lazyvim"'* ]] ;;   # home 根 → 模板 starter 目录在列
+        work) [[ "$output" == *'"name":"Makefile"'* ]] ;;  # work 根（缺省=方案目录）→ Makefile 在列
+        *) : ;;                                          # 自定义容器绝对路径 → 仅断言清单有效
+    esac
 }
 
 @test "⑨ /home 权限可写: ssh touch+rm 可创建可删除" {
@@ -143,4 +159,20 @@ helper_curl() {
         done
         echo "  断言: ports 配置 $EXPECTED_PORTS → 映射全部生效（n=$n_actual）" >&3
     fi
+}
+
+@test "⑪ SSH 密码登录: sshpass -p \$DEVBOX_USER_PASSWORD（user_password 配置生效）" {
+    run docker run --rm --network "$NET" \
+        --entrypoint /usr/bin/sshpass "$HELPER_IMAGE" \
+        -p "$USER_PASSWORD" /usr/bin/ssh \
+        -o StrictHostKeyChecking=no \
+        -o UserKnownHostsFile=/dev/null \
+        -o ConnectTimeout=10 \
+        -o LogLevel=ERROR \
+        -o PreferredAuthentications=password \
+        -o PubkeyAuthentication=no \
+        "$DEV_USER@$CONTAINER" 'whoami'
+    [ "$status" -eq 0 ]
+    echo "  sshpass 密码登录 whoami → $output" >&3
+    [ "$output" = "$DEV_USER" ]
 }
