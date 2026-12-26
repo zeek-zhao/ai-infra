@@ -8,18 +8,18 @@
 # 镜像策略（规范 §2）：只从 ghcr 拉取（CI 构建），禁止本地编译
 # 端口策略：ports 为空 = 零 -p 映射（默认；容器间经 network 容器名互通）；
 #   非空 = 按配置映射（调试暴露）
-# 部署期补丁（临时方案，ghcr 镜像 CI 重建前）：entrypoint.sh 与 supervisor conf 以
-#   ro bind-mount 覆盖挂载到镜像上——镜像重建后此挂载可移除（交付报告注明）
+# 部署期 ro bind-mount 补丁已移除（需求方验收指令③选「随本 PR 前置移除」记录）：
+# entrypoint/supervisor conf 修复已随 CI 镜像 devbox-ssh:stable 固化（Dockerfile
+# alternatives 补链 + conf 参数化 + CMD 单归一链）——升级镜像后直接 make up；
+# 升级已有部署时先 docker pull 新 stable 再 make up
 
 SOLUTION        := devbox-ssh
 SOL_DIR         := $(CURDIR)
-ROOT_DIR        := $(abspath $(CURDIR)/../..)
 CONFIG_YAML     ?= $(SOL_DIR)/devbox-ssh.yaml
 SAMPLE_YAML     := $(SOL_DIR)/devbox-ssh.sample.yaml
 YAML_VARS       := $(SOL_DIR)/deploy/yaml-vars.sh
 RUN_DIR         := $(SOL_DIR)/.run
 SSH_KEY         := $(RUN_DIR)/id_ed25519
-DOCKER_DIR      := $(ROOT_DIR)/docker/devbox-ssh
 SUPERVISOR_CONF := /etc/supervisor/conf.d/devbox.conf
 BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
 
@@ -85,8 +85,6 @@ up: certs
 	set -- "$$@" -e "DEVBOX_USER_PASSWORD=$$USER_PASSWORD" -e "DEVBOX_FB_ROOT=$$FB_ROOT"; \
 	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
 	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
-	set -- "$$@" -v "$(DOCKER_DIR)/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
-	set -- "$$@" -v "$(DOCKER_DIR)/devbox-supervisor.conf:$(SUPERVISOR_CONF):ro"; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
 	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c $(SUPERVISOR_CONF); \
 	echo "[up] 镜像: $$IMAGE"; \
