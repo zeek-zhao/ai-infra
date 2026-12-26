@@ -27,3 +27,12 @@ dp-debug.log
 # 运行时验收自签证书（不入库）
 gw-runtime-certs/
 gw-runtime-www/
+
+# 收敛批清理：预防性忽略模式（A2）
+*.bak
+*.tmp
+*.swp
+.DS_Store
+.venv/
+crane/
+fixtures/_generated/

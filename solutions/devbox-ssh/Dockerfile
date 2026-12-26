@@ -11,14 +11,14 @@ LABEL org.opencontainers.image.title="ai-infra devbox-ssh" \
 ENV SSH_PORT=2222
 
 # 收敛 R2/R3：三服务 supervisord 形态（与 docker/Dockerfile.devbox-ssh 对齐）
-COPY devbox-supervisor.conf /etc/supervisor/conf.d/devbox.conf
+COPY docker/devbox-ssh/devbox-supervisor.conf /etc/supervisor/conf.d/devbox.conf
 RUN apt-get update && apt-get install -y --no-install-recommends openssh-server supervisor \
     && mkdir -p /run/sshd /home/dev/.ssh \
     && sed -i 's/^#\?Port .*/Port 22/' /etc/ssh/sshd_config \
     && ssh-keygen -A
 
 # entrypoint 脚本 COPY（base 层未含——e2e fixture 骨架自带；主链路=devbox-base 层）
-COPY entrypoint.sh /usr/local/bin/entrypoint.sh
+COPY docker/devbox-ssh/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
 CMD ["/usr/local/bin/entrypoint.sh", "/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/conf.d/devbox.conf"]
