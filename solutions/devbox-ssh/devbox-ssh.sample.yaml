@@ -1,0 +1,66 @@
+# =====================================================================
+# devbox-ssh.sample.yaml —— devbox-ssh 正式配置样例（最全配置项版本）
+# =====================================================================
+# 用法：
+#   1) make config   （= cp 本文件 → devbox-ssh.yaml，已存在则不覆盖）
+#   2) 按逐项注释填写（语义/默认/可取值）
+#   3) make up       （读 devbox-ssh.yaml 唯一源部署；手编后重新 make up 生效）
+# 备份：正式 devbox-ssh.yaml 已 gitignore（规范 Y2，不入公开仓）——推送到私有备份仓；
+#       恢复=从备份仓拉回放回本目录原位（solutions/devbox-ssh/devbox-ssh.yaml）。
+# 占位形式：本样例全部为安全形式 <...> 占位（不用 CHANGE_ME_ 前缀）。
+# =====================================================================
+
+# ── 容器与镜像 ──────────────────────────────────────────────────────
+# 容器名（docker run --name / 容器间网络互连主机名；make down 按 此名 过滤清理）
+# 默认：devbox-ssh；可取值：小写字母数字连字符
+container_name: devbox-ssh
+
+# 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
+# 默认：ghcr.io/<ORG>/ai-infra/devbox-ssh:stable；升级=换 tag（stable / stable-<yyyymmdd>）
+image: ghcr.io/<ORG>/ai-infra/devbox-ssh:stable
+
+# Docker 网络（容器间容器名互通通道；同网其他方案容器可直接 <container_name> 访问）
+# 默认：ai-infra-net；可取值：已存在或将自动创建的 bridge 网络名
+network: ai-infra-net
+
+# 时区（容器 TZ）
+# 默认：Asia/Shanghai
+tz: Asia/Shanghai
+
+# ── 登录用户归一（entrypoint 参数化）───────────────────────────────
+# 登录用户名（entrypoint 归一命名：UID 被烘焙用户占用→usermod 继承式改名；
+# 空闲→useradd 新建；HOME=/home/<dev_user>；SSH/ttyd/filebrowser 会话均以此用户）
+# 默认：dev；可取值：任意 Linux 用户名（禁止 root）
+dev_user: dev
+
+# uid/gid 归一目标（挂载目录宿主/容器权限一致的基础：与宿主用户对齐即可互写）
+# 默认：auto（=部署时宿主 id -u / id -g 动态探测，消硬编码）；可取值：auto | 数字
+puid: auto
+pgid: auto
+
+# ── 端口（默认零暴露）──────────────────────────────────────────────
+# 宿主端口映射表（host: container，空 {} = 零 -p 映射）
+# 默认：{} 零暴露——一切访问走容器间网络（docker network + 容器名）或组网件网内直达；
+#       需要宿主/局域网调试访问时才按需填写（调试暴露）。
+# 可取值示例（调试暴露）：
+#   ports: {"8888": 22, "7681": 7681}
+#   （宿主 8888→容器 sshd 22；宿主 7681→容器 ttyd 7681；filebrowser 容器 8081 同形态追加）
+# 注：容器内端口固定——sshd 22 / ttyd 7681 / filebrowser 8081（镜像端口真源 config/ports.yaml）
+ports: {}
+
+# ── 卷挂载 ──────────────────────────────────────────────────────────
+volumes:
+  # 用户数据 bind mount（D25：宿主↔容器同路径挂载，权限一致可创建可删除）
+  # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（容器内同路径可见）
+  work: .
+  # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件与 authorized_keys）
+  # 默认：devbox-ssh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
+  home: devbox-ssh-home
+
+# ── 组网件开关 ──────────────────────────────────────────────────────
+# 容器内组网件开关（env 传导 entrypoint；网内直达=SSH 经组网件网络零宿主映射访问）
+# 注：当前 ghcr devbox-ssh:stable 未内置组网件二进制——开关接线已通，镜像补齐后生效
+components:
+  tailscale: false    # 默认：false；可取值：true | false
+  easytier: false     # 默认：false；可取值：true | false
+  cloudflared: false  # 默认：false；可取值：true | false
