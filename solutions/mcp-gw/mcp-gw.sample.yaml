@@ -1,0 +1,83 @@
+# =====================================================================
+# mcp-gw.sample.yaml —— mcp-gw 正式配置样例（最全配置项版本；规范 11 Y1）
+# =====================================================================
+# 用法：
+#   1) make config（= cp mcp-gw.sample.yaml mcp-gw.yaml）
+#   2) 填写各项（语义/默认/可取值见逐项注释）
+#   3) make up（读 mcp-gw.yaml 唯一源部署；手编后 make up 重部署 / make reload 重启生效）
+# 备份：正式 mcp-gw.yaml 不入公开仓（.gitignore，规范 11 Y2）——推送到私有备份仓；
+#       恢复=从备份仓拉回放回本目录原位（solutions/mcp-gw/mcp-gw.yaml）。
+# 注意：语义键全集与 scripts/gw-yaml-to-vars.py MAPPING 对齐（映射唯一实现；缺任一
+#       映射键 → make up 转换失败快速报错——不静默半部署）。
+#       值行禁加行内注释：映射脚本不剥离 `#` 后内容，行内注释会污染值——
+#       注释一律写在键的上一行（gateway.sample.yaml 部分键行内注释存在同型污染隐患，
+#       已在交付报告标注需求方拍板）。
+# =====================================================================
+
+# 方案 ID（映射脚本 SOLUTION 键；部署编排按此定位模板与端口登记）——恒定值勿改
+SOLUTION: mcp-gw
+# 容器名；默认 mcp-gw（gateway route-sync 按容器 label 动态发现 /mcp/*）
+CONTAINER_NAME: mcp-gw
+
+# ── 镜像 ──
+# mcp-gw 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
+# 默认：ghcr.io/<ORG>/ai-infra/mcp-gw:stable；可取值：CI 构建的 stable / stable-<yyyymmdd> / digest
+image: ghcr.io/<ORG>/ai-infra/mcp-gw:stable
+
+# ── 端口 ──
+# MCP 服务端口（容器内 supergateway sse 监听端口；映射脚本键 GW_HTTPS_PORT）
+# 默认：8888；可取值：1024-65535（宿主不直连——经 gateway /mcp 反代；改动需同步
+# solutions/mcp-gw/deploy/answers.env 的 PORT/PROBE 同端口）
+https_port: 8888
+# VPN 端口（组网件启用时的宿主映射；映射脚本必需键）
+# 默认：9999（components.vpn=none 时无效果）
+vpn_port: 9999
+
+# ── 用户归一（PUID/PGID：auto | 数值）──
+# 容器内全部进程的运行身份（entrypoint 启动时 usermod 归一 + gosu 降权——消固定
+# USER 10001；与宿主挂载目录权限一致）
+# 默认：auto（=宿主 id -u/id -g，make 时解析）；可取值：auto | 数值 uid
+puid: auto
+pgid: auto
+
+# ── 组件开关（组网件；映射脚本必需键，components.* 嵌套形态）──
+components:
+  # tailscale：默认 false（mcp-gw 镜像当前不内置组网件进程——预留 gateway 联动语义）
+  tailscale: false
+  # easytier：默认 false（同上）
+  easytier: false
+  # cloudflared：默认 false（同上）
+  cloudflared: false
+  # vpn：默认 none（关）；可取值 none | exit-node | upstream
+  vpn: none
+
+# ── 挂载与质检 ──
+# docker.sock 只读挂载开关（gateway 动态发现通道键；映射脚本必需键）
+# 默认：false（mcp-gw 容器进程无 docker 依赖）；可取值：true | false
+sock_ro: false
+# 自检端口（网关 /selfcheck/* 反代目标键；映射脚本必需键；mcp-gw 预留）
+# 默认：9998；可取值：1024-65535
+selfcheck_port: 9998
+
+# ── 数据卷挂载 ──
+# 宿主数据目录 → 容器 /data（entrypoint 启动时归一属主 PUID:PGID——挂载权限一致性口径）
+# 默认：./data（相对部署根 ~/ai-infra/mcp-gw/data）；可取值：宿主绝对路径
+# 注：当前部署编排（deploy_suite_run）不含泛化 bind 挂载接线——宿主 bind 生效需部署侧
+# 支持（见交付报告拍板项）；容器内 /data 对运行用户可写已由 entrypoint 保证
+data_dir: ./data
+
+# ── 证书路径（容器内路径；映射脚本必需键）──
+# make certs 产物=部署根 certs/（自签 825 天）；TLS 当前由 gateway 终止——mcp-gw 预留
+tls_cert: /etc/mcp-gw/certs/mcp-gw.crt
+# 与 tls_cert 成对（0600 语义由 certgen 产物保证）
+tls_key: /etc/mcp-gw/certs/mcp-gw.key
+
+# ── 网络 ──
+# 容器网络（与 gateway 同网=容器名解析互通；gateway 反代 /mcp/* 经此网络直达 8888）
+# 默认：ai-infra-net；可取值：已存在或可自动创建的 docker 网络
+network: ai-infra-net
+
+# ── 域名 ──
+# LAN 站点域名（gateway 反代路由语义键；映射脚本必需键）
+# 默认：mcp-gw.lan；可取值：LAN 可解析域名
+site_domain: mcp-gw.lan
