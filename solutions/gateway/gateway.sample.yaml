@@ -1,0 +1,51 @@
+# =====================================================================
+# gateway.sample.yaml —— gateway 正式配置样例（最全配置项版本）
+# =====================================================================
+# 用法：
+#   1) cp gateway.sample.yaml gateway.yaml
+#   2) 填写各项（语义/默认/可取值见逐项注释）
+#   3) make up   （读 gateway.yaml 唯一源部署；手编后重部署生效）
+# 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓；
+#       恢复=从备份仓拉回放回本目录原位（solutions/gateway/gateway.yaml）。
+# =====================================================================
+
+# ── 镜像 ──
+# gateway 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
+# 默认：ghcr.io/<ORG>/ai-infra/gateway:stable
+image: ghcr.io/<ORG>/ai-infra/gateway:stable
+
+# ── 端口 ──
+# HTTPS 端口（caddy 监听 + 宿主映射成对；手编后 make up 重部署生效）
+# 默认：8000；可取值：1024-65535 内未占用端口
+https_port: 8000
+# VPN 端口（组网件启用时的宿主映射；默认关时不生效）
+# 默认：9999
+vpn_port: 9999
+
+# ── 用户归一 ──
+# 容器内 dev 用户 uid/gid
+# 默认：auto（=宿主 id -u/id -g 动态探测）；可取值：auto | 数值
+puid: auto
+pgid: auto
+
+# ── 组件开关（收敛 v2：仅组网件 env 驱动；服务路由=标签动态发现）──
+components:
+  tailscale: false      # 默认：false（authkey 经 token_get 零明文引用）
+  easytier: false       # 默认：false
+  cloudflared: false    # 默认：false（token 经 token_get:CF_KEY）
+  vpn: none             # 默认：none（关）；可取值：none | exit-node | upstream
+
+# ── 挂载与质检 ──
+sock_ro: true          # 默认：true（docker.sock 只读挂载/动态发现通道）
+selfcheck_port: 9998   # 默认：9998（网关 /selfcheck/* 反代目标）
+
+# ── 证书路径（容器内路径）──
+# 部署侧 certgen 产物 <部署根>/gateway/certs/ 经 ro 挂载至容器内路径
+tls_cert: /etc/gateway/certs/gateway.crt
+tls_key: /etc/gateway/certs/gateway.key
+
+# ── 网络 ──
+network: ai-infra-net  # 默认：ai-infra-net（动态发现依赖同网容器名解析）
+
+# ── 域名 ──
+site_domain: gateway.lan  # 默认：ai-infra.lan；可取值：LAN 可解析域名

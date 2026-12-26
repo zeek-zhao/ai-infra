@@ -36,3 +36,9 @@ gw-runtime-www/
 .venv/
 crane/
 fixtures/_generated/
+
+solutions/gateway/gateway.yaml
+solutions/gateway/config.yaml
+
+# preflight 运行报告（不入库）
+solutions/preflight-reports/
