@@ -1,5 +1,0 @@
-dsh:
-  web:
-    port: 8080
-  entrypoints:
-    - /opt/dsh/entrypoint.d/*.sh
