@@ -184,15 +184,6 @@ jobs:
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit
-  deploy-kit:
-    needs: base
-    uses: ./.github/workflows/build-reusable.yml
-    with:
-      name: deploy-kit
-      upstream-ref: ghcr.io/zeek-zhao/ai-infra/base:stable
-      push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
-        }}
-    secrets: inherit
   summary:
     needs:
     - base
@@ -214,7 +205,6 @@ jobs:
     - gateway
     - mcp-gw
     - magpie-gw
-    - deploy-kit
     runs-on: ubuntu-latest
     if: always()
     steps:

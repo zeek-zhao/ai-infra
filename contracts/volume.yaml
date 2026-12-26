@@ -10,6 +10,7 @@
 #      不重复实现（03 §4.1 分层判据）。
 #   4. authority: shell，单实现（需求 Q10：双实现双跑范围仅核心层），无 conformance 节。
 #   5. dry-run 与实际执行共用同一计划函数——计划即唯一事实源（修 03 §6 缺陷 #4 的根）。
+# [STATUS: deferred] gateway minimal viable scope: this contract is deferred from active maintenance (deploy-kit era artifact or non-gateway consumption). Will resume when the corresponding solution enters development.
 
 contract: volume
 version: 1.0.0

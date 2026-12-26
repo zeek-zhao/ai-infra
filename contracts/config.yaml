@@ -13,6 +13,7 @@
 #      配置变更主通道是渲染链（步骤 8）——此边界已单列 PR 待确认节。
 #   5. cfg_ports_conflicts 的「有冲突 exit 1」是检查结果（供 CI 门禁），
 #      非 docker/运行错误，无语义码（同 util_probe_tcp 不通、util_retry 耗尽先例）。
+# [STATUS: deferred] gateway minimal viable scope: this contract is deferred from active maintenance (deploy-kit era artifact or non-gateway consumption). Will resume when the corresponding solution enters development.
 
 contract: config
 version: 1.0.0
