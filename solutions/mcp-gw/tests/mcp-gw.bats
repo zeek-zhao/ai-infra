@@ -30,7 +30,7 @@ mcp_roundtrip() {
   {
     for req in "$@"; do printf '%s\n' "$req"; done
     sleep "${MCP_WAIT:-8}"
-  } | docker exec -i ${GITHUB_MCP_TOKEN:+-e GITHUB_PERSONAL_ACCESS_TOKEN=$GITHUB_MCP_TOKEN} $env_args "$CONTAINER" $cmd_args 2>/dev/null
+  } | docker exec -i ${GITHUB_MCP_TOKEN:+-e GITHUB_PERSONAL_ACCESS_TOKEN=$GITHUB_MCP_TOKEN -e GITHUB_MCP_TOKEN=$GITHUB_MCP_TOKEN} $env_args "$CONTAINER" $cmd_args 2>/dev/null || true
 }
 
 # jsonrpc_pick <响应文本> <id> —— 取指定 id 的响应行
@@ -84,8 +84,9 @@ jsonrpc_pick() {
   echo "$SEARCH_RESP" | jq -e 'has("error") | not' >/dev/null
   SEARCH_TEXT=$(echo "$SEARCH_RESP" | jq -r '.result.content[0].text // ""')
   if echo "$SEARCH_TEXT" | grep -q 'login/device'; then
-    skip "github 未配 GITHUB_MCP_TOKEN：返回授权引导而非检索数据（协议链路已验证）"
+    skip "无 GITHUB_MCP_TOKEN：v2.4.2 实证无 token 时返回设备流授权引导而非公开数据（公共只读检索需 token——拍板 4a 口径待需求方复核）"
   fi
+  echo "$SEARCH_RESP" | jq -e '.result.isError != true' >/dev/null || fail "检索 isError=true: $SEARCH_TEXT"
   echo "$SEARCH_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null
 }
 
@@ -119,8 +120,13 @@ jsonrpc_pick() {
 
 @test "⑦npm 站（jenkins-mcp-server）MCP 握手：initialize + tools/list" {
   req_container
-  # 环境变量为非密钥占位（example.com/占位值——仅满足启动校验，握手语义，不触真实 Jenkins）
-  run mcp_roundtrip "-e JENKINS_URL=https://jenkins.example.com -e JENKINS_USERNAME=bats-probe -e JENKINS_API_TOKEN=bats-handshake-only" "jenkins-mcp" "$MCP_INIT" "$MCP_INITD" "$MCP_LIST"
+  # 容器 env 权威（services 节接线后 JENKINS_URL 等随 -e 注入）；旧部署无 env 时
+  # 回退 example.com 非密钥占位——仅满足启动校验，握手语义，不触真实 Jenkins
+  if docker exec "$CONTAINER" env | grep -q '^JENKINS_URL='; then
+    run mcp_roundtrip "" "jenkins-mcp" "$MCP_INIT" "$MCP_INITD" "$MCP_LIST"
+  else
+    run mcp_roundtrip "-e JENKINS_URL=https://jenkins.example.com -e JENKINS_USERNAME=bats-probe -e JENKINS_API_TOKEN=bats-handshake-only" "jenkins-mcp" "$MCP_INIT" "$MCP_INITD" "$MCP_LIST"
+  fi
   INIT_RESP=$(jsonrpc_pick "$output" 1)
   [ -n "$INIT_RESP" ]
   echo "$INIT_RESP" | jq -e '.result.serverInfo.name | test("jenkins")' >/dev/null
@@ -135,4 +141,19 @@ jsonrpc_pick() {
   [ "$status" -eq 0 ]
   run docker exec -u "$HOST_UID:$HOST_GID" "$CONTAINER" rm /data/.bats-perm-probe
   [ "$status" -eq 0 ]
+}
+
+@test "⑨服务凭证接线核验：容器 env 含四站键（github token 可选空缺省不注入）" {
+  req_container
+  run docker exec "$CONTAINER" env
+  [ "$status" -eq 0 ]
+  for k in JENKINS_URL JENKINS_USERNAME JENKINS_API_TOKEN \
+           GERRIT_URL GERRIT_USERNAME GERRIT_HTTP_PASSWORD \
+           CONFLUENCE_URL CONFLUENCE_PERSONAL_TOKEN \
+           JIRA_URL JIRA_PERSONAL_TOKEN; do
+    echo "$output" | grep -qE "^${k}=" || fail "容器 env 缺 $k（services 节→deploy -e 接线断）"
+  done
+  if echo "$output" | grep -q '^GITHUB_MCP_TOKEN='; then
+    echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN=' || fail "github 双键注入断链（MCP_TOKEN 有而官方键无）"
+  fi
 }
