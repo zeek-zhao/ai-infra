@@ -29,7 +29,10 @@ except ImportError:
     yaml = None
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(BASE))
+# ROOT=仓根（#59 重组后本文件位于 solutions/gateway/deploy-suite/ 三层深——
+# 原 2×dirname 解析到 solutions/ 致 import core ModuleNotFoundError；需求方 2026-12-26
+# 批准本一行修复）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BASE)))
 
 CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
 RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
