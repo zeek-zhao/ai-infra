@@ -92,7 +92,12 @@ answers: render-input
 	@sed -i -e "s/^PUID=auto$$/PUID=$(PUID_EFF)/" -e "s/^PGID=auto$$/PGID=$(PGID_EFF)/" $(SOL_DIR)/config.yaml
 	@printf 'SOLUTION=%s\nCONTAINER_NAME=%s\nPORT=%s\n' '$(SOLUTION)' '$(SOLUTION)' '$(CONTAINER_PORT)' >> $(SOL_DIR)/config.yaml
 	@printf 'PROBE=%s\n' '$(PROBE)' >> $(SOL_DIR)/config.yaml
-	@echo "answers 合成完成: $(SOL_DIR)/config.yaml"
+	@TOKEN_VAL=$$(awk -F': ' '$$1=="  github_mcp_token" {print $$2}' $(CONFIG_YAML) | head -1 | tr -d '"'); \
+	if [ -n "$$TOKEN_VAL" ]; then \
+		printf 'GITHUB_MCP_TOKEN=%s\nGITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$$TOKEN_VAL" "$$TOKEN_VAL" >> $(SOL_DIR)/config.yaml; \
+	fi
+	@chmod 600 $(SOL_DIR)/config.yaml
+	@echo "answers 合成完成: $(SOL_DIR)/config.yaml（0600——站点凭证零入库红线）"
 
 up: certs answers
 	@/bin/sh $(DEPLOY_CLI) deploy_suite_run \

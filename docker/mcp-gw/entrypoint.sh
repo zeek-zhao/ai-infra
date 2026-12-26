@@ -50,6 +50,20 @@ chown -R "$PUID:$PGID" "/home/$RUN_USER" /data 2>/dev/null || \
 export HOME="/home/$RUN_USER"
 echo "[entrypoint] normalized: $(id "$RUN_USER" 2>/dev/null | head -c 60)"
 
+# gerrit 站接线（需求方 2026-12-27 拍板键名 GERRIT_URL → 1.0.8 官方消费面=JSON
+# 配置文件 default_gerrit_base_url/gerrit_hosts（wheel 源码实证）——由 env 生成配置
+# 并导出官方键 GERRIT_CONFIG_PATH/GERRIT_BASE_URL；GERRIT_USERNAME/GERRIT_HTTP_PASSWORD
+# 该版本无消费字段，env 预留传导（版本升级即用））
+if [ -n "${GERRIT_URL:-}" ]; then
+  printf '{"default_gerrit_base_url":"%s","gerrit_hosts":[{"external_url":"%s"}]}\n' \
+    "$GERRIT_URL" "$GERRIT_URL" > "/home/$RUN_USER/gerrit-config.json"
+  chmod 0600 "/home/$RUN_USER/gerrit-config.json" 2>/dev/null || true
+  chown "$PUID:$PGID" "/home/$RUN_USER/gerrit-config.json" 2>/dev/null || true
+  export GERRIT_CONFIG_PATH="/home/$RUN_USER/gerrit-config.json"
+  export GERRIT_BASE_URL="$GERRIT_URL"
+  echo "[entrypoint] gerrit config generated: $GERRIT_CONFIG_PATH"
+fi
+
 # 全部进程以宿主用户运行（无 CMD 形态防御=缺省 supergateway sse，与 Dockerfile CMD 同源）
 if [ "$#" -eq 0 ]; then
   set -- /usr/local/bin/supergateway --stdio github-mcp-server stdio --port 8888 \

@@ -17,3 +17,17 @@
 - 影响面：`docker/Dockerfile.mcp-gw`、`docker/mcp-gw/entrypoint.sh`（新增）
 - 验收：`solutions/mcp-gw/tests/mcp-gw.bats` 用例②⑧ + `features/mcp-gw/mcp-gw.feature` UID 归一/data 权限场景
 - TODO（需求 PR）：nodes/mcp-gw.md「USER 10001 非 root；tini 入口」→「PUID/PGID 归一；tini+entrypoint 入口」
+
+## 2026-12-27 站点凭证 services 节接线（需求方拍板）
+
+- sample 增 services 节（11 键：github 1 + jenkins 3 + gerrit 3 + atlassian 4）——逐项注释
+  语义/必填性/降级行为；占位安全形式（example.com/<USERNAME>/<TOKEN>），凭证零入库红线
+- 官方键名逐站实证：github=v2.4.2 消费 GITHUB_PERSONAL_ACCESS_TOKEN（dummy→401 实测；
+  拍板点名 GITHUB_MCP_TOKEN 非官方键——双键同值注入兼容）；jenkins 三键=镜像启动校验
+  输出实证；atlassian 四键=0.24.11 wheel 源码在册；gerrit 1.0.8 官方消费面=JSON 配置
+  文件（GERRIT_CONFIG_PATH/GERRIT_BASE_URL）——entrypoint 由 GERRIT_URL 生成
+  /home/mcp/gerrit-config.json 并导出官方键（该版本无用户名/密码消费字段，预留传导）
+- 链路：services.* →（MAPPING OPTIONAL 扩展+胶水 github 双键）→ answers(0600) →
+  deploy -e → 容器 env → 各站进程消费
+- 验收：bats ⑨ 接线核验（env 键在场）；github 真实检索数据断言需 GITHUB_MCP_TOKEN
+  （无 token=设备流引导——v2.4.2 实证，「公共只读检索」口径待需求方复核）
