@@ -38,6 +38,12 @@ dev_user: dev
 puid: auto
 pgid: auto
 
+# ── 登录密码 ────────────────────────────────────────────────────────
+# dev_user 的 SSH 密码登录密码（entrypoint chpasswd 设置；sshd PasswordAuthentication
+# 由 entrypoint drop-in 开启）。缺省 123（需求方拍板）——弱密码仅供开发调试，
+# 部署态请修改为强密码；正式值不入公开仓（本文件=样例）。
+user_password: "123"
+
 # ── 端口（默认零暴露）──────────────────────────────────────────────
 # 宿主端口映射表（host: container，空 {} = 零 -p 映射）
 # 默认：{} 零暴露——一切访问走容器间网络（docker network + 容器名）或组网件网内直达；
@@ -57,10 +63,11 @@ volumes:
   # 默认：devbox-ssh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
   home: devbox-ssh-home
 
-# ── 组网件开关 ──────────────────────────────────────────────────────
-# 容器内组网件开关（env 传导 entrypoint；网内直达=SSH 经组网件网络零宿主映射访问）
-# 注：当前 ghcr devbox-ssh:stable 未内置组网件二进制——开关接线已通，镜像补齐后生效
-components:
-  tailscale: false    # 默认：false；可取值：true | false
-  easytier: false     # 默认：false；可取值：true | false
-  cloudflared: false  # 默认：false；可取值：true | false
+# ── FileBrowser 挂载根（配置化）─────────────────────────────────────
+# filebrowser 数据视图根（容器内路径）。缺省 home = 登录用户 HOME
+# （/home/<dev_user>，用户数据视图——与 config/ports.yaml「filebrowser-data 可写
+# 数据视图」语义一致）；可取值：
+#   home               → /home/<dev_user>（缺省）
+#   work               → volumes.work 的宿主路径（容器内同路径 bind）
+#   /abs/container/path → 任意容器内绝对路径（字面量）
+filebrowser_root: home
