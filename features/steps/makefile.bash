@@ -13,11 +13,17 @@ step_given_Makefile_配置变量已就绪() {
 
 
 step_when_执行_make_up() {
-  # Runfile 目标包装 deploy_suite_run（读 config.yaml 唯一源——certs/config 就绪）
+  # Runfile 目标包装 deploy_suite_run（读 gateway.yaml 唯一源→渲染变量→deploy --config）
+  # BDD 语境：独立 gateway.yaml 副本（sample cp + <ORG> 填实），零污染仓树
+  local cfg="$RUNTIME_CERTS/../gateway-config.yaml"
+  if [ ! -f "$cfg" ]; then
+    cp "$MAKEFILE_DIR/gateway.sample.yaml" "$cfg"
+    sed -i 's|<ORG>|zeek-zhao|g' "$cfg"
+  fi
   cd "$MAKEFILE_DIR"
-  GATEWAY_YAML="$RUNTIME_CERTS/../gateway-config.yaml" \
   DEPLOY_ROOT="/tmp/gw-makefile-deploy" \
-  make up CERTS="$RUNTIME_CERTS" DEPLOY_ROOT="/tmp/gw-makefile-deploy" \
+  CONFIG_YAML="$cfg" \
+  make up DEPLOY_ROOT="/tmp/gw-makefile-deploy" CONFIG_YAML="$cfg" \
     > /tmp/make-up.log 2>&1 || true
   cd - >/dev/null
 }
