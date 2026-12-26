@@ -148,3 +148,17 @@ Feature: 组件化网关与入口联动渲染
     When 夹具移除
     Then 路由消失
     And 运行时清理
+
+  @contract(makefile-up, 60)
+  Scenario: make up 部署容器常驻且 HTTPS 服务可用（宿主语境；嵌套 docker 测试容器挂载源宿主路径限制——集成代理宿主复验）
+    Given Makefile 配置变量已就绪
+    When 执行 make up
+    Then 容器 Up
+    And HTTPS homepage 200
+    And /selfcheck 报告 200
+
+  @contract(makefile-down, 0)
+  Scenario: make down 移除容器（宿主语境同上）
+    Given gateway 容器 Up
+    When 执行 make down
+    Then 容器移除
