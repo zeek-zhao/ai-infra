@@ -139,6 +139,12 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     core_fail CORE-FS-001 "gw_render_entries 产物为空或过小（$(wc -c < "$out") 字节）——静默空配置快速失败"
     return $?
   fi
+  # 未替换 {{VAR}} 占位残留检测（gw-mcp-dyn：比静默缺失更早暴露缺哪几个变量）
+  leftover=$(grep -oE '\{\{[A-Za-z_][A-Za-z0-9_]*\}\}' "$out" 2>/dev/null | sort -u | tr '\n' ' ')
+  if [ -n "$leftover" ]; then
+    core_fail CORE-FS-001 "渲染产物存在未替换占位: $leftover"
+    return $?
+  fi
   printf 'entries=%s\n' "$out"
   if [ -n "$sout" ]; then
     rnd_render "$TPL_DIR/homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
