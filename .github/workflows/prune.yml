@@ -37,7 +37,7 @@ jobs:
       matrix:
         # 交付 7 + 缓存 13 = 20 包（mirror 18 件由上游 tag 滚动语义覆盖，retain3 同规
         # 适用——逐包清理红线：每包按名过滤）
-        name: [base, sources, core, node, python, go, java, rust, cli, test, debug, monitor, devbox-base, devbox-ssh, devbox-ssh-plus, devbox-dsh, gateway, mcp-gw, magpie-gw, deploy-kit]
+        name: [base, sources, core, node, python, go, java, rust, cli, test, debug, monitor, devbox-base, devbox-ssh, devbox-ssh-plus, devbox-dsh, gateway, mcp-gw, magpie-gw]
     steps:
       - uses: actions/checkout@v4
       - name: 安装 crane（go-containerregistry v0.20.3）
