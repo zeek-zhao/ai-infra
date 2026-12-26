@@ -2,50 +2,83 @@
 # gateway.sample.yaml —— gateway 正式配置样例（最全配置项版本）
 # =====================================================================
 # 用法：
-#   1) cp gateway.sample.yaml gateway.yaml
+#   1) make config（或 cp gateway.sample.yaml gateway.yaml）
 #   2) 填写各项（语义/默认/可取值见逐项注释）
-#   3) make up   （读 gateway.yaml 唯一源部署；手编后重部署生效）
+#   3) make certs → make up（读 gateway.yaml 唯一源部署；手编后重部署生效）
 # 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓；
-#       恢复=从备份仓拉回放回本目录原位（solutions/gateway/gateway.yaml）。
+#       恢复=从备份仓拉回放回原位，或 sample cp → 填写。
+# 注释纪律：逐项注释只放键上一行，禁行内注释（渲染链不剥行内注释——
+# 行内 # 会被当作值尾巴带入部署）。
 # =====================================================================
 
 # ── 镜像 ──
-# gateway 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
-# 默认：ghcr.io/<ORG>/ai-infra/gateway:stable
+# gateway 镜像引用（升级换版本改此 tag；digest 锁定形态亦可；只从 ghcr 拉取禁止本地编译）
+# 填写：将 <ORG> 占位替换为实际组织名
 image: ghcr.io/<ORG>/ai-infra/gateway:stable
 
-# ── 端口 ──
-# HTTPS 端口（caddy 监听 + 宿主映射成对；手编后 make up 重部署生效）
+# ── 端口·容器内监听类（进程在容器内监听的端口；不经宿主映射即零暴露）──
+# HTTPS 端口（caddy 容器内监听；宿主映射见 https_publish/https_host_port）
 # 默认：8000；可取值：1024-65535 内未占用端口
 https_port: 8000
-# VPN 端口（组网件启用时的宿主映射；默认关时不生效）
-# 默认：9999
+# VPN 端口（vpn 组件容器内监听；宿主映射见 vpn_publish/vpn_host_port）
+# 默认：9999；vpn 组件默认关时不生效
 vpn_port: 9999
+# 自检守护端口（容器内 127.0.0.1 专用；/selfcheck/* 反代目标；恒不对外映射）
+# 默认：9998
+selfcheck_port: 9998
+
+# ── 端口·宿主对外映射类（默认仅 https=服务门户例外；其余零暴露可配）──
+# https 宿主映射开关（服务门户例外——需求方浏览器验收入口，默认映射 LAN 直连）
+# 默认：true；可取值：true | false（false=隧道模式 0 映射）
+https_publish: true
+# https 宿主端口（与 https_port 成对映射；异端口映射=宿主口≠https_port）
+# 默认：8000（与 https_port 同端口）；可取值：1024-65535 内未占用端口
+https_host_port: 8000
+# vpn 宿主映射开关（默认零暴露；vpn 组件启用且需 LAN 直连时改 true）
+# 默认：false；可取值：true | false
+vpn_publish: false
+# vpn 宿主端口（vpn_publish: true 时与 vpn_port 成对映射；异端口映射=宿主口≠vpn_port）
+# 默认：9999（与 vpn_port 同端口）；可取值：1024-65535 内未占用端口
+vpn_host_port: 9999
 
 # ── 用户归一 ──
-# 容器内 dev 用户 uid/gid
+# 容器内 dev 用户 uid/gid（挂载权限一致——宿主/容器同 uid 才可写）
 # 默认：auto（=宿主 id -u/id -g 动态探测）；可取值：auto | 数值
 puid: auto
 pgid: auto
 
 # ── 组件开关（收敛 v2：仅组网件 env 驱动；服务路由=标签动态发现）──
 components:
-  tailscale: false      # 默认：false（authkey 经 token_get 零明文引用）
-  easytier: false       # 默认：false
-  cloudflared: false    # 默认：false（token 经 token_get:CF_KEY）
-  vpn: none             # 默认：none（关）；可取值：none | exit-node | upstream
+  # tailscale 组网件开关（authkey 经 token_get 零明文引用，不真实认证）
+  # 默认：false；可取值：true | false
+  tailscale: false
+  # easytier 组网件开关
+  # 默认：false；可取值：true | false
+  easytier: false
+  # cloudflared 隧道开关（token 经 token_get:CF_KEY 零明文引用，不真实建隧道）
+  # 默认：false；可取值：true | false
+  cloudflared: false
+  # vpn 形态（exit-node=出口节点；upstream=上游接入）
+  # 默认：none（关）；可取值：none | exit-node | upstream
+  vpn: none
 
 # ── 挂载与质检 ──
-sock_ro: true          # 默认：true（docker.sock 只读挂载/动态发现通道）
-selfcheck_port: 9998   # 默认：9998（网关 /selfcheck/* 反代目标）
+# docker.sock 只读挂载（标签动态发现+容器纳管检测通道；只读零写风险）
+# 默认：true；可取值：true | false
+sock_ro: true
 
 # ── 证书路径（容器内路径）──
 # 部署侧 certgen 产物 <部署根>/gateway/certs/ 经 ro 挂载至容器内路径
+# 默认：容器内 /etc/gateway/certs/（宿主产物路径由部署编排固定接线，无需手编）
 tls_cert: /etc/gateway/certs/gateway.crt
 tls_key: /etc/gateway/certs/gateway.key
 
 # ── 网络 ──
-network: ai-infra-net  # 默认：ai-infra-net（动态发现依赖同网容器名解析）
+# 容器网络（动态发现依赖同网容器名解析；部署编排幂等前置创建）
+# 默认：ai-infra-net
+network: ai-infra-net
 
 # ── 域名 ──
-site_domain: gateway.lan  # 默认：ai-infra.lan；可取值：LAN 可解析域名
+# 站点域名（homepage 入口 home.<域名>；certgen CN=gateway.<域名>）
+# 默认：gateway.lan；可取值：LAN 可解析域名
+site_domain: gateway.lan

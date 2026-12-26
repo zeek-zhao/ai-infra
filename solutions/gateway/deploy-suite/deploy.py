@@ -29,7 +29,10 @@ except ImportError:
     yaml = None
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(BASE))
+# PR #59 重组后本文件位于 solutions/gateway/deploy-suite/（三层深）——ROOT=仓根
+# 需 3×dirname；原 2×dirname 落在 solutions/，common/scripts/docker 全部不可达
+# （make certs→up 全链断链根因；需求方已批准本处跨 deps 修复独立落位 feat/gateway）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BASE)))
 
 CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
 RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
@@ -188,13 +191,49 @@ def do_config_locate(argv):
     return answers, 0, skip_pf, deploy_root, solution, "defaults"
 
 
+def _load_ports_yaml(path):
+    """极简 ports.yaml 读取（stdlib 零依赖；schema v2 顶层 ports: 列表条目键值）。
+
+    宿主 devbox 镜像/容器语境无 pyyaml（gw-entry BDD 实证：yaml=None 裸崩
+    AttributeError）——端口真源读取收敛单实现，形状稳定（- 条目 + key: value）。
+    """
+    entries, cur = [], None
+    with open(path, encoding="utf-8") as fh:
+        for raw in fh:
+            s = raw.strip()
+            if not s or s.startswith("#"):
+                continue
+            if s.startswith("- "):
+                cur = {}
+                entries.append(cur)
+                s = s[2:].strip()
+            if cur is None or ":" not in s:
+                continue
+            k, v = s.split(":", 1)
+            k, v = k.strip(), v.strip()
+            if v in ("null", "~", ""):
+                v = None
+            elif v == "true":
+                v = True
+            elif v == "false":
+                v = False
+            elif v.lstrip("-").isdigit():
+                v = int(v)
+            cur[k] = v
+    return {"ports": entries}
+
+
 def declared_host_port(solution, answers):
     """PF-001 语义修正（批 2 收敛）：preflight 端口占用检查=声明 host_port
-    （config/ports.yaml 真源；宿主侧检查）——非容器内 port。无声明回退容器 port。"""
+    （config/ports.yaml 真源；宿主侧检查）——非容器内 port。显式 HTTPS_HOST_PORT
+    （sample 宿主映射类）优先——手编 https_host_port 后预检对齐实际映射口；
+    无声明回退容器 port。"""
+    explicit = str(answers.get("HTTPS_HOST_PORT") or "").strip()
+    if explicit.isdigit() and 1 <= int(explicit) <= 65535:
+        return int(explicit)
     ports_yaml = os.path.join(ROOT, "config", "ports.yaml")
     try:
-        import yaml
-        doc = yaml.safe_load(open(ports_yaml, encoding="utf-8"))
+        doc = _load_ports_yaml(ports_yaml)
         for e in doc.get("ports", []):
             if e.get("solution") == solution and e.get("published") is True:
                 hp = e.get("host_port")
@@ -261,7 +300,7 @@ def port_mappings(solution, container_port):
     if not os.path.isfile(ports_yaml):
         emit("WARN", "ports.yaml 缺失: %s（端口映射退化为同端口）" % ports_yaml)
         return maps
-    doc = yaml.safe_load(open(ports_yaml, encoding="utf-8"))
+    doc = _load_ports_yaml(ports_yaml)
     for e in doc.get("ports", []):
         if e.get("solution") != solution or e.get("published") is not True:
             continue
@@ -297,12 +336,34 @@ def deploy_suite_run(argv):
         os.makedirs(os.path.join(sol_dir, sub), exist_ok=True)
     config_yaml = os.path.join(sol_dir, "config.yaml")
     if solution == "gateway":
+        # 独立 TTY 语境（无 --config）默认镜像=gateway（do_config_locate 兜底
+        # answers 恒含 devbox 缺省 IMAGE_REF——仅 defaults 路径覆写，config 唯一
+        # 源/Makefile 流程显式提供时不触碰）
+        if cfg_src == "defaults" or not answers.get("IMAGE_REF"):
+            answers["IMAGE_REF"] = "ghcr.io/zeek-zhao/ai-infra/gateway:stable"
+        # defaults（TTY/独立）语境渲染键兜底：声明模板全量 {{VAR}} 集齐——
+        # 显式 config 流程各键齐备（setdefault 不触碰）；TTY 三问答案随后覆盖
+        for _k, _v in (("GW_HTTPS_PORT", "8000"), ("VPN_PORT", "9999"),
+                       ("SOCK_RO", "true"), ("SELFCHECK_PORT", "9998"),
+                       ("NETWORK", "ai-infra-net"), ("SITE_DOMAIN", "gateway.lan"),
+                       ("TLS_CERT", "/etc/gateway/certs/gateway.crt"),
+                       ("TLS_KEY", "/etc/gateway/certs/gateway.key"),
+                       ("GATEWAY_TAILSCALE", "false"), ("GATEWAY_EASYTIER", "false"),
+                       ("GATEWAY_CLOUDFLARED", "false"), ("GATEWAY_VPN", "none"),
+                       ("HTTPS_PUBLISH", "true")):
+            answers.setdefault(_k, _v)
         # CORE_STATE_DIR=方案子目录（gateway 部署全部读写限定 gateway/ 内）
         os.environ["CORE_STATE_DIR"] = os.path.join(sol_dir, "state")
         core.state_ready()
-        # PUID/PGID 缺省=宿主探测（id -u/id -g 动态）
-        answers.setdefault("PUID", str(os.getuid()))
-        answers.setdefault("PGID", str(os.getgid()))
+        # 声明渲染外挂键（declaration.tpl 渲染位）：宿主映射类键由端口决策导出；
+        # CADDYFILE=容器内挂载路径（部署编排固定接线，同 GW_TLS_* 形态）
+        answers.setdefault("CADDYFILE", "/etc/caddy/Caddyfile")
+        answers.setdefault("HOST_PORT_HTTPS",
+                           str(answers.get("HTTPS_HOST_PORT")
+                               or answers.get("GW_HTTPS_PORT") or "8000"))
+        answers.setdefault("HOST_PORT_VPN",
+                           str(answers.get("VPN_HOST_PORT")
+                               or answers.get("VPN_PORT") or "9999"))
         # 最小交互提示（仅 TTY 且无显式 answers 文件——问三样：部署根/HTTPS 端口/组网开关）
         if cfg_src == "defaults" and sys.stdin.isatty():
             try:
@@ -323,13 +384,20 @@ def deploy_suite_run(argv):
             except EOFError:
                 pass
         # config.yaml 唯一源：不存在=answers 种子落盘；存在=读回权威覆盖 answers
+        # （双形态读回：KEY=VALUE=Makefile gw-yaml-to-vars 渲染形态；KEY: VALUE=
+        #  种子 YAML 形态——手编联动两形态皆生效；KEY=VALUE 以 = 先于 : 判定）
         if os.path.isfile(config_yaml):
             with open(config_yaml, encoding="utf-8") as fh:
                 for line in fh:
                     line = line.strip()
-                    if not line or line.startswith("#") or ":" not in line:
+                    if not line or line.startswith("#"):
                         continue
-                    k, v = line.split(":", 1)
+                    if "=" in line and (":" not in line or line.index("=") < line.index(":")):
+                        k, v = line.split("=", 1)
+                    elif ":" in line:
+                        k, v = line.split(":", 1)
+                    else:
+                        continue
                     answers[k.strip()] = v.strip()
             # GW_HTTPS_PORT 手编联动：PORT 声明/端口映射/probe 同源
             if answers.get("GW_HTTPS_PORT"):
@@ -342,6 +410,12 @@ def deploy_suite_run(argv):
                     if k != "ANSWERS_FILE":
                         fh.write(f"{k}: {answers[k]}\n")
             emit("INFO", "config.yaml 种子落盘: %s" % config_yaml)
+        # PUID/PGID 缺省/auto=宿主探测（M2：auto=宿主 id -u/id -g 探测；置于
+        # config.yaml 读回之后——读回权威覆盖不得把 auto 回退成未解析态）
+        if str(answers.get("PUID", "auto")) in ("", "auto"):
+            answers["PUID"] = str(os.getuid())
+        if str(answers.get("PGID", "auto")) in ("", "auto"):
+            answers["PGID"] = str(os.getgid())
 
     # 拆旧（批 2 收敛任务 2）：本项目容器按名过滤拆除——旧实例占用声明 host_port
     # 时 preflight 不再自阻断（幂等重部署：真占用=非本项目进程才阻断）
@@ -408,8 +482,12 @@ def deploy_suite_run(argv):
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
         run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
-    # 收敛 v2：GW_HTTPS_PORT 手编联动（gateway）——映射宿主端口与 caddy 监听同源
-    # （重建 -p 对：移除旧 "-p","宿主:容器" 二元组，替换为 GW_HTTPS_PORT 成对映射）
+    # 收敛 v2：GW_HTTPS_PORT 手编联动（gateway）——映射宿主端口与 caddy 监听同源。
+    # 端口决策（需求拍板）落位：两类拆分=容器内端口（GW_HTTPS_PORT/VPN_PORT）与
+    # 宿主对外映射（HTTPS_HOST_PORT/VPN_HOST_PORT）；https 默认映射=服务门户例外
+    # （需求方浏览器验收入口，LAN 直连对齐 ports.yaml loopback:false）；其余端口
+    # （vpn 等）默认零暴露，VPN_PUBLISH=true 显式开启；HTTPS_PUBLISH=false=隧道
+    # 模式 0 映射
     if solution == "gateway" and (declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")):
         hp = declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")
         cleaned = []
@@ -422,8 +500,18 @@ def deploy_suite_run(argv):
                 skip_next = True
                 continue
             cleaned.append(a)
-        run_args = cleaned + ["-p", "127.0.0.1:%s:%s" % (hp, hp),
-                              "-p", "127.0.0.1:9999:9999"]
+        run_args = cleaned
+        hp_publish = (declkv.get("HTTPS_PUBLISH") or answers.get("HTTPS_PUBLISH")
+                      or "true").strip().lower() != "false"
+        if hp_publish:
+            hp_host = (answers.get("HTTPS_HOST_PORT") or declkv.get("HTTPS_HOST_PORT")
+                       or hp)
+            run_args += ["-p", "%s:%s" % (hp_host, hp)]
+        if (answers.get("VPN_PUBLISH") or declkv.get("VPN_PUBLISH")
+                or "false").strip().lower() == "true":
+            vp_cont = answers.get("VPN_PORT") or "9999"
+            vp_host = answers.get("VPN_HOST_PORT") or vp_cont
+            run_args += ["-p", "%s:%s" % (vp_host, vp_cont)]
     # G+D 同网互通前置：声明 network 在位 → docker network create（幂等）
     net_name = declkv.get("network")
     if net_name:
@@ -434,7 +522,8 @@ def deploy_suite_run(argv):
     certs_dir = os.path.join(sol_dir, "certs")
     if solution == "gateway":
         cg = _sh(["bash", os.path.join(ROOT, "docker", "gateway", "certgen.sh"),
-                  certs_dir, "gateway.ai-infra.lan"], capture=True)
+                  certs_dir, "gateway." + answers.get("SITE_DOMAIN", "gateway.lan")],
+                 capture=True)
         if cg.returncode != 0:
             emit("WARN", "certgen 失败: %s" % (cg.stderr or "").strip()[-200:])
         # env 值=容器内路径（Caddyfile tls 引用容器内路径；宿主产物经 certs 挂载可达）
@@ -488,16 +577,21 @@ def deploy_suite_run(argv):
         if "https://" not in body or "tls " not in body:
             missing.append("HTTPS 站点段缺失（tls 证书行未渲染）")
         if missing:
-            core_fail("CORE-FS-001",
+            core.fail("CORE-FS-001",
                       "渲染产物校验未过（" + "；".join(missing) + "）")
     if solution == "gateway" and os.path.isfile(caddy_rendered):
         run_args += ["-v", caddy_rendered + ":/etc/caddy/Caddyfile:ro"]
+    # homepage 服务卡同源挂载（gw_render_entries --services-out 产物 → homepage
+    # config/services.yaml——homepage 链路接线：UI 卡片=渲染清单同源，零双处维护）
+    svc_yaml = os.path.join(sol_dir, "render", "homepage-services.yaml")
+    if solution == "gateway" and os.path.isfile(svc_yaml):
+        run_args += ["-v", svc_yaml + ":/opt/homepage/config/services.yaml:ro"]
     if declkv.get("network"):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
-    for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "GATEWAY_TAILSCALE",
-                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED"):
+    for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "SITE_DOMAIN", "GATEWAY_TAILSCALE",
+                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED", "GATEWAY_VPN"):
         val = declkv.get(env_key) or answers.get(env_key)
         if val:
             run_args += ["-e", f"{env_key}={val}"]
@@ -546,6 +640,30 @@ def deploy_suite_run(argv):
         report_write(deploy_root, solution)
         core.fail("DEPLOY-VER-002", "自检失败且回滚失败")
         return EXIT_VER_FAIL
+
+    # homepage in-gateway 启动兜底（D20 homepage 链路接线；临时方案注明：当前
+    # ghcr 镜像烘焙入口尚未含 homepage 启动——镜像只拉取禁本地编译；本步幂等
+    # 重启（镜像入口更新后仍收敛同配置）。HOMEPAGE_ALLOWED_HOSTS=homepage v2.11
+    # host 校验白名单（宿主映射口+容器内口双形态，站点域名取部署配置）
+    if solution == "gateway":
+        site = answers.get("SITE_DOMAIN") or "gateway.lan"
+        hpv = answers.get("GW_HTTPS_PORT") or "8000"
+        allowed = ("home.%s:%s,home.%s,localhost:%s,localhost,"
+                   "127.0.0.1:%s,127.0.0.1" % (site, hpv, site, hpv, hpv))
+        hb = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "sh", "-c",
+                  # 存活探测幂等（每次部署=全新容器；pkill -f 会在 exec 语境自伤，
+                  # 弃用——已存活则 noop，未起才拉起）
+                  "curl -s -o /dev/null --max-time 2 http://127.0.0.1:3000/ && exit 0; "
+                  "PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production "
+                  "HOMEPAGE_ALLOWED_HOSTS='%s' "
+                  "nohup node /opt/homepage/server.js >/var/log/homepage.log 2>&1 & "
+                  "sleep 2; exit 0"
+                  % allowed], capture=True)
+        if hb.returncode != 0:
+            emit("WARN", "homepage 启动兜底失败: %s" % (hb.stderr or "").strip()[-200:])
+        else:
+            emit("INFO", "homepage 就绪（容器内 3000；经 https home.%s:%s 反代）"
+                 % (site, hpv))
 
     # ⑥ 报告三份
     report_write(deploy_root, solution)
