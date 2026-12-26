@@ -12,6 +12,7 @@ import re
 import sys
 
 # 键名映射表（唯一事实源）：语义键 → 渲染模板变量名
+# REQUIRED MAPPING：缺任一键快速失败（映射唯一实现契约）
 MAPPING = {
     "https_port": "GW_HTTPS_PORT",
     "vpn_port": "VPN_PORT",
@@ -29,6 +30,24 @@ MAPPING = {
     "components.easytier": "GATEWAY_EASYTIER",
     "components.cloudflared": "GATEWAY_CLOUDFLARED",
     "components.vpn": "GATEWAY_VPN",
+}
+
+# OPTIONAL MAPPING（需求方 2026-12-27 拍板：MAPPING 扩展 services.* 站点凭证键→
+# 渲染/环境变量）。缺省不报错——gateway.yaml 无 services 节不受影响；mcp-gw
+# sample 全键在位即传导。github token 不在此表：可空缺省语义（空=公共只读子集）
+# 与 REQUIRED 契约冲突，由 mcp-gw Makefile 胶水按非空注入（GITHUB_MCP_TOKEN +
+# GITHUB_PERSONAL_ACCESS_TOKEN 双键同值）。
+OPTIONAL_MAPPING = {
+    "services.jenkins_url": "JENKINS_URL",
+    "services.jenkins_username": "JENKINS_USERNAME",
+    "services.jenkins_api_token": "JENKINS_API_TOKEN",
+    "services.gerrit_url": "GERRIT_URL",
+    "services.gerrit_username": "GERRIT_USERNAME",
+    "services.gerrit_http_password": "GERRIT_HTTP_PASSWORD",
+    "services.confluence_url": "CONFLUENCE_URL",
+    "services.confluence_personal_token": "CONFLUENCE_PERSONAL_TOKEN",
+    "services.jira_url": "JIRA_URL",
+    "services.jira_personal_token": "JIRA_PERSONAL_TOKEN",
 }
 
 
@@ -71,6 +90,11 @@ def main():
             missing.append(sem)
             continue
         lines.append(f"{var}={val}")
+    # OPTIONAL MAPPING：在场才传导（缺省静默跳过——gateway.yaml 无 services 节不受影响）
+    for sem, var in sorted(OPTIONAL_MAPPING.items()):
+        val = src.get(sem)
+        if val:
+            lines.append(f"{var}={val}")
     # PUID/PGID auto → 宿主探测（部署语境）
     if src.get("puid") in (None, "", "auto"):
         lines.append(f"PUID_AUTO={src.get('puid', 'auto')}")
