@@ -8,21 +8,15 @@
 # 启用集 KEY=VALUE：GATEWAY_HOMEPAGE/GATEWAY_TAILSCALE/GATEWAY_EASYTIER/
 # GATEWAY_CLOUDFLARED/GATEWAY_VPN(exit-node|upstream)/SITE_DOMAIN/VPN_UPSTREAM
 
-# 探测优先级：cwd 仓库布局（本地 bash source 开发）→ $0（部署编排 $0=CLI_GW）
-_here=""
-if [ -f "common/gateway/gateway.sh" ] && [ -f "common/core/core.sh" ]; then
-  _here=$(CDPATH= cd -- "common/gateway" && pwd)
-elif [ -f "$(dirname -- "$0")/../core/core.sh" ]; then
-  _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-fi
-[ -n "$_here" ] || _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-TPL_DIR="${GW_TPL_DIR:-$_here/../../docker/gateway/templates}"
+# 探测优先级：方案目录归位后 $0 唯一（CLI_GW=cli.sh，BDD cwd=仓根同 $0 路径）
+_here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+TPL_DIR="${GW_TPL_DIR:-$_here/../../../docker/gateway/templates}"
 if [ ! -d "$TPL_DIR" ]; then
   TPL_DIR="$(CDPATH= cd -- "$TPL_DIR" 2>/dev/null && pwd)"
 fi
-. "$_here/../render/render.sh"
-# shellcheck source=../core/core.sh
-. "$_here/../core/core.sh"
+. "$_here/../../common/render/render.sh"
+# shellcheck source=../../../common/core/core.sh
+. "$_here/../../common/core/core.sh"
 
 _gw_var() { # <key> <default>
   eval "printf '%s' \"\${$1:-$2}\""

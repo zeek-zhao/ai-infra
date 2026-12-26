@@ -1,11 +1,11 @@
 #!/bin/sh
-# common/volume-init/cli.sh —— volume-init 命令行分发器（dash）
+# solutions/gateway/core-gw/cli.sh —— gateway 命令行分发器（dash）
 # 用法：cli.sh <function> [args...]；退出码 = 函数返回码（errors.yaml 语义）
 set -u
 
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-# shellcheck source=init.sh
-. "$here/init.sh"
+# shellcheck source=gateway.sh
+. "$here/gateway.sh"
 
 core_state_ready
 CORE_CALL_START_MS=$(core_now_ms)

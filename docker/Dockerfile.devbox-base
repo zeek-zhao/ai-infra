@@ -14,7 +14,7 @@ RUN apt-get update \
 # 模板种子（来自 cli 层模板：omz 定制/vim/LazyVim；volume-init 首启按 preserve 计划铺入）
 COPY docker/cli/skel /opt/ai-infra/skel
 COPY docker/devbox-base/preserve.txt /opt/ai-infra/preserve.txt
-COPY common/volume-init /usr/lib/ai-infra/volume-init
+COPY common/docker/volume-init /usr/lib/ai-infra/volume-init
 # init.sh 相对依赖链（source ../docker/docker.sh）——镜像内同构布局（公共能力唯一实现：装文件不复制逻辑）
 COPY common/docker /usr/lib/ai-infra/docker
 COPY docker/devbox-base/entrypoint.sh /usr/local/bin/entrypoint.sh
