@@ -178,12 +178,19 @@ load '../steps/volume'"
     gateway)
       feat="$ROOT/features/gateway/$t.feature"
       gen="$ROOT/features/gateway/.gen-$t.bats"
-      if [ "$t" = runtime-discovery ]; then
+          if [ "$t" = runtime-discovery ]; then
         extra_load="load '../steps/gateway'
-load '../steps/runtime'"
+load '../steps/runtime'
+load '../steps/makefile'"
+      elif [ "$t" = makefile ]; then
+        extra_load="load '../steps/core'
+load '../steps/makefile'
+load '../steps/runtime'
+load '../steps/gateway'"
       else
         extra_load="load '../steps/gateway'
-load '../steps/runtime'"
+load '../steps/runtime'
+load '../steps/makefile'"
       fi
       setup_line='setup() { core_setup; }'
       teardown_line='teardown() { core_teardown; }'
