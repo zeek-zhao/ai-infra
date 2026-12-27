@@ -24,8 +24,15 @@ RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@
 
 # DSH Web 启动包装（supervisord [program:dsh] 调用；运行态解析容器主接口 IP 传 --host）
 COPY docker/devbox-dsh/devbox-dsh-web.sh /usr/local/bin/devbox-dsh-web.sh
-# 四服务编排 conf（sshd/ttyd/filebrowser 继承 + dsh 第四程序；整文件替换语义）
+# 四服务编排 conf（sshd/ttyd/filebrowser 继承 + dsh 第四程序；与 CMD/make up 的
+# -c /etc/supervisor/conf.d/devbox-dsh.conf 路径严格对齐——需求方崩溃循环根因修复：
+# 旧脚手架期 CI 构建的镜像缺本 COPY，make up 显式注入 conf 路径即「could not find
+# config file」崩溃循环）
 COPY docker/devbox-dsh/devbox-dsh-supervisor.conf /etc/supervisor/conf.d/devbox-dsh.conf
+# 基底旧 conf 清除（防双 conf 混淆——CMD 仅指向 devbox-dsh.conf）：ghcr 新版基底实测携
+# /etc/supervisor/conf.d/devbox-ssh.conf（硬编码 dev/1000、无 dsh 程序），本地旧基底为
+# devbox.conf——两名一并 rm -f（幂等，不存在的名字无害）
+RUN rm -f /etc/supervisor/conf.d/devbox-ssh.conf /etc/supervisor/conf.d/devbox.conf
 RUN chmod 0755 /usr/local/bin/devbox-dsh-web.sh \
     && sh -n /usr/local/bin/devbox-dsh-web.sh
 
@@ -35,13 +42,16 @@ ENV DSH_WEB_PORT=8080
 ENV DSH_PROFILE=web
 EXPOSE 8080
 
-# 冒烟自检（DSH 全局在位+版本输出 + pnpm 在位 + 四程序 conf 齐 + 包装脚本可执行；
-# npm root -g 目录断言替代管道 grep——hadolint DL4006 规避）
+# 冒烟自检（DSH 全局在位+版本输出 + pnpm 在位 + 四程序 conf 齐 + 旧 conf 已清除 +
+# 包装脚本可执行；npm root -g 目录断言替代管道 grep——hadolint DL4006 规避）
 RUN test -d "$(npm root -g)/@deepseek-ai/dsh" \
     && dsh --version \
     && pnpm --version >/dev/null \
+    && test -f /etc/supervisor/conf.d/devbox-dsh.conf \
     && [ "$(grep -c '^\[program:' /etc/supervisor/conf.d/devbox-dsh.conf)" = "4" ] \
     && grep -q '^\[program:dsh\]' /etc/supervisor/conf.d/devbox-dsh.conf \
+    && [ ! -e /etc/supervisor/conf.d/devbox-ssh.conf ] \
+    && [ ! -e /etc/supervisor/conf.d/devbox.conf ] \
     && echo devbox-dsh-smoke-ok
 
 # CMD：继承 devbox-ssh 形态——entrypoint（PUID/PGID/dev_user 归一→模板首启→执行分流）
