@@ -1,8 +1,8 @@
 #!/bin/bash
 # docker/gateway/gateway-entrypoint.sh —— gateway 容器入口（批 1 缺陷修复：秒退四项）
-# 链路：certgen（无证书则自签生成，产物 /etc/gateway/certs）→ Caddyfile
-# （无挂载配置则用镜像内烘焙基线）→ selfcheck-daemon 后台 → exec caddy run 前台
-# （覆盖 base 的 /bin/sh -c 畸形入口——devbox-dsh 同款前车之鉴）
+# 链路：证书检查（部署侧 certgen 产物 ro 挂载）→ Caddyfile
+# （无挂载配置则用镜像内烘焙基线）→ selfcheck-reporter/route-sync/mdns 后台 →
+# supervisor 归一编排（镜像 CI 层）或 exec caddy run 前台（兜底链）
 set -eu
 
 CERT_DIR="${GW_CERT_DIR:-/etc/gateway/certs}"
@@ -17,11 +17,11 @@ fi
 export TLS_CERT="$CERT_DIR/gateway.crt"
 export TLS_KEY="$CERT_DIR/gateway.key"
 
-# 2) Caddyfile：无挂载配置则落镜像内烘焙基线（F1 端口参数化 GW_HTTPS_PORT 默认
-#    8000 对齐 ports.yaml；F2 handle 顺序消 respond 兜底抢占 /selfcheck/*）
-HTTPS_PORT="${GW_HTTPS_PORT:-8000}"
+# 2) Caddyfile：无挂载配置则落镜像内烘焙基线（GW_HTTPS_PORT 默认 443=v3 容器内
+#    统一 HTTPS 入口；/selfcheck=报告目录 file_server 直出——零端口 reporter）
+HTTPS_PORT="${GW_HTTPS_PORT:-443}"
 if [ ! -s "$CADDYFILE" ]; then
-  mkdir -p "$(dirname "$CADDYFILE")"
+  mkdir -p "$(dirname "$CADDYFILE")" /etc/caddy/services /etc/caddy/dynamic
   cat > "$CADDYFILE" <<CADDY
 {
 	auto_https off
@@ -30,9 +30,11 @@ if [ ! -s "$CADDYFILE" ]; then
 
 https://:${HTTPS_PORT} {
 	tls {env.TLS_CERT} {env.TLS_KEY}
-	handle /selfcheck/* {
-		reverse_proxy 127.0.0.1:9998
+	handle_path /selfcheck/* {
+		root * /opt/ai-infra/reports/selfcheck
+		file_server browse
 	}
+	import /etc/caddy/services/*.caddy
 	import /etc/caddy/dynamic/*.caddy
 	handle {
 		respond "ai-infra gateway"
@@ -40,8 +42,9 @@ https://:${HTTPS_PORT} {
 }
 
 http://:80 {
-	handle /selfcheck/* {
-		reverse_proxy 127.0.0.1:9998
+	handle_path /selfcheck/* {
+		root * /opt/ai-infra/reports/selfcheck
+		file_server browse
 	}
 	handle {
 		respond "ai-infra gateway"
@@ -51,15 +54,15 @@ CADDY
 fi
 
 # 3) homepage in-gateway（D20 默认启用）：standalone node 后台常驻（容器内
-#    127.0.0.1:3000；经 caddy home.<域名> 反代——homepage 链路打通本步）
+#    127.0.0.1:3000；经 caddy 反代——任意 Host 经 header_up 归一进 UI）
 #    GATEWAY_HOMEPAGE=false 显式关闭；产物缺失仅告警不阻断（caddy/自检仍可用）
 HOMEPAGE_DIR=/opt/homepage
 GW_SITE="${SITE_DOMAIN:-gateway.lan}"
-GW_HP="${GW_HTTPS_PORT:-8000}"
+GW_HP="${GW_HTTPS_PORT:-443}"
 export HOMEPAGE_ALLOWED_HOSTS="home.${GW_SITE}:${GW_HP},home.${GW_SITE},localhost:${GW_HP},localhost,127.0.0.1:${GW_HP},127.0.0.1"
 if [ "${GATEWAY_HOMEPAGE:-${HOMEPAGE_ENABLED_DEFAULT:-true}}" != "false" ] \
    && [ -f "$HOMEPAGE_DIR/server.js" ]; then
-  echo "gateway-entrypoint: 启动 homepage（容器内 3000；caddy home.<域名> 反代）"
+  echo "gateway-entrypoint: 启动 homepage（容器内 3000；caddy 反代）"
   # 看护循环（homepage 进程名 next-server；route-sync 卡片变更会 SIGTERM 触发
   # 重启换卡——无热重载实证；supervisor 路径由 autorestart 承担同语义）
   ( while true; do
@@ -91,14 +94,15 @@ if [ "${GATEWAY_MDNS:-true}" != "false" ]; then
   fi
 fi
 
-# 4) selfcheck-daemon + route-sync 后台（统一质检中心 R-A；服务路由动态发现 v2）
-python3 /opt/ai-infra/selfcheck-daemon.py &
+# 4) selfcheck-reporter（零端口周期质检→报告目录；v3 替代 9998 监听 daemon）
+#    + route-sync 后台（服务路由动态发现；静态/动态双轨之动态轨）
+python3 /opt/ai-infra/selfcheck-reporter.py >> /var/log/selfcheck-reporter.log 2>&1 &
 SELFCHECK_PID=$!
-python3 /opt/ai-infra/route-sync.py &
+python3 /opt/ai-infra/route-sync.py >> /var/log/route-sync.log 2>&1 &
 ROUTE_SYNC_PID=$!
 
 # 5) supervisor 归一编排优先（镜像 CI 层含 supervisor 后生效——五程序：
-#    caddy/homepage/selfcheck/route-sync/mdns-announce，mdns 失败自动重启）；
+#    caddy/homepage/selfcheck-reporter/route-sync/mdns-announce，失败自动重启）；
 #    现役镜像（只拉不编）回退 bash 兜底链（上方已起各进程 + exec caddy 前台）
 if command -v supervisord >/dev/null 2>&1 && [ -f /opt/ai-infra/supervisord-gw.conf ]; then
   echo "gateway-entrypoint: supervisor 编排（五程序归一）"
@@ -106,6 +110,6 @@ if command -v supervisord >/dev/null 2>&1 && [ -f /opt/ai-infra/supervisord-gw.c
 fi
 
 # 6) caddy 前台（PID 1 语义：常驻）
-export GW_HTTPS_PORT="${GW_HTTPS_PORT:-8000}"
+export GW_HTTPS_PORT="${GW_HTTPS_PORT:-443}"
 echo "gateway-entrypoint: 启动 caddy（$CADDYFILE，HTTPS:$GW_HTTPS_PORT）"
 exec caddy run --config "$CADDYFILE" --adapter caddyfile

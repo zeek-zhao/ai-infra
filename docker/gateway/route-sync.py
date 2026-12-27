@@ -29,7 +29,7 @@ LABEL_PREFIX = "ai-infra.service."
 # （supervisor autorestart / 入口看护循环自动拉起——无热重载实证）
 HP_CFG = os.environ.get("HOMEPAGE_SERVICES_YAML", "/opt/homepage/config/services.yaml")
 HP_SITE = os.environ.get("SITE_DOMAIN", "gateway.lan")
-HP_PORT = os.environ.get("GW_HTTPS_PORT", "8000")
+HP_PORT = os.environ.get("GW_HTTPS_PORT", "443")
 
 
 def _sock_request(method, path):

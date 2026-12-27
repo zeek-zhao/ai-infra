@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-# solutions/gateway/deploy-suite/deploy.py —— gateway 部署编排（python 权威；原 common/deploy）
+# solutions/gateway/deploy.py —— gateway 部署编排（python 权威；v3 平铺方案根）
 #
 # 契约：contracts/deploy.yaml（deploy@1.0.0，待需求方确认）。
-# 编排者原则：一切能力复用既有模块——preflight/render/backup/docker/core rpt
+# 编排者原则：一切能力复用既有模块——preflight/render/docker/core rpt
 # 经各自 CLI 子进程调用，零重复实现（03 §4.1）。
 #
-# 六步编排（deploy_suite_run）：
-#   ① 配置定位：--config || 部署根既有 <solution>.env || 备份（本地快照）恢复
-#      || 内建默认（非交互）；显式 --config 不可读 → DEPLOY-CFG-001 exit 2
+# v3 变更：统一输出目录 <部署根>/output/{certs,render/{Caddyfile,services/},
+# state/,reports/{selfcheck/}}（report.yaml/json/md→output/reports/；answers/
+# state→output/state/，answers.env 0600）；备份（bak_*）引用全清（v3 需求方拍板）。
+#
+# 五步编排（deploy_suite_run）：
+#   ① 配置定位：--config || 部署根既有 <solution>.env || 内建默认（非交互）；
+#      显式 --config 不可读 → DEPLOY-CFG-001 exit 2
 #   ② preflight（--skip-preflight 可跳）：阻断 → DEPLOY-PF-001 exit 1
 #   ③ 渲染（rnd_render ×2 幂等逐字节比对——承缺陷 #4 语义）：失败 → CFG-001 exit 2
-#   ④ pre-restore 快照（bak_create）→ 拉起（dk_cli run -d）
-#   ⑤ 自检（部署声明 probe）：失败 → 停容器 + bak_restore 回滚 →
-#      VER-001 exit 4（回滚成功）/ VER-002 exit 5（回滚失败）
-#   ⑥ 报告（core rpt_* 三份）落部署根
+#   ④ 拉起（dk_cli run -d）
+#   ⑤ 自检（部署声明 probe）：失败 → 停容器 → VER-001 exit 4
+#   ⑥ 报告（core rpt_* 三份）落 output/reports/
 # SIGINT → 尽力停容器 → DEPLOY-USR-001 exit 130。
 #
 # answers：KEY=VALUE 文件；非交互默认值见 contracts/deploy.yaml rule 5。
@@ -29,17 +32,14 @@ except ImportError:
     yaml = None
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-# PR #59 重组后本文件位于 solutions/gateway/deploy-suite/（三层深）——ROOT=仓根
-# 需 3×dirname；原 2×dirname 落在 solutions/，common/scripts/docker 全部不可达
-# （make certs→up 全链断链根因；需求方已批准本处跨 deps 修复独立落位 feat/gateway）
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BASE)))
+# v3 目录规整：本文件平铺方案根 solutions/gateway/（两层深）——ROOT=仓根 2×dirname
+ROOT = os.path.dirname(os.path.dirname(BASE))
 
 CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
 RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
 DOCKER_CLI = os.path.join(ROOT, "common", "docker", "cli.sh")
-BACKUP_CLI = os.path.join(ROOT, "common", "backup", "cli.sh")
 PREFLIGHT = os.path.join(ROOT, "scripts", "preflight.sh")
-CLI_GW = os.path.join(ROOT, "solutions", "gateway", "core-gw", "cli.sh")
+CLI_GW = os.path.join(ROOT, "solutions", "gateway", "cli.sh")
 
 sys.path.insert(0, os.path.join(ROOT, "common", "core"))
 import core  # noqa: E402  —— 复用事件流与统一出口
@@ -80,12 +80,12 @@ def report_add(iid, name, status, fix="", detail=""):
     REPORT_ITEMS.append((iid, name, status, fix, detail))
 
 
-def report_write(deploy_root, solution):
-    """经 core rpt_* 三份落部署根（尽力而为，失败不改变编排退出码）。"""
+def report_write(report_dir):
+    """经 core rpt_* 三份落 output/reports/（尽力而为，失败不改变编排退出码）。"""
     try:
         host = os.uname().nodename
         core_cli = ["/bin/sh", CORE_CLI]
-        _sh(core_cli + ["rpt_init", "deploy", "--solution", solution, "--host", host])
+        _sh(core_cli + ["rpt_init", "deploy", "--solution", "gateway", "--host", host])
         for iid, name, status, fix, detail in REPORT_ITEMS:
             args = ["rpt_item", iid, name, status]
             if status == "FAIL":
@@ -94,7 +94,8 @@ def report_write(deploy_root, solution):
                 args += ["--detail", detail]
             _sh(core_cli + args)
         _sh(core_cli + ["rpt_finish"])
-        _sh(core_cli + ["rpt_write", deploy_root])
+        os.makedirs(report_dir, exist_ok=True)
+        _sh(core_cli + ["rpt_write", report_dir])
     except Exception as exc:  # noqa: BLE001
         emit("WARN", "报告写出失败: %s" % exc)
 
@@ -108,10 +109,10 @@ def stop_container(name):
 
 
 def on_sigint(signum, frame):
-    emit("WARN", "SIGINT 用户中止：尽力回滚")
+    emit("WARN", "SIGINT 用户中止：尽力停容器")
     if CONTAINER:
         stop_container(CONTAINER)
-    report_write(os.path.expanduser("~/ai-infra"), "devbox-ssh")
+    report_write(os.path.join(os.path.expanduser("~/ai-infra"), "output", "reports"))
     core.fail("DEPLOY-USR-001", "用户中止（SIGINT）")
     sys.exit(EXIT_USR)
 
@@ -149,7 +150,9 @@ def do_config_locate(argv):
         else:
             i += 1
     os.makedirs(deploy_root, exist_ok=True)
-    os.environ["CORE_STATE_DIR"] = os.path.join(deploy_root, solution, "state")
+    # gateway=统一输出目录 v3：<部署根>/output/state/（其余方案沿用旧布局）
+    state_dir = os.path.join(deploy_root, "output" if solution == "gateway" else solution, "state")
+    os.environ["CORE_STATE_DIR"] = state_dir
     os.makedirs(os.environ["CORE_STATE_DIR"], exist_ok=True)
     core.state_ready()
 
@@ -173,20 +176,6 @@ def do_config_locate(argv):
         answers.update(read_answers(existing))
         solution = answers.get("SOLUTION", solution)
         return answers, 0, skip_pf, deploy_root, solution, "deploy-root"
-    # 备份（本地快照）恢复路径
-    r = _sh(["/bin/sh", BACKUP_CLI, "bak_latest", solution,
-             "--backup-root", os.path.join(deploy_root, "backups")], capture=True)
-    latest = ""
-    for line in (r.stdout or "").splitlines():
-        if line.startswith("latest="):
-            latest = line[len("latest="):]
-    if latest:
-        tmp = os.path.join(deploy_root, ".restore")
-        _sh(["/bin/sh", BACKUP_CLI, "bak_restore", latest, tmp], capture=True)
-        envf = os.path.join(tmp, solution + ".env")
-        if os.path.isfile(envf):
-            answers.update(read_answers(envf))
-            return answers, 0, skip_pf, deploy_root, solution, "backup"
     # 全部默认（非交互）
     return answers, 0, skip_pf, deploy_root, solution, "defaults"
 
@@ -249,7 +238,10 @@ def do_preflight(deploy_root, answers):
     if hp is None:
         # 无端口语义（defaults 形态）——preflight 端口检查跳过
         return True
-    r = _sh(["/bin/sh", PREFLIGHT, "--deploy-root", deploy_root, "--port", str(hp)])
+    # v3 统一输出目录：preflight 报告收敛 output/reports/preflight/
+    report_dir = os.path.join(deploy_root, "output", "reports", "preflight")
+    r = _sh(["/bin/sh", PREFLIGHT, "--deploy-root", deploy_root,
+             "--report-dir", report_dir, "--port", str(hp)])
     return r.returncode == 0
 
 
@@ -258,8 +250,9 @@ def do_render(solution, deploy_root, answers):
     tpl = os.path.join(ROOT, "solutions", solution, "deploy", "declaration.tpl")
     if not os.path.isfile(tpl):
         return None, "声明模板缺失: %s" % tpl
-    # 收敛 v2：声明渲染工作目录=方案子目录 state/（按方案隔离）
-    work = os.path.join(deploy_root, solution, "state", "render")
+    # 声明渲染工作目录=统一输出目录（gateway=output/state/render；v3）
+    work = os.path.join(deploy_root, "output" if solution == "gateway" else solution,
+                        "state", "render")
     os.makedirs(work, exist_ok=True)
     outs = []
     for i in (1, 2):
@@ -329,11 +322,12 @@ def deploy_suite_run(argv):
     emit("INFO", "配置来源: %s（solution=%s container=%s）" % (cfg_src, solution, container))
     print("answers=%s" % cfg_src)
 
-    # ── 收敛 v2：按方案隔离部署目录 + config.yaml 唯一源（gateway 最小可用）──
-    sol_dir = os.path.join(deploy_root, solution)
+    # ── v3：统一输出目录 <部署根>/output/（gateway）──
+    sol_dir = os.path.join(deploy_root, "output" if solution == "gateway" else solution)
     os.makedirs(sol_dir, exist_ok=True)
-    for sub in ("certs", "render", "state"):
+    for sub in ("certs", "render", "state", os.path.join("reports", "selfcheck")):
         os.makedirs(os.path.join(sol_dir, sub), exist_ok=True)
+    report_dir = os.path.join(sol_dir, "reports")
     config_yaml = os.path.join(sol_dir, "config.yaml")
     if solution == "gateway":
         # 独立 TTY 语境（无 --config）默认镜像=gateway（do_config_locate 兜底
@@ -343,7 +337,7 @@ def deploy_suite_run(argv):
             answers["IMAGE_REF"] = "ghcr.io/zeek-zhao/ai-infra/gateway:stable"
         # defaults（TTY/独立）语境渲染键兜底：声明模板全量 {{VAR}} 集齐——
         # 显式 config 流程各键齐备（setdefault 不触碰）；TTY 三问答案随后覆盖
-        for _k, _v in (("GW_HTTPS_PORT", "8000"), ("VPN_PORT", "9999"),
+        for _k, _v in (("GW_HTTPS_PORT", "443"), ("VPN_PORT", "9999"),
                        ("SOCK_RO", "true"), ("SELFCHECK_PORT", "9998"),
                        ("NETWORK", "ai-infra-net"), ("SITE_DOMAIN", "gateway.lan"),
                        ("TLS_CERT", "/etc/gateway/certs/gateway.crt"),
@@ -363,18 +357,18 @@ def deploy_suite_run(argv):
                                or answers.get("GW_HTTPS_PORT") or "8000"))
         answers.setdefault("HOST_PORT_VPN",
                            str(answers.get("VPN_HOST_PORT")
-                               or answers.get("VPN_PORT") or "9999"))
+                               or answers.get("VPN_PORT") or "443"))
         # 最小交互提示（仅 TTY 且无显式 answers 文件——问三样：部署根/HTTPS 端口/组网开关）
         if cfg_src == "defaults" and sys.stdin.isatty():
             try:
                 val = input(f"[deploy] 部署根 [{deploy_root}]: ").strip()
                 if val:
                     deploy_root = os.path.expanduser(val)
-                    sol_dir = os.path.join(deploy_root, solution)
-                    for sub in ("certs", "render", "state"):
+                    sol_dir = os.path.join(deploy_root, "output" if solution == "gateway" else solution)
+                    for sub in ("certs", "render", "state", os.path.join("reports", "selfcheck")):
                         os.makedirs(os.path.join(sol_dir, sub), exist_ok=True)
                     os.environ["CORE_STATE_DIR"] = os.path.join(sol_dir, "state")
-                val = input("[deploy] HTTPS 端口 [8000]: ").strip()
+                val = input("[deploy] HTTPS 端口 [443]: ").strip()
                 if val:
                     answers["GW_HTTPS_PORT"] = val
                 for comp in ("TAILSCALE", "EASYTIER", "CLOUDFLARED"):
@@ -430,47 +424,29 @@ def deploy_suite_run(argv):
             report_add("PF", "部署前预检", "FAIL",
                        fix="按 preflight 报告 FAIL 项处理，或 --skip-preflight 强制继续",
                        detail="preflight 存在阻断项")
-            report_write(deploy_root, solution)
+            report_write(report_dir)
             core.fail("DEPLOY-PF-001", "预检存在阻断项（--skip-preflight 可跳过）")
             return EXIT_PF
     else:
         report_add("PF", "部署前预检", "SKIP", detail="--skip-preflight 跳过")
 
     # ③ 渲染（幂等复验）
-    answers_env = os.path.join(deploy_root, solution, "state", "answers.env")
+    answers_env = os.path.join(sol_dir, "state", "answers.env")
     os.makedirs(os.path.dirname(answers_env), exist_ok=True)
     with open(answers_env, "w", encoding="utf-8") as fh:
         for k in sorted(answers):
             fh.write("%s=%s\n" % (k, answers[k]))
+    os.chmod(answers_env, 0o600)  # 凭据态文件收 state/ 0600（v3 密钥归一）
     answers["ANSWERS_FILE"] = answers_env
     decl, err = do_render(solution, deploy_root, answers)
     if decl is None:
         report_add("RND", "声明渲染", "FAIL", fix="检查部署声明模板与答案", detail=err)
-        report_write(deploy_root, solution)
+        report_write(report_dir)
         core.fail("DEPLOY-CFG-001", "声明渲染失败: %s" % err)
         return EXIT_CFG
     report_add("RND", "声明渲染", "PASS", detail="幂等复验通过")
     declkv = parse_declaration(decl)
     print("declaration=%s" % decl)
-
-    # pre-restore 快照（restore.yaml 布局）
-    sol_dir = os.path.join(deploy_root, solution)
-    os.makedirs(sol_dir, exist_ok=True)
-    r = _sh(["/bin/sh", BACKUP_CLI, "bak_create", deploy_root, solution,
-             "--backup-root", os.path.join(deploy_root, "backups")], capture=True)
-    snap = ""
-    for line in (r.stdout or "").splitlines():
-        if line.startswith("snapshot="):
-            snap = line[len("snapshot="):]
-    if r.returncode != 0 or not snap:
-        report_add("SNAP", "pre-restore 快照", "FAIL", fix="检查部署根可写", detail="bak_create 失败")
-        report_write(deploy_root, solution)
-        core.fail("CORE-FS-001", "pre-restore 快照创建失败")
-        return 1
-    report_add("SNAP", "pre-restore 快照", "PASS", detail=snap)
-    print("snapshot=%s" % snap)
-
-
 
     # ④ 拉起（替换式：先删同名旧容器，重复部署幂等）
     stop_container(declkv["name"])
@@ -549,7 +525,7 @@ def deploy_suite_run(argv):
         # 经 deploy.py 进程 env 传入 gw_render_entries）
         gr = _sh(["env", "CORE_STATE_DIR=" + os.environ["CORE_STATE_DIR"],
             "GW_TPL_DIR=" + os.path.join(ROOT, "docker", "gateway", "templates"),
-            "/bin/sh", CLI_GW, "gw_render_entries", "--config", decl,
+            "/bin/sh", CLI_GW, "gateway", "gw_render_entries", "--config", decl,
             "--out", caddy_rendered,
             "--services-out", os.path.join(sol_dir, "render",
                                            "homepage-services.yaml"),
@@ -587,6 +563,16 @@ def deploy_suite_run(argv):
     svc_yaml = os.path.join(sol_dir, "render", "homepage-services.yaml")
     if solution == "gateway" and os.path.isfile(svc_yaml):
         run_args += ["-v", svc_yaml + ":/opt/homepage/config/services.yaml"]
+    # v3 按服务分模板（静态轨）：渲染服务片段目录 → /etc/caddy/services（ro，
+    # 站点内 import 展开）；动态轨=route-sync /etc/caddy/dynamic（勿混）
+    svc_dir = os.path.join(sol_dir, "render", "services")
+    if solution == "gateway" and os.path.isdir(svc_dir):
+        run_args += ["-v", svc_dir + ":/etc/caddy/services:ro"]
+    # v3 统一质检报告目录（零端口 reporter 产物）→ caddy /selfcheck/* file_server
+    # 直出（rw：容器内 reporter 周期写，宿主同路径可读）
+    sc_dir = os.path.join(sol_dir, "reports", "selfcheck")
+    if solution == "gateway" and os.path.isdir(sc_dir):
+        run_args += ["-v", sc_dir + ":/opt/ai-infra/reports/selfcheck"]
     if declkv.get("network"):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
@@ -610,38 +596,12 @@ def deploy_suite_run(argv):
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
     if r.returncode != 0:
         report_add("RUN", "拉起容器", "FAIL", fix="检查镜像与参数（dk_cli 事件流）")
-        report_write(deploy_root, solution)
+        report_write(report_dir)
         core.fail("DK-CLI-002", "拉起失败: %s" % declkv["image"])
         return 1
     report_add("RUN", "拉起容器", "PASS", detail=declkv["name"])
     emit("INFO", "已拉起: %s" % declkv["name"])
     print("container=%s" % declkv["name"])
-
-    # ⑤ 自检（部署声明 probe；失败回滚）
-    probe = declkv.get("probe") or "true"
-    probe_cmd = ["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "bash", "-c", probe]
-    r = _sh(probe_cmd, capture=True)
-    # 诊断取证：VER 失败时输出探针 rc/stdout/stderr 全文
-    if r.returncode != 0:
-        emit("WARN", "VER probe 诊断: rc=%d stdout=%r stderr=%r"
-             % (r.returncode, (r.stdout or "")[-400:], (r.stderr or "")[-400:]))
-    if r.returncode == 0:
-        report_add("VERIFY", "自检探针", "PASS", detail=declkv.get("probe"))
-    else:
-        report_add("VERIFY", "自检探针", "FAIL",
-                   fix="按探针输出修复后重试；回滚快照见报告 artifacts",
-                   detail="探针失败: %s" % declkv.get("probe"))
-        stop_container(declkv["name"])
-        rb = _sh(["/bin/sh", BACKUP_CLI, "bak_restore", snap, sol_dir], capture=True)
-        if rb.returncode == 0:
-            report_add("ROLLBACK", "回滚", "PASS", detail="容器已停 + 快照已恢复")
-            report_write(deploy_root, solution)
-            core.fail("DEPLOY-VER-001", "自检失败，已成功回滚")
-            return EXIT_VER_OK
-        report_add("ROLLBACK", "回滚", "FAIL", fix="立即人工介入，使用 L4 从备份仓重建")
-        report_write(deploy_root, solution)
-        core.fail("DEPLOY-VER-002", "自检失败且回滚失败")
-        return EXIT_VER_FAIL
 
     # homepage in-gateway 启动兜底（D20 homepage 链路接线；临时方案注明：当前
     # ghcr 镜像烘焙入口尚未含 homepage 启动——镜像只拉取禁本地编译；看护循环
@@ -649,7 +609,7 @@ def deploy_suite_run(argv):
     # host 校验白名单（宿主映射口+容器内口双形态，站点域名取部署配置）
     if solution == "gateway":
         site = answers.get("SITE_DOMAIN") or "gateway.lan"
-        hpv = answers.get("GW_HTTPS_PORT") or "8000"
+        hpv = answers.get("GW_HTTPS_PORT") or "443"
         allowed = ("home.%s:%s,home.%s,localhost:%s,localhost,"
                    "127.0.0.1:%s,127.0.0.1" % (site, hpv, site, hpv, hpv))
         hb = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "sh", "-c",
@@ -684,9 +644,47 @@ def deploy_suite_run(argv):
             emit("WARN", "route-sync 新版落位失败: %s" % (rs.stderr or "").strip()[-200:])
         else:
             emit("INFO", "route-sync 已升级（homepage 动态卡片能力）")
+        # selfcheck-reporter 落位+启动（临时方案注明：现役 ghcr 镜像烘焙 selfcheck
+        # -daemon（9998 监听旧形态）——镜像只拉不编，CI 重建后容器内自带 reporter，
+        # docker cp 覆盖幂等收敛；零端口周期报告，失败仅告警不阻断部署）
+        sc_src = os.path.join(ROOT, "docker", "gateway", "selfcheck-reporter.py")
+        _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "cp", sc_src,
+             declkv["name"] + ":/opt/ai-infra/selfcheck-reporter.py"], capture=True)
+        sc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", declkv["name"], "sh", "-c",
+                  "pkill -f 'selfcheck-dae[m]on' 2>/dev/null; "
+                  "pkill -f 'selfcheck-report[e]r' 2>/dev/null; exit 0"], capture=True)
+        sc2 = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", declkv["name"], "sh", "-c",
+                   "GW_DEPLOY_ROOT=%s nohup python3 /opt/ai-infra/selfcheck-reporter.py "
+                   ">/var/log/selfcheck-reporter.log 2>&1 & exit 0" % deploy_root],
+                  capture=True)
+        if sc.returncode != 0 or sc2.returncode != 0:
+            emit("WARN", "selfcheck-reporter 落位失败: %s"
+                 % ((sc.stderr or "") + (sc2.stderr or "")).strip()[-200:])
+        else:
+            emit("INFO", "selfcheck-reporter 已就位（零端口周期质检→output/reports/selfcheck）")
+
+
+    # ⑤ 自检（部署声明 probe；失败回滚）
+    probe = declkv.get("probe") or "true"
+    probe_cmd = ["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "bash", "-c", probe]
+    r = _sh(probe_cmd, capture=True)
+    # 诊断取证：VER 失败时输出探针 rc/stdout/stderr 全文
+    if r.returncode != 0:
+        emit("WARN", "VER probe 诊断: rc=%d stdout=%r stderr=%r"
+             % (r.returncode, (r.stdout or "")[-400:], (r.stderr or "")[-400:]))
+    if r.returncode == 0:
+        report_add("VERIFY", "自检探针", "PASS", detail=declkv.get("probe"))
+    else:
+        report_add("VERIFY", "自检探针", "FAIL",
+                   fix="按探针输出修复后重试；输出见事件流",
+                   detail="探针失败: %s" % declkv.get("probe"))
+        stop_container(declkv["name"])
+        report_write(report_dir)
+        core.fail("DEPLOY-VER-001", "自检失败（容器已停——v3 备份机制移除，重部署即恢复）")
+        return EXIT_VER_OK
 
     # ⑥ 报告三份
-    report_write(deploy_root, solution)
+    report_write(report_dir)
     emit("INFO", "部署成功: solution=%s container=%s" % (solution, declkv["name"]))
     print("report=%s" % os.path.join(deploy_root, "report.yaml"))
     return 0

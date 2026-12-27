@@ -10,33 +10,36 @@
 #   M4 权限一致 挂载目录宿主/容器权限一致硬检测（perm-check，up/check 前置）
 #   M5 只拉不编 镜像只从 ghcr 拉取（IMAGE_REF 全 YAML 读取），禁止本地编译
 #
+# v3 统一输出目录：全部产出收进 output/{certs,render/{Caddyfile,services/},
+# state/,reports/{selfcheck/}}（方案根零散落）。
+#
 # 用法：make config → 填写 gateway.yaml → make certs → make up
 # 配置唯一源：gateway.yaml（渲染变量经 scripts/gw-yaml-to-vars.py 唯一映射）
 # 前置：docker 已登录 ghcr；ai-infra-net 网络部署时自动创建
 
 SOLUTION    := gateway
 DEPLOY_ROOT ?= $(CURDIR)
-SOL_DIR     := $(DEPLOY_ROOT)/$(SOLUTION)
+OUTPUT_DIR  := $(DEPLOY_ROOT)/output
+SOL_DIR     := $(OUTPUT_DIR)
 CERTS_DIR   := $(SOL_DIR)/certs
 RENDER      := $(SOL_DIR)/render/Caddyfile
 DECL        := $(SOL_DIR)/state/render/declaration.1.env
 SAMPLE      := $(CURDIR)/gateway.sample.yaml
 CONFIG_YAML ?= $(CURDIR)/gateway.yaml
 DEPLOY_CFG  := $(SOL_DIR)/config.yaml
+RENDER_VARS := $(SOL_DIR)/state/render-vars.yaml
 REPO        := $(CURDIR)/../..
 VARS_SCRIPT := $(REPO)/scripts/gw-yaml-to-vars.py
-DEPLOY_CLI  := $(REPO)/solutions/gateway/deploy-suite/cli.sh
-GW_CLI      := $(REPO)/solutions/gateway/core-gw/cli.sh
+DEPLOY_CLI  := $(CURDIR)/cli.sh
+GW_CLI      := $(CURDIR)/cli.sh
 CERTGEN     := $(REPO)/docker/gateway/certgen.sh
 
 # ── M2 变量区（gateway.yaml 缺失时 up/certs 前置报错引导 make config）──
 GW_VARS := $(shell test -f $(CONFIG_YAML) && python3 $(VARS_SCRIPT) $(CONFIG_YAML) 2>/dev/null)
 var = $(subst $(1)=,,$(filter $(1)=%,$(GW_VARS)))
-# 需求方格式：值尾随注释（宿主:容器 服务名）——提取剥内联注释（取消注释后值干净）
 yml = $(shell sed -n 's/^$(1):[[:space:]]*//p' $(CONFIG_YAML) 2>/dev/null | sed 's/[[:space:]]*#.*$$//' | head -n1)
 IMAGE       ?= $(call var,IMAGE_REF)
 PORT        ?= $(call var,GW_HTTPS_PORT)
-VPN_PORT    ?= $(call var,VPN_PORT)
 PUID        ?= $(call var,PUID)
 PGID        ?= $(call var,PGID)
 SITE_DOMAIN ?= $(call var,SITE_DOMAIN)
@@ -45,21 +48,21 @@ GATEWAY_TAILSCALE   ?= $(call var,GATEWAY_TAILSCALE)
 GATEWAY_EASYTIER    ?= $(call var,GATEWAY_EASYTIER)
 GATEWAY_CLOUDFLARED ?= $(call var,GATEWAY_CLOUDFLARED)
 GATEWAY_VPN         ?= $(call var,GATEWAY_VPN)
-# 宿主对外映射类（sample 语义键直读——渲染映射表外挂键，宿主侧映射/预检消费）
+# 宿主对外映射类+开关（sample 语义键直读——渲染映射表外挂键，宿主侧消费）
 HTTPS_PUBLISH   ?= $(call yml,https_publish,true)
 HTTPS_HOST_PORT ?= $(call yml,https_host_port,$(PORT))
 VPN_PUBLISH     ?= $(call yml,vpn_publish,false)
-VPN_HOST_PORT   ?= $(call yml,vpn_host_port,$(VPN_PORT))
+VPN_HOST_PORT   ?= $(call yml,vpn_host_port,$(call var,VPN_PORT))
 GATEWAY_MDNS    ?= $(call yml,mdns,true)
 
 .PHONY: up down logs certs check reload config perm-check help
 
 help:
-	@echo "gateway 一键启动七目标（docs/global/11 §3 M1）:"
+	@echo "gateway 一键启动七目标（docs/global/11 §3 M1；v3 统一输出目录 output/）:"
 	@echo "  make config  - 生成 gateway.yaml（sample 副本；已有则不动手编文件）"
 	@echo "  make certs   - certgen 自签证书（已在位跳过；CN=gateway.<site_domain>）"
 	@echo "  make up      - 非交互部署（certs+渲染变量+deploy_suite_run）"
-	@echo "  make down    - 停止并移除 gateway 容器（certs/render/config 保留）"
+	@echo "  make down    - 停止并移除 gateway 容器（output/ 保留）"
 	@echo "  make logs    - gateway 容器日志"
 	@echo "  make check   - preflight 预检 + M4 挂载权限一致硬检测"
 	@echo "  make reload  - 重渲染 Caddyfile + caddy 热加载"
@@ -73,7 +76,8 @@ config:
 
 # ── M4 挂载权限一致硬检测（§2：宿主/容器权限一致——可创建可删除；ro 挂载可读）──
 perm-check:
-	@mkdir -p $(CERTS_DIR) $(SOL_DIR)/render $(SOL_DIR)/state
+	@mkdir -p $(CERTS_DIR) $(SOL_DIR)/render/services $(SOL_DIR)/state \
+		$(SOL_DIR)/reports/selfcheck
 	@test -w $(SOL_DIR) || { echo "M4 权限检测 FAIL: $(SOL_DIR) 宿主不可写"; exit 1; }
 	@test -r $(CERTS_DIR) && test -w $(CERTS_DIR) \
 		|| { echo "M4 权限检测 FAIL: $(CERTS_DIR) 宿主需可读可写（容器 ro 挂载）"; exit 1; }
@@ -88,33 +92,38 @@ certs: $(CONFIG_YAML)
 	@mkdir -p $(CERTS_DIR)
 	@bash $(CERTGEN) $(CERTS_DIR) gateway.$(SITE_DOMAIN)
 
-# 渲染变量落位（gateway.yaml 变更后重渲；映射表外挂键=宿主映射类四键）
+# 渲染变量落位（gateway.yaml 变更后重渲；两段式=先副本垫片再唯一映射）
+# 垫片说明：gw-yaml-to-vars MAPPING 契约要求 vpn_port/selfcheck_port 键在位；
+# sample v3 删除二键（vpn 协议形态注释/selfcheck 零端口注释）——缺省补齐垫片
 $(DEPLOY_CFG): $(CONFIG_YAML) $(VARS_SCRIPT)
-	@mkdir -p $(SOL_DIR)
-	@python3 $(VARS_SCRIPT) $(CONFIG_YAML) > $@
-	@if grep -q '<ORG>' $@; then rm -f $@; \
-		echo "gateway.yaml 未填实：<ORG> 占位（image）——填写后重试" >&2; exit 1; fi
+	@mkdir -p $(SOL_DIR)/state
+	@cp $(CONFIG_YAML) $(RENDER_VARS)
+	@grep -q '^vpn_port:' $(RENDER_VARS) \
+		|| printf 'vpn_port: 9999\n' >> $(RENDER_VARS)
+	@grep -q '^selfcheck_port:' $(RENDER_VARS) \
+		|| printf 'selfcheck_port: 9998\n' >> $(RENDER_VARS)
+	@python3 $(VARS_SCRIPT) $(RENDER_VARS) > $@
 	@printf 'HTTPS_PUBLISH=%s\nHTTPS_HOST_PORT=%s\nVPN_PUBLISH=%s\nVPN_HOST_PORT=%s\nGATEWAY_MDNS=%s\n' \
 		'$(HTTPS_PUBLISH)' '$(HTTPS_HOST_PORT)' '$(VPN_PUBLISH)' '$(VPN_HOST_PORT)' \
 		'$(GATEWAY_MDNS)' >> $@
 
 check: certs perm-check $(DEPLOY_CFG)
-	@/bin/sh $(DEPLOY_CLI) deploy_suite_run \
+	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
 		--config $(DEPLOY_CFG) \
 		--skip-preflight=false
 
 up: certs perm-check $(DEPLOY_CFG)
-	@/bin/sh $(DEPLOY_CLI) deploy_suite_run \
+	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
 		--config $(DEPLOY_CFG)
-	@echo "gateway 已部署（HTTPS:$(PORT)；入口 https://127.0.0.1:$(HTTPS_HOST_PORT)/）"
+	@echo "gateway 已部署（容器内 HTTPS:$(PORT)；宿主入口 https://127.0.0.1:$(HTTPS_HOST_PORT)/）"
 
 down:
 	docker rm -f gateway 2>/dev/null || true
-	@echo "gateway 容器已移除（certs/render/config 保留）"
+	@echo "gateway 容器已移除（output/ 保留）"
 
 logs:
 	docker logs -f gateway
@@ -122,7 +131,7 @@ logs:
 reload: $(CONFIG_YAML)
 	@CORE_STATE_DIR=$(SOL_DIR)/state GW_TPL_DIR=$(REPO)/docker/gateway/templates \
 		GW_TLS_CERT=/etc/gateway/certs/gateway.crt GW_TLS_KEY=/etc/gateway/certs/gateway.key \
-		/bin/sh $(GW_CLI) gw_render_entries \
+		/bin/sh $(GW_CLI) gateway gw_render_entries \
 		--config $(DECL) \
 		--out $(RENDER) \
 		--certs $(CERTS_DIR)

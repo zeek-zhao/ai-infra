@@ -36,14 +36,16 @@ step_then_容器_Up() {
 
 
 step_then_HTTPS_homepage_200() {
-  docker exec gateway curl -sk https://127.0.0.1:8000/ -o /dev/null -w '%{http_code}' 2>/dev/null \
+  # v3：容器内统一 HTTPS 入口 443（宿主映射口 8000 由宿主语境 bats ⑧ 覆验）
+  docker exec gateway curl -sk https://127.0.0.1:443/ -o /dev/null -w '%{http_code}' 2>/dev/null \
     | grep -q 200 || fail "HTTPS homepage 非 200"
 }
 
 
 step_then_selfcheck_报告_200() {
-  docker exec gateway curl -sk https://127.0.0.1:8000/selfcheck/ 2>/dev/null \
-    | grep -q 统一质检报告 || fail "/selfcheck 报告非 200/无质检内容"
+  # v3 零端口：/selfcheck/* = 报告目录 file_server 直出（reporter 周期落盘）
+  docker exec gateway curl -sk https://127.0.0.1:443/selfcheck/latest.html 2>/dev/null \
+    | grep -q 统一质检报告 || fail "/selfcheck/latest.html 非报告/无质检内容"
 }
 
 
