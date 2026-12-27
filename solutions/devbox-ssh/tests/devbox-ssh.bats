@@ -11,8 +11,8 @@
 # 输出：bats TAP 编号 + 用例名（①…⑮ 编号+测什么）+ 结果（ok/not ok/SKIP）。
 # 验收反馈新增：⑦=ttyd WebSocket 实发命令回显；⑧=FileBrowser API login+resources；
 # ⑪=SSH 密码登录；⑫=work 工作区可写+入口；⑬=ttyd 启动目录 /work；⑭=FB 多目录
-# symlink 农场；⑮=容器 IP 登录提示。⑫-⑮ 为镜像内 entrypoint/conf 特性——旧镜像
-# 自动 skip（CI 重建镜像后全量生效）。
+# symlink 农场；⑮=容器 IP 状态行（用户登录横幅在宿主侧 make up 输出）。⑫-⑮ 为
+# 镜像内 entrypoint/conf 特性——旧镜像自动 skip（CI 重建镜像后全量生效）。
 
 # ── 可注入变量（缺省=默认部署形态）────────────────────────────────
 CONTAINER="${DEVBOX_CONTAINER:-devbox-ssh}"
@@ -236,15 +236,17 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     echo "  API 根目录列出: $(echo "$DEVBOX_FB_EXTRA" | tr ' ' ',')" >&3
 }
 
-@test "⑮ 容器 IP 登录提示: entrypoint 横幅 + motd/profile 双通道" {
+@test "⑮ 容器 IP 运行态解析: entrypoint 状态行（docker logs 排查通道；用户横幅在宿主侧 make up）" {
     docker logs "$CONTAINER" 2>&1 | grep -q '容器 IP' || skip "镜像未含 IP 提示特性（CI 重建后生效）"
     run docker logs "$CONTAINER" 2>&1
     ip_line=$(echo "$output" | grep -m1 '容器 IP')
-    echo "  横幅: $ip_line" >&3
+    echo "  状态行: $ip_line" >&3
     [[ "$ip_line" =~ 容器\ IP:\ [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
-    run helper_ssh 'true'
-    run docker exec "$CONTAINER" cat /etc/motd
-    [ "$status" -eq 0 ]
-    echo "  motd: $(echo "$output" | head -1)" >&3
-    [[ "$output" =~ 容器\ IP:\ [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
+    if docker exec "$CONTAINER" grep -q '排查通道' /usr/local/bin/entrypoint.sh 2>/dev/null; then
+        run docker exec "$CONTAINER" sh -c '[ ! -e /etc/motd ]'
+        [ "$status" -eq 0 ]
+        echo "  /etc/motd 不存在（登录横幅已迁移宿主侧，无容器内重复横幅）" >&3
+    else
+        skip "镜像未含横幅精简特性（CI 重建后生效）"
+    fi
 }

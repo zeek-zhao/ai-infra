@@ -148,24 +148,10 @@ for spec in ${DEVBOX_FB_EXTRA:-}; do
   ln -sfn "$fb_target" "$DEV_HOME/$fb_name"
 done
 
-# ── 容器 IP 与服务提示（运行态解析主接口 IP；登录提示=motd+profile 双通道）────
-# IP 形态：hostname -i 首地址（容器主接口运行态解析；devbox-dsh web wrapper 参照
-# 为空壳 stub——本形态与其实测语义一致，见交付报告）
-mkdir -p /usr/local/share
-cat > /usr/local/share/devbox-welcome.sh <<'WEOF'
-#!/bin/sh
-echo "[devbox] 容器 IP: $(hostname -i 2>/dev/null | awk '{print $1}')  登录用户: ${DEV_USER:-dev}  工作区: /work（~/work）"
-echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081（宿主映射见部署 ports 配置）"
-WEOF
-chmod 0755 /usr/local/share/devbox-welcome.sh
-# SSH motd（pam_motd noupdate 通道）——每次启动重写，IP 保持新鲜
-/usr/local/share/devbox-welcome.sh > /etc/motd 2>/dev/null || true
-# bash 会话（ttyd/ssh bash）经 profile.d；zsh 登录会话经 /etc/zsh/zprofile 追加 source（幂等）
-ln -sf /usr/local/share/devbox-welcome.sh /etc/profile.d/zz-devbox-welcome.sh
-if [ -f /etc/zsh/zprofile ] && ! grep -q devbox-welcome /etc/zsh/zprofile 2>/dev/null; then
-  echo '[ -x /usr/local/share/devbox-welcome.sh ] && /usr/local/share/devbox-welcome.sh' >> /etc/zsh/zprofile
-fi
-echo "[entrypoint] 容器 IP: ${CONTAINER_IP:-$(hostname -i 2>/dev/null | awk '{print $1}')}（服务: sshd 22 / ttyd 7681 / filebrowser 8081；工作区 /work→~/work）"
+# ── 容器 IP 状态行（docker logs 排查通道；面向用户的登录横幅已迁移宿主侧
+#    make up 输出——用户不在容器内看横幅，见交付报告）────────────────────
+# IP 形态：hostname -i 首地址（容器主接口运行态解析）
+echo "[entrypoint] 容器 IP: $(hostname -i 2>/dev/null | awk '{print $1}')（服务: sshd 22 / ttyd 7681 / filebrowser 8081；工作区 /work→~/work）"
 
 # 执行分流（继承 devbox-base 选型②：sshd 以 root 起服务——特权端口 22 绑定+
 # hostkeys 0600 标准权限；ttyd/filebrowser 由 supervisord conf user=%(ENV_DEV_USER)s 降权）
