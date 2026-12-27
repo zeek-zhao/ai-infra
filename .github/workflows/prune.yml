@@ -1,9 +1,9 @@
 # =============================================================================
 # prune.yml —— D3：stable-<yyyymmdd> retain-3 清理（build 成功后 workflow_call +
-# 独立 schedule 兜底每日一次）。devbox-dsh 特例（需求方 2026-12-27 批准）：无日期
-# tag 可清；stable-dsh-<dsh版本> 仅保留最新 1 个（被新版取代的旧版删，两 tag 语义一致）。
-# GITHUB_TOKEN packages:write delete；按名过滤红线
+# 独立 schedule 兜底每日一次）。GITHUB_TOKEN packages:write delete；按名过滤红线
 # （AGENTS 硬约束 2：禁无过滤全量删）；主逻辑 scripts/prune-list.py 纯函数可离线单测。
+# 特例分叉（需求方 2026-12-27 批准）：magpie-gw 三 tag（scripts/prune-magpie-list.py）/
+# devbox-dsh 版本锚点（.github/ci/prune-dsh-list.py）。
 # dry_run 输入默认 false；true 时仅输出将删清单不删除。
 # =============================================================================
 name: prune
@@ -39,7 +39,7 @@ jobs:
       matrix:
         # 交付 7 + 缓存 13 = 20 包（mirror 18 件由上游 tag 滚动语义覆盖，retain3 同规
         # 适用——逐包清理红线：每包按名过滤）
-        name: [base, sources, core, node, python, go, java, rust, cli, test, debug, monitor, devbox-base, devbox-ssh, devbox-ssh-plus, devbox-dsh, gateway, mcp-gw, magpie-gw]
+        name: [base, sources, core, node, python, go, java, rust, cli, test, debug, monitor, devbox-base, devbox-ssh, devbox-ssh-plus, devbox-dsh, gateway, mcp-gw, magpie-gw, deploy-kit]
     steps:
       - uses: actions/checkout@v4
       - name: 安装 crane（go-containerregistry v0.20.3）
@@ -51,13 +51,19 @@ jobs:
       - name: ghcr 登录（GITHUB_TOKEN）
         run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: 列 tag → 删除清单计算（devbox-dsh 特例=stable-dsh-保留最新 1 个）
+      - name: 列 tag → 清单计算（特例分叉：magpie-gw 三 tag / devbox-dsh 版本锚点 / 其余日期 retain-3）
         id: calc
         env:
           PKG: ai-infra/${{ matrix.name }}
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          if [ "${{ matrix.name }}" = "devbox-dsh" ]; then
+          if [ "${{ matrix.name }}" = "magpie-gw" ]; then
+            # magpie-gw 三 tag 分叉（需求方 2026-12-27）：stable 滚动不动；stable-<yyyymmdd>
+            # retain-3；stable-magpie-v<版本> 组件锚点保留最新 1 个（语义版本排序；
+            # scripts/prune-magpie-list.py 纯函数可离线单测）
+            crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^(stable-[0-9]{8}|stable-magpie-v[0-9]+\.[0-9]+\.[0-9]+)$' > /tmp/tags.txt || true
+            python3 scripts/prune-magpie-list.py --tags-file /tmp/tags.txt --date-retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
+          elif [ "${{ matrix.name }}" = "devbox-dsh" ]; then
             # devbox-dsh tag 特例（需求方 2026-12-27 批准）：无 stable-<yyyymmdd> 可清；
             # stable-dsh-<dsh版本> 仅保留最新 1 个，被新版取代的旧版删（与 stable 滚动
             # 语义一致）；版本序纯函数 .github/ci/prune-dsh-list.py 可离线单测

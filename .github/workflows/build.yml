@@ -4,7 +4,12 @@ name: build
     branches:
     - main
   pull_request: null
-  workflow_dispatch: null
+  workflow_dispatch:
+    inputs:
+      magpie-digest:
+        description: "magpie-gw 自建基底官方 digest（nightly magpie-upstream-detect 变化时注入；空=用 Dockerfile 锁定默认）"
+        required: false
+        default: ""
 concurrency:
   group: build-${{ github.ref }}
   cancel-in-progress: false
@@ -180,7 +185,9 @@ jobs:
     uses: ./.github/workflows/build-reusable.yml
     with:
       name: magpie-gw
-      upstream-ref: ghcr.io/zeek-zhao/ai-infra/base:stable
+      # 自建形态（需求方 2026-12-27）：官方基底 digest 锁定——nightly 检测变化时经 dispatch 注入，
+      # 常规构建用 Dockerfile 锁定默认值（与 docker/Dockerfile.magpie-gw BUILD_BASE_REF 一致）
+      upstream-ref: ghcr.io/yetone/magpie@${{ inputs.magpie-digest || 'sha256:cf68ef11e961b7b9327e6facf60695cd582da548bb48105feee28c5d42824ea3' }}
       push: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         }}
     secrets: inherit

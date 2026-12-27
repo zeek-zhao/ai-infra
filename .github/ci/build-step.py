@@ -104,6 +104,22 @@ if is_push:
         run(["docker", "tag", image, versioned])
         run(["docker", "push", versioned])
         print(f"devbox-dsh 特例 tag：stable + stable-dsh-{dsh_ver}（跳过 stable-{date}）")
+    elif name == "magpie-gw":
+        # magpie-gw 特例（需求方 2026-12-27 三 tag 方案）：stable + stable-<yyyymmdd> +
+        # stable-magpie-<官方版本> 组件锚点——基底内 magpie 二进制版本探测（探测失败=警告
+        # 不阻断，stable/stable-<date> 已在位，断裂防护不受影响）
+        dated = f"{registry}/{name}:stable-{date}"
+        run(["docker", "tag", image, dated])
+        run(["docker", "push", dated])
+        r = subprocess.run(["docker", "run", "--rm", "--entrypoint", "/magpie", image, "--version"],
+                           capture_output=True, text=True)
+        m = re.search(r"v?(\d+\.\d+\.\d+)", r.stdout or "")
+        if m:
+            anchor = f"{registry}/{name}:stable-magpie-v{m.group(1)}"
+            run(["docker", "tag", image, anchor])
+            run(["docker", "push", anchor])
+        else:
+            print(f"警告: magpie 版本探测失败，stable-magpie-* 锚点 tag 跳过: {(r.stderr or r.stdout or '').strip()[:160]}")
     else:
         dated = f"{registry}/{name}:stable-{date}"
         run(["docker", "tag", image, dated])
