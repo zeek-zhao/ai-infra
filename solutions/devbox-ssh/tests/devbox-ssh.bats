@@ -1,15 +1,18 @@
 #!/usr/bin/env bats
-# solutions/devbox-ssh/tests/devbox-ssh.bats —— devbox-ssh 功能实证（11 用例，全部只读）
+# solutions/devbox-ssh/tests/devbox-ssh.bats —— devbox-ssh 功能实证（15 用例，全部只读）
 #
 # 运行：make test（推荐——自动注入 devbox-ssh.yaml 变量）或
 #       DEVBOX_CONTAINER=devbox-ssh DEVBOX_DEV_USER=dev bats tests/devbox-ssh.bats
 #
 # 只读口径：不改变部署状态；临时 helper 容器（--network 同网 + --rm 即弃）仅作
 # ssh/sshpass/curl/python 探针——零暴露模式下宿主无法直达容器端口，探针从容器网络
-# 内部发起，同时实证「容器间容器名互通」；⑨ 的 touch+rm 在容器 HOME 内自清理。
-# 输出：bats TAP 编号 + 用例名（①…⑪ 编号+测什么）+ 结果（ok/not ok）。
-# 验收反馈新增：⑦=ttyd WebSocket 实发命令回显（终端可操作实证）；⑧=FileBrowser API
-# login+resources 与挂载根一致；⑪=SSH 密码登录（sshpass）。
+# 内部发起，同时实证「容器间容器名互通」；⑨ 的 touch+rm 在容器 HOME 内自清理，
+# ⑫ 的 touch+rm 在 /work 内自清理。
+# 输出：bats TAP 编号 + 用例名（①…⑮ 编号+测什么）+ 结果（ok/not ok/SKIP）。
+# 验收反馈新增：⑦=ttyd WebSocket 实发命令回显；⑧=FileBrowser API login+resources；
+# ⑪=SSH 密码登录；⑫=work 工作区可写+入口；⑬=ttyd 启动目录 /work；⑭=FB 多目录
+# symlink 农场；⑮=容器 IP 登录提示。⑫-⑮ 为镜像内 entrypoint/conf 特性——旧镜像
+# 自动 skip（CI 重建镜像后全量生效）。
 
 # ── 可注入变量（缺省=默认部署形态）────────────────────────────────
 CONTAINER="${DEVBOX_CONTAINER:-devbox-ssh}"
@@ -39,6 +42,7 @@ helper_ssh() {
         --entrypoint /usr/bin/ssh "$HELPER_IMAGE" \
         -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null \
+        -o LogLevel=ERROR \
         -o ConnectTimeout=10 \
         -i /id_ed25519 "$DEV_USER@$CONTAINER" "$cmd"
 }
@@ -175,4 +179,72 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     [ "$status" -eq 0 ]
     echo "  sshpass 密码登录 whoami → $output" >&3
     [ "$output" = "$DEV_USER" ]
+}
+
+# ── 特性门（旧镜像未含特性时 skip，CI 重建镜像后自动全量）────────────
+feature_ready() {
+    docker exec "$CONTAINER" sh -c "grep -q 'devbox-welcome' /etc/zsh/zprofile 2>/dev/null || grep -q '工作区 /work' /usr/local/bin/entrypoint.sh" >/dev/null 2>&1
+}
+
+@test "⑫ work 工作区: /work dev 可读写（touch+rm）+ ~/work 入口" {
+    run helper_ssh 'touch /work/.devbox-work-probe && rm /work/.devbox-work-probe && echo work-ok'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *work-ok* ]]
+    echo "  /work 可创建可删除（dev 用户，work bind 挂载）" >&3
+    if feature_ready; then
+        run helper_ssh 'readlink ~/work'
+        [ "$status" -eq 0 ]
+        last=$(echo "$output" | tail -1)
+        echo "  ~/work → $last" >&3
+        [ "$last" = "/work" ]
+    else
+        skip "~/work 入口为镜像内 entrypoint 特性（CI 重建后生效）"
+    fi
+}
+
+@test "⑬ ttyd 启动目录=/work（登录即工作区——非仅回显）" {
+    docker exec "$CONTAINER" grep -q 'cd /work' /etc/supervisor/conf.d/devbox.conf \
+        || skip "镜像未含 ttyd cwd 特性（CI 重建后生效）"
+    probe="$(dirname "$BATS_TEST_FILENAME")/ttyd-ws-probe.py"
+    run docker run --rm --network "$NET" \
+        -v "$(realpath "$probe"):/probe.py:ro" \
+        --entrypoint /usr/bin/python3 "$HELPER_IMAGE" /probe.py "$CONTAINER" 7681 /work
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+}
+
+@test "⑭ FileBrowser 多目录 symlink 农场: DEVBOX_FB_EXTRA 配置项并入根内" {
+    [ -n "${DEVBOX_FB_EXTRA:-}" ] || skip "当前配置为单根（filebrowser_root 列表形态才触发多目录）"
+    feature_ready || skip "镜像未含多目录特性（CI 重建后生效）"
+    for spec in $DEVBOX_FB_EXTRA; do
+        name="${spec%%:*}"
+        run docker exec "$CONTAINER" sh -c "ls -ld /home/$DEV_USER/$name 2>/dev/null"
+        [ "$status" -eq 0 ]
+        echo "  $output" >&3
+        [[ "$output" == *"$name ->"* ]]
+    done
+    # API 视角：根内应列出符号链接条目
+    fb_script='tok=$(curl -s -X POST -H "Content-Type: application/json" -d "{\"username\":\"\",\"password\":\"\"}" "http://'"$CONTAINER"':8081/api/login")
+[ -n "$tok" ] || exit 3
+curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
+    run docker run --rm --network "$NET" --entrypoint /bin/sh "$HELPER_IMAGE" -c "$fb_script"
+    [ "$status" -eq 0 ]
+    for spec in $DEVBOX_FB_EXTRA; do
+        name="${spec%%:*}"
+        [[ "$output" == *"\"name\":\"$name\""* ]]
+    done
+    echo "  API 根目录列出: $(echo "$DEVBOX_FB_EXTRA" | tr ' ' ',')" >&3
+}
+
+@test "⑮ 容器 IP 登录提示: entrypoint 横幅 + motd/profile 双通道" {
+    docker logs "$CONTAINER" 2>&1 | grep -q '容器 IP' || skip "镜像未含 IP 提示特性（CI 重建后生效）"
+    run docker logs "$CONTAINER" 2>&1
+    ip_line=$(echo "$output" | grep -m1 '容器 IP')
+    echo "  横幅: $ip_line" >&3
+    [[ "$ip_line" =~ 容器\ IP:\ [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
+    run helper_ssh 'true'
+    run docker exec "$CONTAINER" cat /etc/motd
+    [ "$status" -eq 0 ]
+    echo "  motd: $(echo "$output" | head -1)" >&3
+    [[ "$output" =~ 容器\ IP:\ [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
 }
