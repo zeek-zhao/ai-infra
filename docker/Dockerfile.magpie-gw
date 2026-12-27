@@ -1,60 +1,64 @@
-# docker/Dockerfile.magpie-gw —— 自建候选·双轨恒备（D18；触发条件：官方镜像升级保不住数据）
-# 批 5（W9 门控候选转正结构）：
-#   B4 关闭：移除 pip install magpie（PyPI 同名无关包占名——安装源错包）及 WARN 占位注记；
-#   安装落位（B2 关闭，docs/global/05 §7.6）：yetone/magpie 官方 release 二进制 +
-#   SHA256SUMS 校验（sha256sum -c 防源头替换）→ /usr/local/bin/magpie；
-#   /data 卷 volume-init 首启播种（升级=换镜像不换卷，D18 自建候选核心价值）
-FROM ghcr.io/zeek-zhao/ai-infra/base:stable
+# docker/Dockerfile.magpie-gw —— 自建形态（需求方 2026-12-27 批准全套；官方基底 digest 锁定+插件烘焙）
+# 结构：FROM ghcr.io/yetone/magpie@<digest 锁定> + Bun（插件运行时预置）+ 6 个 npm 社区插件
+#       + mu-zi-lee/magpie-our-free-model（commit pin 克隆烘焙）全量 plugin add + 构建期冒烟断言
+# 可追溯：BUILD_BASE_REF 构建参数注入（nightly magpie-upstream-detect 探测官方 latest digest
+#         变化后经 build.yml workflow_dispatch 传递；默认=2026-12-26 实测锁定值）；
+#         OFM_COMMIT pin 可追溯（升级=改此 ARG）；stable-magpie-<官方版本> 组件锚点 tag 由
+#         build-step.py magpie 特例生成（三 tag 方案：stable / stable-<yyyymmdd> / stable-magpie-*）
+# 持久化：插件落 /config/magpie/plugins——官方件唯一数据面卷（D18 口径：换镜像不换卷）；
+#         全新命名卷首启继承镜像内容；既有卷需 magpie plugin add 补装（见 solutions/magpie-gw/README.md）
+# （BUILD_BASE_REF=完整 registry ref，全局 ARG 作用于 FROM——devbox-dsh 同款形态）
+ARG BUILD_BASE_REF=ghcr.io/yetone/magpie@sha256:cf68ef11e961b7b9327e6facf60695cd582da548bb48105feee28c5d42824ea3
+FROM ${BUILD_BASE_REF}
 
-# 版本定版（probe 实测最新稳定 2026-12-24；§7.6 最新稳定版策略。B2 落档值 v0.1.7220，
-# 如需钉回改此 ARG 即可；登记表 config/image-registry.yaml artifacts.magpie-gw.software 同步）
-ARG MAGPIE_VERSION=v0.1.7425
-# 资产选型（lead 2026-12-24 拍板 CLI）：CLI 无头件——节点为服务容器（3425 gateway/3430 面板，
-# 经 gateway 反代）；GUI 件 magpie-linux-amd64 需 webkit2gtk 221 包且容器内无显示服务不可用；
-# CLI 件 --version 零依赖可执行，`magpie web --gateway --lan` 即面板+gateway 服务模式
-# （WSL/SSH server 场景官方明示）。若 W9 实测确需 GUI 形态，改此 ARG 一行切换
-ARG MAGPIE_ASSET=magpie-cli-linux-amd64
+ARG BUILD_BASE_REF
+# mu-zi-lee/magpie-our-free-model commit pin（选型：pin 可追溯；track main 改此 ARG 即可。
+# 2026-12-27 pin=a069721 "fix: finalize non-SSE reader cleanup"，插件版本 v0.9.11）
+ARG OFM_COMMIT=a069721
+LABEL org.opencontainers.image.base.name="ghcr.io/yetone/magpie" \
+      org.ai-infra.base-ref="${BUILD_BASE_REF}" \
+      org.ai-infra.ofm-commit="${OFM_COMMIT}" \
+      org.ai-infra.node="magpie-gw"
 
-# 运行时依赖（base 层无 curl；tini 服务信号语义）
+USER root
+# 运行依赖：unzip（bun.sh 安装器解包；官方件已带 curl/ca-certificates；git 不入——tarball 形态免装）
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl ca-certificates tini \
+    && apt-get install -y --no-install-recommends unzip \
     && rm -rf /var/lib/apt/lists/*
 
-# 官方二进制安装（下载 → SHA256SUMS 校验 → 落位；安装器独立成 docker/magpie-gw/install.sh，
-# BDD 以 file:// 夹具直测同一实现——正夹具安装成功 / 篡改夹具校验失败拒绝）
-COPY docker/magpie-gw/install.sh /tmp/magpie-install.sh
-RUN /tmp/magpie-install.sh "${MAGPIE_VERSION}" /usr/local/bin \
-    && rm -f /tmp/magpie-install.sh
+# Bun 预置（官方件首插件按需下载——烘焙期预置免运行时网络依赖；系统级 /usr/local/bin）
+RUN curl -fsSL https://bun.sh/install | BUN_INSTALL=/usr/local bash \
+    && test -x /usr/local/bin/bun
 
-# 运行用户选型（登记表 software.user 同步）：专用非 root magpie(10002:10002)——服务容器
-# 最小权限；避开 base PUID 1000 与 mcp-gw 10001；/data 构建期烘焙属主，首启空命名卷
-# 继承镜像目录属主，升级换镜像不换卷时卷内属主稳定
-RUN groupadd -g 10002 magpie \
-    && useradd -m -u 10002 -g 10002 -s /usr/sbin/nologin magpie \
-    && mkdir -p /data && chown magpie:magpie /data
+# mu-zi-lee/magpie-our-free-model 克隆（ADD pin tarball——免装 git；固定路径使 plugin 注册稳定）
+ADD https://github.com/mu-zi-lee/magpie-our-free-model/archive/${OFM_COMMIT}.tar.gz /tmp/ofm.tar.gz
+RUN mkdir -p /opt/magpie-our-free-model \
+    && tar -xzf /tmp/ofm.tar.gz -C /opt/magpie-our-free-model --strip-components=1 \
+    && rm -f /tmp/ofm.tar.gz \
+    && test -f /opt/magpie-our-free-model/package.json
 
-# volume-init 语义层（+原语层依赖 common/docker）+ 入口（首启播种 /data）+ 种子
-COPY common/docker/volume-init /usr/lib/ai-infra/volume-init
-COPY common/docker /usr/lib/ai-infra/docker
-COPY docker/magpie-gw/seed /opt/magpie-gw/seed
-COPY docker/magpie-gw/entrypoint.sh /usr/local/bin/magpie-entrypoint.sh
-RUN chmod 0755 /usr/lib/ai-infra/volume-init/init.sh /usr/local/bin/magpie-entrypoint.sh \
-    && chown -R magpie:magpie /opt/magpie-gw/seed
+# 插件烘焙（6 npm 社区件 + OFM path 件；trae/OFM 有信任告警走 --yes；
+# npm 缺版由 magpie dist 通道自兜底——官方 0.1.1243+ 语义，实测已验证）
+RUN /magpie plugin add @magpie-community/opencode-zen-free-auth \
+    && /magpie plugin add @magpie-community/opencode-zcode-auth \
+    && /magpie plugin add @magpie-community/opencode-workbuddy-auth \
+    && /magpie plugin add --yes @magpie-community/opencode-trae-auth \
+    && /magpie plugin add @magpie-community/opencode-zed-auth \
+    && /magpie plugin add @magpie-community/page-usage \
+    && /magpie plugin add --yes /opt/magpie-our-free-model
 
-VOLUME ["/data"]
+# 属主回归（插件/Bun 缓存落 /config 需 nonroot(65532) 运行时可写）+ 构建期冒烟断言
+# （插件清单含全部 7 件 + Bun 版本可读；清单断言亦由 CI 冒烟与 bats ⑦ 兜底）
+RUN chown -R 65532:65532 /config \
+    && /magpie plugin list > /tmp/plugins.txt \
+    && for p in opencode-zen-free-auth opencode-zcode-auth opencode-workbuddy-auth \
+                opencode-trae-auth opencode-zed-auth page-usage; do \
+         grep -q "@magpie-community/$p" /tmp/plugins.txt || exit 1; \
+       done \
+    && ( grep -q "magpie-our-free-model" /tmp/plugins.txt || grep -q "/opt/magpie-our-free-model" /tmp/plugins.txt ) \
+    && /usr/local/bin/bun --version | grep -qE '^[0-9]+\.[0-9]+' \
+    && echo magpie-gw-plugins-ok \
+    && rm -f /tmp/plugins.txt
 
-EXPOSE 3425 3430
-
-# 冒烟自检（结构在位 + 二进制可执行；容器内运行期冒烟由 BDD 实测）
-RUN test -x /usr/local/bin/magpie \
-    && test -x /usr/lib/ai-infra/volume-init/init.sh \
-    && test -x /usr/local/bin/magpie-entrypoint.sh \
-    && test -d /data \
-    && echo magpie-gw-structure-ok
-
-# 服务入口（实测：magpie web --gateway --lan --no-open 监听 3430 面板绑 *（反代可达）、
-# 3425 gateway 绑 loopback（API 经面板代理，不对外））；W9 投产实测后如有服务形态调整，
-# 以部署 compose 命令覆盖即可
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/magpie-entrypoint.sh"]
-CMD ["magpie", "web", "--gateway", "--lan", "--no-open"]
-USER 10002
+USER 65532
+# 入口/命令继承官方镜像（/magpie + serve；部署侧 web_enable 经容器命令覆盖为 web）

@@ -10,6 +10,7 @@
 #   4. --push 成功后写 skip-check 基线（.github/ci/baseline/<名>.txt = input_hash|上游digest）
 # PR 语境（GITHUB_EVENT_NAME=pull_request）跳过 push——只测不推。
 import os
+import re
 import subprocess
 import sys
 import datetime
@@ -86,6 +87,19 @@ if is_push:
     dated = f"{registry}/{name}:stable-{date}"
     run(["docker", "tag", image, dated])
     run(["docker", "push", dated])
+    # magpie-gw 特例（需求方 2026-12-27 三 tag 方案）：stable-magpie-<官方版本> 组件锚点——
+    # 基底内 magpie 二进制版本探测（参照 devbox-dsh 组件版本锚定形态；探测失败=警告不阻断，
+    # stable/stable-<date> 已在位，断裂防护不受影响）
+    if name == "magpie-gw":
+        r = subprocess.run(["docker", "run", "--rm", "--entrypoint", "/magpie", image, "--version"],
+                           capture_output=True, text=True)
+        m = re.search(r"v?(\d+\.\d+\.\d+)", r.stdout or "")
+        if m:
+            anchor = f"{registry}/{name}:stable-magpie-v{m.group(1)}"
+            run(["docker", "tag", image, anchor])
+            run(["docker", "push", anchor])
+        else:
+            print(f"警告: magpie 版本探测失败，stable-magpie-* 锚点 tag 跳过: {(r.stderr or r.stdout or '').strip()[:160]}")
     # digest（manifest）——push 后经 imagetools 读取
     r = subprocess.run(["docker", "buildx", "imagetools", "inspect", image],
                        capture_output=True, text=True)

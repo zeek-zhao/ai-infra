@@ -50,3 +50,12 @@ bats tests/magpie-gw.bats --filter '①'                      # 单用例（bats
 | ⑥ 进程健康 | 容器内 magpie 主进程在位（模式无关：serve 纯网关 / web 面板） | `ps -ef` 可见 `/magpie serve` 或 `/magpie web`（procps 按需安装，查后还原） |
 
 全部用例只读 API（唯一 POST=chat completion 生成调用，max_tokens=512——上游为推理模型，小预算会全耗 reasoning 致 content 缺省）。
+
+## 自建镜像（需求方 2026-12-27 批准转正）
+
+- 形态：官方基底 digest 锁定（`BUILD_BASE_REF`，默认锁定 2026-12-26 实测值）+ Bun 预置 + 7 插件烘焙（`@magpie-community/{opencode-zen-free-auth,opencode-zcode-auth,opencode-workbuddy-auth,opencode-trae-auth,opencode-zed-auth,page-usage}` + mu-zi-lee/magpie-our-free-model@pin a069721）+ 构建期冒烟断言（清单含全量/Bun 版本）
+- 三 tag：`stable` / `stable-<yyyymmdd>`（重建才有新日期）/ `stable-magpie-v<官方版本>`（build-step.py magpie 特例锚点）
+- 每日检测：`magpie-upstream-detect.yml`（cron 03:00 UTC）探测官方 latest digest → 变化 → dispatch build.yml 注入重建；不变 skip。**断裂防护**：构建红 → baseline 不更新 → 旧 stable 不动，次日再探
+- 清除：`prune.yml` magpie-gw 分叉（`prune-magpie-list.py`：日期 retain-3 + 锚点保留最新 1）
+- 插件持久化：烘焙落镜像 `/config`，全新命名卷首启继承；既有卷补装：`docker exec magpie-gw magpie plugin add --yes <插件名/路径>`
+- 启用部署：sample 取消自建 image 注释（`ghcr.ai-infra/magpie-gw:stable`，CI 首建后可用）

@@ -49,15 +49,21 @@ jobs:
       - name: ghcr 登录（GITHUB_TOKEN）
         run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: 列 stable-<yyyymmdd> 全量 → prune-list.py 计算删除清单
+      - name: 列全量 tag → 清单计算（magpie-gw 走三 tag 分叉：日期 retain-3 + stable-magpie-* 锚点保留最新）
         id: calc
         env:
           PKG: ai-infra/${{ matrix.name }}
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^stable-[0-9]{8}$' > /tmp/tags.txt || true
-          echo "tags=$(tr '\n' ',' < /tmp/tags.txt | sed 's/,$//')" >> "$GITHUB_OUTPUT"
-          python3 scripts/prune-list.py --tags-file /tmp/tags.txt --retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
+          if [ "${{ matrix.name }}" = "magpie-gw" ]; then
+            # 需求方 2026-12-27 三 tag 方案：stable 滚动不动；stable-<yyyymmdd> retain-3；
+            # stable-magpie-v<版本> 组件锚点保留最新 1 个（scripts/prune-magpie-list.py）
+            crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^(stable-[0-9]{8}|stable-magpie-v[0-9]+\.[0-9]+\.[0-9]+)$' > /tmp/tags.txt || true
+            python3 scripts/prune-magpie-list.py --tags-file /tmp/tags.txt --date-retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
+          else
+            crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^stable-[0-9]{8}$' > /tmp/tags.txt || true
+            python3 scripts/prune-list.py --tags-file /tmp/tags.txt --retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
+          fi
           echo "delete_count=$(grep -c . /tmp/delete.txt || echo 0)" >> "$GITHUB_OUTPUT"
 
       - name: dry_run 输出将删清单（不删除）

@@ -78,9 +78,13 @@ artifacts:
     ports: {mcp: {container: 8888, host: null, via: gateway}}
     software: {supergateway: "2.7.0", gerrit_mcp_server: "1.0.8（venv；PyPI 200 实测可得）", mcp_atlassian: "0.23.1（venv；PyPI 200 实测可得）", github_mcp_server: "v2.4.2（release+SHA256；v2.1.0 Linux_x86_64 资产 404 缺失升级——待核定）", jenkins_mcp_server: "1.0.3（npm 200 实测可得）", caddy: "v2.11.9", user: 10001}
   - name: magpie-gw
-    from: base                  # 自建候选：官方镜像保不住数据才启用（W9 实测）
+    from: magpie-upstream        # 2026-12-27 自建转正（需求方批准全套）：官方基底 digest 锁定
     def: docker/Dockerfile.magpie-gw
     ports: {api: {container: 3425, host: null, via: gateway, note: D29 需求方指定}, panel: {container: 3430, host: null, via: gateway}}
+    software: {bun: 最新兼容版（bun.sh 预置 /usr/local/bin）, plugins: "@magpie-community/{opencode-zen-free-auth,opencode-zcode-auth,opencode-workbuddy-auth,opencode-trae-auth,opencode-zed-auth,page-usage} 最新兼容", ofm: "magpie-our-free-model（mu-zi-lee）commit pin a069721（v0.9.11）", magpie: 继承官方基底（digest 锁定，跟随官方最新稳定版）}
+    tags: stable / stable-<yyyymmdd>（重建才有新日期） / stable-magpie-v<官方版本>（build-step.py magpie 特例锚点）
+    nightly: magpie-upstream-detect.yml 探测官方 latest digest 变化 → build.yml workflow_dispatch 注入重建（红不入库）
+    prune: scripts/prune-magpie-list.py（日期 retain-3 + 锚点保留最新 1）
     # 批 5（B2 关闭落位 §7.6）：官方 release 二进制 + SHA256SUMS 校验（sha256sum -c 防源头替换）。
     # version-probe 兼容性：GitHub latest release 类已支持（scripts/version-probe github=<repo> 探测类现成；
     # magpie 暂未纳入组件清单，升级登记按 probe 回写流程）。asset 选型=CLI 无头件（lead 2026-12-24 拍板：

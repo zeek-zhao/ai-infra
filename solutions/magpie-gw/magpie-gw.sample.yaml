@@ -16,8 +16,14 @@
 # ── 镜像 ──
 # 官方最新稳定版：latest 滚动 tag（GitHub release latest 跟随，多架构 linux/amd64+arm64）。
 # 可取值：ghcr.io/yetone/magpie:latest（官方最新稳定，默认）| digest 锁定形态（可复现快照，
-#   docker image inspect 取 RepoDigests）| 下条 mirror 引用（上游不可达时）。
+#   docker image inspect 取 RepoDigests）| 下条 mirror 引用（上游不可达时）| 下下条自建镜像。
 image: ghcr.io/yetone/magpie:latest
+
+# ── 自建镜像（需求方 2026-12-27 批准转正；CI 首建 ghcr.ai-infra/magpie-gw:stable 后可用）──
+# 官方基底 digest 锁定 + Bun + 7 插件烘焙（6 npm 社区件 + mu-zi-lee/magpie-our-free-model）；
+# 三 tag：stable / stable-<yyyymmdd>（重建才有新日期）/ stable-magpie-v<官方版本>（组件锚点）；
+# nightly magpie-upstream-detect 探测官方 digest 变化自动触发重建（红不入库）。启用=取消注释：
+#image: ghcr.io/<owner>/ai-infra/magpie-gw:stable
 
 # ── mirror 引用（备选源，默认注释不启用）──
 # mirror.magpie：nightly crane copy 滚动到官方最新（stable / stable-<yyyymmdd> 通道，
