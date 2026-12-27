@@ -215,10 +215,12 @@ container_env_has() {
   echo "$CL_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null || fail "结果为空"
 }
 
-@test "⑬L3 atlassian 真实只读：get_confluence_spaces 返回真实空间数据" {
+@test "⑬L3 atlassian 真实只读：confluence_search 返回真实空间数据" {
   req_container
   container_env_has CONFLUENCE_PERSONAL_TOKEN || skip "容器 env 无 CONFLUENCE_PERSONAL_TOKEN（services.atlassian 未接凭证）"
-  SP='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_confluence_spaces","arguments":{}}}'
+  # 0.25.1 实名修正：无 get_confluence_spaces（tools/list 实测 96 工具 confluence_*
+  # 前缀体系）——只读空间列举等价=confluence_search query type=space
+  SP='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"confluence_search","arguments":{"query":"type=space","limit":3}}}'
   run mcp_roundtrip "" "/opt/atlassian-mcp/bin/mcp-atlassian" "$MCP_INIT" "$MCP_INITD" "$SP"
   SP_RESP=$(jsonrpc_pick "$output" 3)
   [ -n "$SP_RESP" ] || fail "无 id=3 响应（镜像内 atlassian venv 需 CI 重建后复验）"
