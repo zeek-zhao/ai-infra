@@ -14,6 +14,13 @@ DSH_WEB_PORT="${DSH_WEB_PORT:-8080}"
 DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 export DSH_HOME
 
+# 构建期烘焙插件 profile 首启播种（清单随镜像交付；HOME 卷持久化后以卷内为准）
+if [ -d /opt/dsh-appdata/profiles/web ] && [ ! -d "$DSH_HOME/profiles/web" ]; then
+  mkdir -p "$DSH_HOME/profiles"
+  cp -r /opt/dsh-appdata/profiles/web "$DSH_HOME/profiles/"
+  echo "[devbox-dsh-web] 插件 profile 播种: /opt/dsh-appdata → $DSH_HOME（首启一次）"
+fi
+
 # 主接口 IP：hostname -i 多址时过滤 loopback 取首个；兜底 ip addr（devbox-ssh 基底实装 iproute2）
 IP="$(hostname -i 2>/dev/null | tr '[:space:]' '\n' | grep -v '^127\.' | grep -v '^$' | head -1)"
 if [ -z "$IP" ] && command -v ip >/dev/null 2>&1; then

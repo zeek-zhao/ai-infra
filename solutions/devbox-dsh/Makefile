@@ -37,7 +37,7 @@ help:
 	@echo "  make check   - 预检（docker/yaml/镜像/端口冲突/dsh 版本一致性/挂载权限一致硬检测/运行态体检）"
 	@echo "  make reload  - supervisor reread+update 热加载（结构性变更仍需 down+up 重建）"
 	@echo "  make config  - 从 sample 生成 devbox-dsh.yaml（已存在则不覆盖）"
-	@echo "  make test    - bats 功能测试（tests/devbox-dsh.bats，18 测试块：①-⑮ 继承 devbox-ssh + ⑯a-c DSH 三连测）"
+	@echo "  make test    - bats 功能测试（tests/devbox-dsh.bats，19 测试块：①-⑮ 继承 devbox-ssh + ⑯a-d DSH 专属：安装/服务+token/插件装更/插件清单烘焙）"
 
 config:
 	@if [ -f "$(CONFIG_YAML)" ]; then \
@@ -129,6 +129,7 @@ up: certs
 	MAP_REAL="$$(docker port "$$CONTAINER" 2>/dev/null | tr '\n' ' ' | sed 's/ *$$//')"; \
 	echo "[devbox] 容器 IP: $$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)  登录用户: $$DEV_USER@$$CONTAINER  工作区: /work（~/work 入口）"; \
 	[ -n "$$MAP_REAL" ] && echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: $$MAP_REAL" || echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: 零暴露（容器名直连）"; \
+	echo "[devbox] dsh 插件: 构建期烘焙（清单=sample dsh.plugins；结果报告=容器内 /opt/dsh-appdata/plugins-install-report.txt）；运行期追加=dsh plugin --profile $$DSH_PROFILE add <pkg>"; \
 	DSH_TOKEN_REAL="$$(docker exec "$$CONTAINER" sh -c "grep -oE 'token=[A-Za-z0-9._-]+' /tmp/devbox-logs/devbox-dsh.log 2>/dev/null | head -1 | cut -d= -f2")"; \
 	DSH_IP="$$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)"; \
 	if [ -n "$$DSH_TOKEN_CFG" ]; then echo "[devbox] dsh token: 已配置（注意：dsh 0.3.0-rc.5 实测无注入通道——实际信任 token 以启动生成为准，见下方登录链接）"; fi; \

@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# solutions/devbox-dsh/tests/devbox-dsh.bats —— devbox-dsh 功能实证（18 测试块；
-# 用例编号 ①-⑯，其中 ⑯=DSH 三连测 a/b/c）
+# solutions/devbox-dsh/tests/devbox-dsh.bats —— devbox-dsh 功能实证（19 测试块；
+# 用例编号 ①-⑯，其中 ⑯=DSH 专属组 a-d：安装/服务+token 三段/插件装更/插件清单烘焙）
 #
 # 运行：make test（推荐——自动注入 devbox-dsh.yaml 变量）或
 #       DEVBOX_CONTAINER=devbox-dsh DEVBOX_DEV_USER=dev bats tests/devbox-dsh.bats
@@ -314,6 +314,34 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     [ "$status" -eq 0 ]
     [[ "$output" == *"<!doctype html"* || "$output" == *"<html"* ]]
     echo "  应用页 HTML 在位" >&3
+}
+
+@test "⑯d DSH 插件清单: 构建期烘焙在位（report 对照/失败项零残留）+ 加载冒烟" {
+    # 烘焙报告（构建期逐个结果；失败项如实记录不阻塞——2026-12-27 探针 19 ok/6 fail）
+    run docker exec "$CONTAINER" sh -c 'cat /opt/dsh-appdata/plugins-install-report.txt 2>/dev/null || echo no-report'
+    [ "$status" -eq 0 ]
+    if [ "$output" = "no-report" ]; then
+        skip "镜像未含插件烘焙层（CI 重建后生效）"
+    fi
+    echo "$output" | sed 's/^/  /' >&3
+    installed=$(echo "$output" | grep -oE 'installed=[0-9]+' | cut -d= -f2)
+    failed=$(echo "$output" | grep -oE 'failed=[0-9]+' | cut -d= -f2)
+    fail_list=$(echo "$output" | sed -n 's/^fail_list://p' | xargs)
+    [ -n "$installed" ] && [ "$installed" -ge 1 ]
+    # 在位断言：装上的插件全数在 profile 依赖（scope 外计数==installed）；失败项零残留
+    run docker exec "$CONTAINER" python3 -c "import json; deps=json.load(open('$DSH_HOME_C/profiles/$DSH_PROFILE/package.json')).get('dependencies',{}); ext=[k for k in deps if not k.startswith('@deepseek-ai/')]; fails='''$fail_list'''.split(); leak=[f for f in fails if f in deps]; print(len(ext), len(leak))"
+    [ "$status" -eq 0 ]
+    ext_count=$(echo "$output" | awk '{print $1}')
+    leak_count=$(echo "$output" | awk '{print $2}')
+    echo "  插件依赖: $ext_count（installed=$installed failed=$failed 失败残留=$leak_count）" >&3
+    [ "$ext_count" = "$installed" ]
+    [ "$leak_count" = "0" ]
+    # 加载冒烟：profile 组合配置含插件标记（≥1 插件进入加载层）
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "dsh --profile $DSH_PROFILE --dump-config 2>/dev/null | grep -ciE 'modlens|dsh-cnb|mnemon|mermaid|github-flow|prompt-optimizer|better-sidebar|agency-agents|image-gen'"
+    [ "$status" -eq 0 ]
+    echo "  dump-config 插件标记命中行: $output" >&3
+    [ "$output" -ge 1 ]
 }
 
 @test "⑯c DSH 插件装上+更上: dsh plugin add 官方插件 rc.4→rc.5（profile 登记实证；本套件唯一变更性用例）" {

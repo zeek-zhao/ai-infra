@@ -19,19 +19,28 @@ import sys
 path = sys.argv[1]
 cfg = {}
 cur = None
+lastkey = None
 for line in open(path, encoding="utf-8"):
     stripped = line.strip()
     if not stripped or stripped.startswith("#"):
         continue
+    m0 = re.match(r"^\s*-\s*(.+?)\s*$", line)
+    if m0 and cur == "dsh" and lastkey == "plugins":
+        # dsh.plugins 列表项（块级 `- "name"  # 注释` 形态）
+        cfg.setdefault("dsh", {}).setdefault("plugins_list", [])
+        cfg["dsh"]["plugins_list"].append(m0.group(1).split("#", 1)[0].strip().strip('"').strip())
+        continue
     m = re.match(r"^([A-Za-z][A-Za-z0-9_]*):\s*(.*)$", line)
     if m:
         cur = m.group(1)
+        lastkey = None
         val = m.group(2).strip()
         cfg[cur] = {} if val == "" else val
         continue
-    m = re.match(r'^\s*"?([A-Za-z0-9_-]+)"?\s*:\s*(.+?)\s*$', line)
+    m = re.match(r'^\s*"?([A-Za-z0-9_-]+)"?\s*:\s*(.*)$', line)
     if m and isinstance(cfg.get(cur), dict):
         cfg[cur][m.group(1)] = m.group(2).strip().strip("\"'").strip()
+        lastkey = m.group(1)   # 空值键（如 plugins:）也置 lastkey——供列表项归属
     elif m and cur in ("ports", "volumes", "dsh") and isinstance(cfg.get(cur), str):
         # inline {} 形态后跟块级条目（sample 拍板映射注释形态取消注释后 ports: {} 与块级并存）
         # → 转 dict 承接块级（块级条目优先合并，语义同姊妹方案 ports 双形态并存）
@@ -80,6 +89,8 @@ dsh_web_port = str(dsh.get("web_port", "") or "8080") or "8080"
 dsh_profile = str(dsh.get("profile", "") or "web") or "web"
 dsh_home = str(dsh.get("home", "") or "") or ("/home/%s/.dsh" % user)
 dsh_token = str(dsh.get("token", "") or "")
+plugins_list = dsh.get("plugins_list") if isinstance(dsh.get("plugins_list"), list) else []
+dsh_plugins = " ".join(str(x) for x in plugins_list)
 
 
 def out(key, value):
@@ -103,4 +114,5 @@ out("DSH_WEB_PORT", dsh_web_port)
 out("DSH_PROFILE", dsh_profile)
 out("DSH_HOME_DIR", dsh_home)
 out("DSH_TOKEN_CFG", dsh_token)
+out("DSH_PLUGINS", dsh_plugins)
 PYEOF

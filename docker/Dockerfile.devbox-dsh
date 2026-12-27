@@ -22,7 +22,32 @@ RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@
     && dsh --version \
     && pnpm --version
 
-# DSH Web 启动包装（supervisord [program:dsh] 调用；运行态解析容器主接口 IP 传 --host）
+# 插件清单构建期烘焙（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml dsh.plugins；逐个
+# dsh plugin add 最新兼容版——版本门拒装按 dsh 引导 allow-version 重试一次；失败逐个记录
+# /opt/dsh-appdata/plugins-install-report.txt 不阻塞其余；失败项自 manifest 死依赖清理+
+# pnpm install 收敛——2026-12-27 探针实测 19 ok / 6 fail（6 包名 npm registry 不在位））
+COPY solutions/devbox-dsh/devbox-dsh.sample.yaml /tmp/dsh-sample.yaml
+RUN set -eu; \
+    export DSH_HOME=/opt/dsh-appdata HOME=/root; \
+    PLUGINS="$(python3 -c "import re; t=open('/tmp/dsh-sample.yaml',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print(' '.join(re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M)))")"; \
+    echo "devbox-dsh 插件清单: $(echo $PLUGINS | wc -w) 项"; \
+    OK=0; GATED=0; FAIL=0; FAILLIST=""; OKLIST=""; \
+    for p in $PLUGINS; do \
+      if out=$(dsh plugin --profile web add "$p" 2>&1); then OK=$((OK+1)); OKLIST="$OKLIST $p"; echo "plugin ok: $p"; \
+      elif echo "$out" | grep -qi allow-version; then \
+        pv=$(echo "$out" | grep -oE 'allow-version [^ ]+ ' | head -1 | awk '{print $2}'); \
+        dsh plugin --profile web allow-version "$pv" --dsh-version "$(dsh --version)" --accept-risk >/dev/null 2>&1 || true; \
+        if dsh plugin --profile web add "$p" >/dev/null 2>&1; then GATED=$((GATED+1)); OKLIST="$OKLIST $p"; echo "plugin ok(gated): $p"; else FAIL=$((FAIL+1)); FAILLIST="$FAILLIST $p"; echo "plugin fail(gated): $p"; fi; \
+      else FAIL=$((FAIL+1)); FAILLIST="$FAILLIST $p"; echo "plugin fail: $p"; fi; \
+    done; \
+    python3 -c "import json; pf='/opt/dsh-appdata/profiles/web/package.json'; d=json.load(open(pf)); [d['dependencies'].pop(k,None) for k in '''$FAILLIST'''.split()]; json.dump(d,open(pf,'w'),indent=2)"; \
+    cd /opt/dsh-appdata/profiles/web && pnpm install --no-frozen-lockfile >/dev/null 2>&1; \
+    printf 'installed=%d failed=%d\nok_list:%s\nfail_list:%s\n' "$(echo $OK $GATED | wc -w)" "$FAIL" "$OKLIST" "$FAILLIST" > /opt/dsh-appdata/plugins-install-report.txt; \
+    chmod -R a+rX /opt/dsh-appdata; \
+    echo "devbox-dsh 插件烘焙: ok=$((OK+GATED)) gated=$GATED fail=$FAIL"
+
+# DSH Web 启动包装（supervisord [program:dsh] 调用；运行态解析容器主接口 IP 传 --host；
+# 首启自 /opt/dsh-appdata 播种插件 profile——见包装脚本内播种段）
 COPY docker/devbox-dsh/devbox-dsh-web.sh /usr/local/bin/devbox-dsh-web.sh
 # 四服务编排 conf（sshd/ttyd/filebrowser 继承 + dsh 第四程序；与 CMD/make up 的
 # -c /etc/supervisor/conf.d/devbox-dsh.conf 路径严格对齐——需求方崩溃循环根因修复：
