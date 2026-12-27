@@ -32,6 +32,11 @@ for line in open(path, encoding="utf-8"):
     m = re.match(r'^\s*"?([A-Za-z0-9_-]+)"?\s*:\s*(.+?)\s*$', line)
     if m and isinstance(cfg.get(cur), dict):
         cfg[cur][m.group(1)] = m.group(2).strip().strip("\"'").strip()
+    elif m and cur in ("ports", "volumes", "dsh") and isinstance(cfg.get(cur), str):
+        # inline {} 形态后跟块级条目（sample 拍板映射注释形态取消注释后 ports: {} 与块级并存）
+        # → 转 dict 承接块级（块级条目优先合并，语义同姊妹方案 ports 双形态并存）
+        cfg[cur] = {}
+        cfg[cur][m.group(1)] = m.group(2).strip().strip("\"'").strip()
 
 
 def flat(key, default):

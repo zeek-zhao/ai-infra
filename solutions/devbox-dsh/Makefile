@@ -26,7 +26,7 @@ BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/b
 
 help:
 	@echo "devbox-dsh 一键启动目标集:"
-	@echo "  make up      - 读 devbox-dsh.yaml 部署（ghcr 镜像；ports 默认零暴露；四服务就绪等待+DSH HTTP 探活+VER 探针）"
+	@echo "  make up      - 读 devbox-dsh.yaml 部署（ghcr 镜像；ports 默认零暴露，拍板 1:1 映射注释形态见 sample；四服务就绪等待+DSH HTTP 探活+VER 探针）"
 	@echo "  make down    - 停止并移除容器（按名过滤；home 数据卷保留——DSH profiles/插件随卷持久）"
 	@echo "  make logs    - 容器日志（docker logs -f）"
 	@echo "  make certs   - 部署 SSH keypair 缺失生成（.run/id_ed25519[.pub]，make up 自动调用）"
