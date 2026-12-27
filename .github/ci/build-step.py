@@ -83,6 +83,8 @@ run(build_cmd)
 # 冒烟兜底探活（每 Dockerfile 已内嵌版本自检 RUN；此处探活镜像可运行）
 run(["docker", "run", "--rm", "--entrypoint", "/bin/sh", image, "-c", "echo smoke-alive"])
 
+digest = ""  # PR 语境（不推送）保持定义——else 输出分支引用（bugfix：#91 暴露的潜在 NameError）
+
 def extract_dsh_version(root):
     """devbox-dsh 版本权威源：docker/Dockerfile.devbox-dsh 的 ARG DSH_VERSION（构建期单一
     事实源——stable-dsh-<该值> tag 与镜像内容一致；sample dsh.version 为部署口径注记，
@@ -127,7 +129,6 @@ if is_push:
     # digest（manifest）——push 后经 imagetools 读取
     r = subprocess.run(["docker", "buildx", "imagetools", "inspect", image],
                        capture_output=True, text=True)
-    digest = ""
     for ln in r.stdout.splitlines():
         if ln.startswith("Digest:"):
             digest = ln.split("Digest:", 1)[1].strip()
