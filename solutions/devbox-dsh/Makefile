@@ -37,7 +37,7 @@ help:
 	@echo "  make check   - 预检（docker/yaml/镜像/端口冲突/dsh 版本一致性/挂载权限一致硬检测/运行态体检）"
 	@echo "  make reload  - supervisor reread+update 热加载（结构性变更仍需 down+up 重建）"
 	@echo "  make config  - 从 sample 生成 devbox-dsh.yaml（已存在则不覆盖）"
-	@echo "  make test    - bats 功能测试（tests/devbox-dsh.bats，19 测试块：①-⑮ 继承 devbox-ssh + ⑯a-d DSH 专属：安装/服务+token/插件装更/插件清单烘焙）"
+	@echo "  make test    - bats 功能测试（tests/devbox-dsh.bats，20 测试块：①-⑮ 继承 devbox-ssh + ⑯a-e DSH 专属：安装/服务+token/插件装更/烘焙对照/store 同源）"
 
 config:
 	@if [ -f "$(CONFIG_YAML)" ]; then \
