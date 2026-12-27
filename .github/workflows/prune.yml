@@ -8,6 +8,18 @@
 # =============================================================================
 name: prune
 'on':
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true=只输出将删清单（不删除）"
+        required: false
+        default: false
+        type: boolean
+      retain:
+        description: "每通道保留最近 N 个 stable-<yyyymmdd>"
+        required: false
+        default: 3
+        type: number
   workflow_call:
     inputs:
       dry_run:
@@ -74,7 +86,7 @@ jobs:
             python3 scripts/prune-list.py --tags-file /tmp/tags.txt --retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
           fi
           echo "tags=$(tr '\n' ',' < /tmp/tags.txt | sed 's/,$//')" >> "$GITHUB_OUTPUT"
-          echo "delete_count=$(grep -c . /tmp/delete.txt || echo 0)" >> "$GITHUB_OUTPUT"
+          DC=$(grep -c . /tmp/delete.txt || true); echo "delete_count=$DC" >> "$GITHUB_OUTPUT"
 
       - name: dry_run 输出将删清单（不删除）
         if: ${{ inputs.dry_run == true }}
@@ -85,11 +97,21 @@ jobs:
       - name: 删除（按名+tag 过滤；保留 stable 滚动与最新 retain 个）
         if: ${{ inputs.dry_run != true }}
         env:
-          PKG: ${{ github.repository_owner }}/ai-infra/${{ matrix.name }}
+          PKG: ai-infra/${{ matrix.name }}   # 与 calc 步一致（脚本内拼 OWNER，勿重复）
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          ok=0; skipped=0; failed=0
           while read -r tag; do
             [ -n "$tag" ] || continue
-            echo "prune: ghcr.io/$OWNER/$PKG::$tag"
-            crane delete "ghcr.io/$OWNER/$PKG:$tag"
+            if err=$(crane delete "ghcr.io/$OWNER/$PKG:$tag" 2>&1); then
+              ok=$((ok + 1)); echo "prune deleted: $tag"
+            elif echo "$err" | grep -qi 'unsupported'; then
+              # b 方案（需求方拍板）：UNUPPORTED=tag 指向被 stable 滚动引用的共享 manifest，
+              # ghcr 不支持按 tag 删——语义正确记 skip 不记 failure
+              skipped=$((skipped + 1)); echo "prune skip(stable 引用不可删): $tag"
+            else
+              failed=$((failed + 1)); echo "prune FAIL: $tag :: $err"
+            fi
           done < /tmp/delete.txt
+          echo "[prune] deleted=$ok skipped=$skipped failed=$failed（skip=UNUPPORTED 预期语义）"
+          [ "$failed" = "0" ]
