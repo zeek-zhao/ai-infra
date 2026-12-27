@@ -17,11 +17,11 @@ container_name: devbox-ssh
 
 # 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
 # 两形态切换（注释/换行即可）：
-#   SSH 精简形态（默认）：ghcr.io/<ORG>/ai-infra/devbox-ssh:stable
-#   Plus 调试形态：      ghcr.io/<ORG>/ai-infra/devbox-ssh-plus:stable
+#   SSH 精简形态（默认）：ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
+#   Plus 调试形态：      ghcr.io/zeek-zhao/ai-infra/devbox-ssh-plus:stable
 #     （= SSH 精简 + debug 工具集，增量见下方「Plus 增量」节；升级=换 tag
 #       stable / stable-<yyyymmdd>）
-image: ghcr.io/<ORG>/ai-infra/devbox-ssh:stable
+image: ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
 
 # ── Plus 增量（image 切 devbox-ssh-plus:stable 时生效）──────────────
 # debug 工具集默认清单（需求方 2026-12-27 拍板；随 plus 镜像内置，无需部署侧安装）：
