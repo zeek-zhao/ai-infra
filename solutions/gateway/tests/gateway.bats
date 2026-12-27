@@ -1,9 +1,11 @@
 #!/usr/bin/env bats
-# tests/gateway.bats —— gateway 一键体验薄壳（P0-5 核心断言；宿主语境）
+# solutions/gateway/tests/gateway.bats —— gateway 一键体验薄壳（v3；宿主语境）
 #
-# 一键跑法：bats tests/gateway.bats   （仓根执行；前置 docker+ghcr 镜像可拉+8000 空闲）
-# 链路：cp sample→填 → make certs → make up → ①homepage 200 ②/selfcheck 200
-#       ③组件默认关 ④8000 映射生效+vpn 零暴露 ⑤动态发现双向(≤75s) ⑥手编联动重部署
+# 一键跑法：bats solutions/gateway/tests/gateway.bats   （仓根执行；前置 docker
+# +ghcr 镜像可拉+宿主 8000 空闲）
+# 链路：cp sample→填 → make certs → make up → ①homepage 200 ②/selfcheck 报告
+#       ③组件默认关 ④8000 生效+vpn 注释态零暴露 ⑤动态发现双向(≤75s) ⑥注释态
+#       联动重部署 ⑦mDNS 解析 ⑧LAN 视角门户卡片 ⑨v3 结构+端口两类断言
 # 隔离：部署根/配置落 /tmp/gw-bats-deploy（零污染仓树）；容器按名过滤清理（红线）
 
 DEPLOY="/tmp/gw-bats-deploy"
@@ -12,22 +14,33 @@ FIXTURE="gw-bats-fixture"
 GW_IMAGE="ghcr.io/zeek-zhao/ai-infra/gateway:stable"
 FX_IMAGE="ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable"
 
+# 仓根定位（对 bats 1.2.1 setup_file 相对路径+chdir 免疫——向上找 sample 标记）
+root_of() {
+  local d="$1"
+  while [ "$d" != "/" ]; do
+    [ -f "$d/solutions/gateway/gateway.sample.yaml" ] && { printf '%s' "$d"; return; }
+    d=$(dirname "$d")
+  done
+  printf '%s' "$PWD"
+}
+
+# bats 1.2.1 语境 fail 兜底（helper 缺位时仍以退出码 1 报失败+消息可见）
+type fail >/dev/null 2>&1 || fail() { echo "FAIL: $*"; exit 1; }
+
 setup_file() {
-  # bats 顶层 BASH_SOURCE/BATS_TEST_DIRNAME 不可靠——用 BATS_TEST_FILENAME 推导
-  ROOT="$(CDPATH= cd -- "$(dirname -- "$BATS_TEST_FILENAME")/.." && pwd)"
+  ROOT="$(root_of "$PWD")"
   SOL="$ROOT/solutions/gateway"
   docker pull -q "$GW_IMAGE" >/dev/null 2>&1 || true
   rm -rf "$DEPLOY"
   mkdir -p "$DEPLOY"
   cp "$SOL/gateway.sample.yaml" "$CFG"
-  sed -i "s|<ORG>|zeek-zhao|g" "$CFG"
   make -C "$SOL" certs DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-certs.log 2>&1
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-up.log 2>&1
 }
 
 teardown_file() {
-  docker rm -f "$FIXTURE" >/dev/null 2>&1 || true
-  [ -n "$SOL" ] && make -C "$SOL" down DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/dev/null 2>&1 || true
+  docker rm -f "$FIXTURE" gw-bats-card-fx >/dev/null 2>&1 || true
+  [ -n "${SOL:-}" ] && make -C "$SOL" down DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/dev/null 2>&1 || true
   rm -rf "$DEPLOY"
 }
 
@@ -47,16 +60,18 @@ teardown_file() {
   [ "$code" = "200" ] || fail "homepage UI（home.gateway.lan 反代 3000）非 200（got=$code）"
 }
 
-@test "② /selfcheck 200 + 统一质检报告" {
+@test "② /selfcheck 报告直出 200 + 统一质检报告（零端口 reporter）" {
   local i code
-  for i in $(seq 1 10); do
-    code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8000/selfcheck/ 2>/dev/null || true)
+  for i in $(seq 1 15); do
+    code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8000/selfcheck/latest.html 2>/dev/null || true)
     [ "$code" = "200" ] && break
     sleep 2
   done
-  [ "$code" = "200" ] || fail "/selfcheck 非 200（got=$code）"
-  curl -sk https://127.0.0.1:8000/selfcheck/ 2>/dev/null | grep -q "统一质检报告" \
-    || fail "/selfcheck 报告缺统一质检标题"
+  [ "$code" = "200" ] || fail "/selfcheck/latest.html 非 200（got=$code——reporter 首轮未落盘?）"
+  curl -sk https://127.0.0.1:8000/selfcheck/latest.html 2>/dev/null \
+    | grep -q "统一质检报告" || fail "质检报告缺统一质检标题"
+  curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8000/selfcheck/ 2>/dev/null \
+    | grep -q 200 || fail "/selfcheck/ 目录直出非 200"
 }
 
 @test "③ 组件默认关（组网件 env=false/none + 渲染无组网件片段）" {
@@ -66,15 +81,15 @@ teardown_file() {
   echo "$envout" | grep -q '^GATEWAY_EASYTIER=false$' || fail "GATEWAY_EASYTIER 应为 false"
   echo "$envout" | grep -q '^GATEWAY_CLOUDFLARED=false$' || fail "GATEWAY_CLOUDFLARED 应为 false"
   echo "$envout" | grep -q '^GATEWAY_VPN=none$' || fail "GATEWAY_VPN 应为 none"
-  if grep -qE '# BEGIN (tailscale|easytier|cloudflared|vpn)' "$DEPLOY/gateway/render/Caddyfile"; then
+  if grep -qE '# BEGIN (tailscale|easytier|cloudflared|vpn)' "$DEPLOY/output/render/Caddyfile"; then
     fail "默认渲染不应含组网件片段"
   fi
 }
 
-@test "④ 8000 映射生效（docker port）且 vpn 默认零暴露" {
-  docker port gateway 2>/dev/null | grep -q '8000/tcp' || { docker port gateway; fail "8000 无宿主映射"; }
-  if docker port gateway 2>/dev/null | grep -q '9999/tcp'; then
-    fail "vpn 默认应零暴露（9999 不应映射）"
+@test "④ 8000 生效（docker port）且 vpn 注释态零暴露" {
+  docker port gateway 2>/dev/null | grep -q ':8000' || { docker port gateway; fail "8000 无宿主映射"; }
+  if docker port gateway 2>/dev/null | grep -qE ':(9999|19999)'; then
+    fail "vpn 注释态应零暴露（9999/19999 不应映射）"
   fi
 }
 
@@ -85,20 +100,20 @@ teardown_file() {
   docker run -d --name "$FIXTURE" --network ai-infra-net \
     -l 'ai-infra.service.port=9999' \
     -l 'ai-infra.service.path=/gw-bats-svc' \
-    -l 'ai-infra.service.name=gw-bats-fixture' \
+    -l 'ai-infra.service.name=svc-fixture' \
     "$FX_IMAGE" \
     python3 -c 'from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
         self.end_headers()
-        self.wfile.write(b"gw-bats-fixture-ok")
+        self.wfile.write(b"svc-fixture-ok")
     def log_message(self, *a):
         pass
 HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   local i hit=""
   for i in $(seq 1 15); do
-    if docker exec gateway curl -sk https://127.0.0.1:8000/gw-bats-svc/ 2>/dev/null | grep -q gw-bats-fixture-ok; then
+    if docker exec gateway curl -sk https://127.0.0.1:443/gw-bats-svc/ 2>/dev/null | grep -q svc-fixture-ok; then
       hit=1; break
     fi
     sleep 5
@@ -107,7 +122,7 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   docker rm -f "$FIXTURE" >/dev/null
   local gone=""
   for i in $(seq 1 15); do
-    if ! docker exec gateway curl -sk https://127.0.0.1:8000/gw-bats-svc/ 2>/dev/null | grep -q gw-bats-fixture-ok; then
+    if ! docker exec gateway curl -sk https://127.0.0.1:443/gw-bats-svc/ 2>/dev/null | grep -q svc-fixture-ok; then
       gone=1; break
     fi
     sleep 5
@@ -116,17 +131,17 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
 }
 
 @test "⑥ gateway.yaml 手编联动重部署（注释态取消注释→映射出现，回注→消失）" {
-  # 端口映射注释态（需求方拍板）：默认屏蔽不生效；取消注释即启用（9999:9999 vpn
-  # 组网件入口）——共享宿主 9999 可能被其他方案容器占用，宿主端口改 19999 异端口
+  # 端口映射注释态（需求方拍板）：默认屏蔽不生效；取消注释即启用（443:443 vpn
+  # 组网件原始类特例）——共享宿主 443 可能被占，宿主端口改 8443 异端口验证
   # bats 每用例独立进程——setup_file 变量不透传，ROOT 本地重推导
-  local SOL="$(CDPATH= cd -- "$(dirname -- "$BATS_TEST_FILENAME")/.." && pwd)/solutions/gateway"
-  sed -i 's|^# vpn_publish: false|vpn_publish: true|; s|^# vpn_host_port: 9999|vpn_host_port: 19999|' "$CFG"
+  local SOL="$(root_of "$PWD")/solutions/gateway"
+  sed -i 's|^# vpn_publish: false|vpn_publish: true|; s|^# vpn_host_port: 443|vpn_host_port: 8443|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-reup1.log 2>&1
-  docker port gateway 2>/dev/null | grep -q ':19999' || { docker port gateway; tail -5 /tmp/gw-bats-reup1.log; fail "取消注释 vpn_publish 后 19999 未映射"; }
-  sed -i 's|^vpn_publish: true|# vpn_publish: false|; s|^vpn_host_port: 19999|# vpn_host_port: 9999|' "$CFG"
+  docker port gateway 2>/dev/null | grep -q ':8443' || { docker port gateway; tail -5 /tmp/gw-bats-reup1.log; fail "取消注释 vpn_publish 后 8443 未映射"; }
+  sed -i 's|^vpn_publish: true|# vpn_publish: false|; s|^vpn_host_port: 8443|# vpn_host_port: 443|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-reup2.log 2>&1
-  if docker port gateway 2>/dev/null | grep -q ':19999'; then
-    fail "回注释后 19999 仍映射（注释态联动失效）"
+  if docker port gateway 2>/dev/null | grep -q ':8443'; then
+    fail "回注释后 8443 仍映射（注释态联动失效）"
   fi
 }
 
@@ -134,13 +149,14 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   # gateway.local → 容器 IP（宿主零配置：nsswitch mdns4_minimal + avahi 在位）。
   # 现役 ghcr 镜像未含 zeroconf（pip 层待 CI 重建）——本用例先探测在位广播，
   # 缺失则以 wheel 解包本地模拟（镜像 CI 后入口/supervisor 原生常驻，探测命中即跳过）
-  local ROOT="$(CDPATH= cd -- "$(dirname -- "$BATS_TEST_FILENAME")/.." && pwd)"
+  local ROOT
+  ROOT="$(root_of "$PWD")"
   local gwip hit="" i
   gwip=$(docker inspect gateway --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' | head -1)
   [ -n "$gwip" ] || fail "gateway 容器 IP 未取得"
   hit=$(python3 -c "
 import socket
-for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
+for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 443, socket.AF_INET):
     if ip[0] == '$gwip':
         print(ip[0]); break
 " 2>/dev/null || true)
@@ -158,7 +174,7 @@ for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
   for i in $(seq 1 10); do
     hit=$(python3 -c "
 import socket
-for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
+for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 443, socket.AF_INET):
     if ip[0] == '$gwip':
         print(ip[0]); break
 " 2>/dev/null || true)
@@ -178,11 +194,12 @@ for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
 }
 
 @test "⑧ LAN 视角 homepage 门户（任意 Host 进 UI+静态卡+动态发现卡）" {
-  # 需求方验收口径：LAN IP 直访 https://<宿主>:8000/ 即 homepage UI（不再是
-  # respond 兜底页）；卡片=gateway 自身服务卡+动态发现容器卡（呈现最大化）
+  # 需求方验收口径：LAN IP 直访 https://<宿主>:8000/ 即 homepage UI；卡片=
+  # gateway 自身服务卡+动态发现容器卡（呈现最大化）
   local lan i hit="" html
   lan=$(hostname -I | awk '{print $1}')
   [ -n "$lan" ] || fail "宿主 LAN IP 未取得"
+  local code=""
   for i in $(seq 1 10); do
     code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/" 2>/dev/null || true)
     [ "$code" = "200" ] && break
@@ -196,7 +213,7 @@ for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
     -l 'ai-infra.service.port=9999' \
     -l 'ai-infra.service.path=/gw-card-svc' \
     -l 'ai-infra.service.name=卡片夹具' \
-    ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable \
+    "$FX_IMAGE" \
     python3 -c 'from http.server import BaseHTTPRequestHandler, HTTPServer
 class H(BaseHTTPRequestHandler):
     def do_GET(self):
@@ -217,4 +234,39 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   docker rm -f gw-bats-card-fx >/dev/null 2>&1 || true
   [ -n "$hit" ] || { echo "$html" | grep -oE '(统一质检|文件浏览|卡片夹具)' | sort -u; fail "homepage 卡片未齐（静态卡+动态发现卡）"; }
   echo "$html" | grep -q 'Web 终端' || fail "homepage 缺 Web 终端卡"
+}
+
+@test "⑨ v3 结构断言（output/ 统一目录+方案根零散落+selfcheck 零端口）" {
+  local SOL="$(root_of "$PWD")/solutions/gateway"
+  local O="$DEPLOY/output"
+  for d in output/certs output/render/Caddyfile output/render/services \
+           output/state output/reports/selfcheck; do
+    [ -e "$DEPLOY/$d" ] || fail "output/ 结构缺失: $d"
+  done
+  [ -f "$O/render/services/homepage.caddy" ] || fail "services/homepage.caddy 片段缺失"
+  [ -f "$O/render/services/selfcheck.caddy" ] || fail "services/selfcheck.caddy 片段缺失"
+  [ -f "$O/render/services/devbox.caddy" ] || fail "services/devbox.caddy 片段缺失"
+  # 方案根零散落：顶层仅白名单（部署态全在 output/）
+  local stray
+  stray=$(ls -A "$SOL" | grep -vE '^(\.gitignore|Makefile|cli\.sh|gateway\.sh|deploy\.py|gateway\.sample\.yaml|gateway\.yaml|README\.md|deploy$|tests$|output$)$' || true)
+  [ -z "$stray" ] || { echo "方案根散落: $stray"; fail "方案根存在白名单外散落文件"; }
+  # selfcheck 零端口：容器内 9998 无监听（v3 reporter 取代 daemon）
+  if docker exec gateway python3 -c "
+import socket,sys
+s=socket.socket()
+s.settimeout(2)
+try:
+    s.connect(('127.0.0.1',9998))
+    sys.exit(0)
+except Exception:
+    sys.exit(1)
+" 2>/dev/null; then
+    fail "容器内 9998 仍有监听（零端口重构未生效）"
+  fi
+  docker exec gateway python3 -c "
+import os,sys
+sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/dev/null \
+    || fail "selfcheck-reporter 未落位"
+  # 宿主映射两类断言收口：仅 8000（portal）映射在位
+  docker port gateway 2>/dev/null | grep -q ':8000' || fail "8000 门户映射缺失"
 }

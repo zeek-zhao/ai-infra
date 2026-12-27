@@ -1,5 +1,5 @@
 # =====================================================================
-# gateway.sample.yaml —— gateway 正式配置样例（最全配置项版本）
+# gateway.sample.yaml —— gateway 正式配置样例（v3 精简形态）
 # =====================================================================
 # 用法：
 #   1) make config（或 cp gateway.sample.yaml gateway.yaml）
@@ -8,7 +8,8 @@
 # 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓；
 #       恢复=从备份仓拉回放回原位，或 sample cp → 填写。
 # 注释纪律：逐项注释只放键上一行，禁行内注释（渲染链不剥行内注释——
-# 行内 # 会被当作值尾巴带入部署）。
+# 行内 # 会被当作值尾巴带入部署）。端口映射注释态例外=值尾随 1:1 服务名
+# 标注（提取链剥内联注释——取消注释即干净生效）。
 # =====================================================================
 
 # ── 镜像 ──
@@ -16,38 +17,24 @@
 # 注：ORG 实值化经需求方拍板（硬约束 8 例外由需求方指令批准）
 image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
 
-# ── 服务门户入口（8000 常开——不属注释态调试端口）──
-# HTTPS 服务门户（homepage 入口；LAN 直连提供 homepage 服务卡片——网关服务门户
-# 例外语义：常开映射，任何 Host/IP 访问均进 homepage UI）
-# 默认：8000（容器内监听+宿主映射成对）；可取值：1024-65535 内未占用端口
-https_port: 8000
-# 门户宿主映射开关（常开语义=true；false 仅隧道模式 0 映射）
-# 默认：true；可取值：true | false
-https_publish: true
-# 门户宿主端口（与 https_port 成对映射；异端口映射=宿主口≠https_port）
+# ── 端口两类（容器内入口 / 宿主 LAN 入口——两类明示）──
+# 容器内统一 HTTPS 入口（caddy 容器内监听；全部服务经此口反代呈现）
+# 默认：443；可取值：1024-65535 内未占用端口
+https_port: 443
+# 宿主 LAN 入口（宿主映射端口，与容器内 https_port 成对映射——LAN 直连
+# https://<宿主>:8000/ 即服务门户 homepage；隧道模式注释态特例见下方 vpn 组）
 # 默认：8000；可取值：1024-65535 内未占用端口
 https_host_port: 8000
 
 # ── 端口映射（注释态——默认屏蔽不生效；调试/验收时手动打开）──
 # 行格式=键生效+注释尾注明 宿主:容器 服务名（1:1 映射）；打开注释行即启用该映射
-# vpn_publish: false      # 9999:9999 vpn 组网件入口（打开并置 true 生效）
-# vpn_host_port: 9999     # vpn 宿主端口（异端口映射如 19999:9999 vpn）
+# vpn_publish: false      # 443:443 vpn 组网件入口（ws 类经反代无映射；原始类
+#                         # 协议（如 wireguard/socks）需端口直连时打开此特例）
+# vpn_host_port: 443      # vpn 宿主端口（异端口映射如 8443:443 vpn）
 
-# ── 端口·容器内监听类（进程在容器内监听的端口；不经宿主映射即零暴露）──
-# VPN 端口（vpn 组件容器内监听；宿主映射见上方注释态 vpn 组）
-vpn_port: 9999
-# 自检守护端口（容器内 127.0.0.1 专用；/selfcheck/* 反代目标；恒不对外映射）
-# 默认：9998
-selfcheck_port: 9998
-
-# ── DNS/mDNS（.local 域名解析）──
-# mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；
-# 宿主机零配置——实证依据：宿主 /etc/nsswitch.conf hosts 行含 mdns4_minimal
-# 且 avahi-daemon active（2026-12-27 实测），广播后 getaddrinfo/avahi-resolve/
-# ping 直接解析）
-# 注意：mDNS 协议仅支持 .local 域——裸名 gateway 不可行（如实注明）
-# 默认：true；可取值：true | false（false=不广播，走 hosts/dns 解析）
-mdns: true
+# ── 统一质检（零端口）──
+# selfcheck-reporter 周期质检 → 报告写 output/reports/selfcheck/，caddy
+# /selfcheck/* 直出报告目录——无监听端口（v3 零端口重构，9998 监听形态移除）
 
 # ── 用户归一 ──
 # 容器内 dev 用户 uid/gid（挂载权限一致——宿主/容器同 uid 才可写）
@@ -70,13 +57,23 @@ components:
   # 默认：none（关）；可取值：none | exit-node | upstream
   vpn: none
 
+# ── 动态发现（服务存在才呈现）──
+# 服务路由/卡片=在跑服务容器声明 ai-infra.service.* 标签才呈现（route-sync
+# 周期发现 → caddy 反代路由 + homepage 卡片）；无标签容器不呈现
+#   ai-infra.service.port=<容器端口> / path=<网关路径前缀> / name=<展示名>
+
 # ── 挂载与质检 ──
 # docker.sock 只读挂载（标签动态发现+容器纳管检测通道；只读零写风险）
 # 默认：true；可取值：true | false
 sock_ro: true
 
+# ── 文件浏览 ──
+# filebrowser 数据根（devbox 容器 filebrowser 视图根=/work 用户数据 bind mount，
+# 宿主↔容器同路径口径 D25；经 gateway /files/ 反代呈现）
+filebrowser_root: /work
+
 # ── 证书路径（容器内路径）──
-# 部署侧 certgen 产物 <部署根>/gateway/certs/ 经 ro 挂载至容器内路径
+# 部署侧 certgen 产物 output/certs/ 经 ro 挂载至容器内路径
 # 默认：容器内 /etc/gateway/certs/（宿主产物路径由部署编排固定接线，无需手编）
 tls_cert: /etc/gateway/certs/gateway.crt
 tls_key: /etc/gateway/certs/gateway.key
@@ -90,3 +87,12 @@ network: ai-infra-net
 # 站点域名（homepage 入口 home.<域名>；certgen CN=gateway.<域名>）
 # 默认：gateway.lan；可取值：LAN 可解析域名
 site_domain: gateway.lan
+
+# ── DNS/mDNS（.local 域名解析）──
+# mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；
+# 宿主机零配置——实证依据：宿主 /etc/nsswitch.conf hosts 行含 mdns4_minimal
+# 且 avahi-daemon active（2026-12-27 实测），广播后 getaddrinfo/avahi-resolve/
+# ping 直接解析）
+# 注意：mDNS 协议仅支持 .local 域——裸名 gateway 不可行（如实注明）
+# 默认：true；可取值：true | false（false=不广播，走 hosts/dns 解析）
+mdns: true

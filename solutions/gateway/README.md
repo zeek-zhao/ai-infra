@@ -5,20 +5,23 @@
 
 ## 1 目录结构（gateway 四件套）
 
-部署后 `gateway/` 目录（按方案隔离）：
+方案目录（v3 平铺+统一输出目录）：
 
 ```
 solutions/gateway/
-├── Makefile            ← 一键启动入口（make up/down/logs/certs/check/reload）
-├── gateway.sample.yaml ← 配置样例（最全配置项）
+├── cli.sh              ← 单一命令入口（cli.sh gateway <function> [args...]）
+├── gateway.sh          ← 功能层（gw_* 渲染/校验/组件管理）
+├── deploy.py           ← 部署编排（五步：定位/预检/渲染/拉起/自检+报告）
+├── Makefile            ← 一键启动七目标（make up/down/logs/certs/check/reload/config）
+├── gateway.sample.yaml ← 配置样例（v3 精简形态）
 ├── gateway.yaml        ← 正式配置（gitignore；cp sample → 填写）
-└── deploy/             ← 部署声明模板
-
-<部署根>/gateway/
-├── config.yaml         ← 配置唯一源（问卷答案落盘；手编后 make up 生效）
-├── certs/              ← certgen 产物（gateway.crt/key；容器 ro 挂载）
-├── render/             ← 渲染产物（Caddyfile；每次部署前清旧重渲）
-└── state/              ← 运行状态（声明渲染/answers）
+├── deploy/             ← 部署声明模板
+├── tests/              ← gateway.bats 一键体验薄壳（九断言）
+└── output/             ← 统一输出目录（gitignore）
+    ├── certs/              ← certgen 产物（容器 ro 挂载）
+    ├── render/            ← Caddyfile + services/ 服务片段（静态轨）
+    ├── state/             ← 声明渲染/answers（0600）
+    └── reports/           ← deploy 三份报告 + selfcheck/ 周期质检 + preflight/
 ```
 
 ## 2 快速开始
