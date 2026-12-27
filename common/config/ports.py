@@ -141,7 +141,7 @@ def cfg_ports_conflicts(argv):
             if len(group) > 1:
                 # 运行冲突判定（schema v2）：同方案栈（共享 netns）或任一 published
                 # （宿主端口域）才算冲突；跨方案栈 host null 容器端口不计（netns 隔离，
-                # 例：gateway homepage 3000 与 devbox-ssh dev 3000——需求 v2.0.0 有意并存）
+                # 例：gateway homepage 3000 容器端口跨方案不并存）
                 same_stack = len(set(g.get("solution") for g in group)) < len(group)
                 any_pub = any(g.get("published") is True for g in group)
                 if same_stack or any_pub:

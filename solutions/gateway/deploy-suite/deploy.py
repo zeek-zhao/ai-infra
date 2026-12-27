@@ -29,7 +29,10 @@ except ImportError:
     yaml = None
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-ROOT = os.path.dirname(os.path.dirname(BASE))
+# ROOT=仓根（#59 重组后本文件位于 solutions/gateway/deploy-suite/ 三层深——
+# 原 2×dirname 解析到 solutions/ 致 import core ModuleNotFoundError；需求方 2026-12-26
+# 批准本一行修复）
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(BASE)))
 
 CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
 RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
@@ -273,7 +276,9 @@ def port_mappings(solution, container_port):
         cp = e.get("port", container_port)
         if not isinstance(cp, int) or not 1 <= cp <= 65535:
             cp = container_port
-        maps.append("127.0.0.1:%d:%s" % (hp, cp))
+        # 端口暴露规则（需求方 2026-12-27 拍板）：一律 1:1 端口对端口，
+        # 禁 127.0.0.1 回环前缀
+        maps.append("%d:%s" % (hp, cp))
     return maps
 
 
@@ -368,6 +373,9 @@ def deploy_suite_run(argv):
     with open(answers_env, "w", encoding="utf-8") as fh:
         for k in sorted(answers):
             fh.write("%s=%s\n" % (k, answers[k]))
+    # 权限 hygiene（需求方 2026-12-27 拍板：answers 0600——站点凭证零入库红线的
+    # 落盘侧配套；answers 可能含 services.* 凭证）
+    os.chmod(answers_env, 0o600)
     answers["ANSWERS_FILE"] = answers_env
     decl, err = do_render(solution, deploy_root, answers)
     if decl is None:
@@ -407,9 +415,11 @@ def deploy_suite_run(argv):
     for mp in maps:
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
-        run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
+        # 端口暴露规则（需求方 2026-12-27 拍板）：1:1 直映射，禁回环前缀
+        run_args += ["-p", "%s:%s" % (declkv["port"], declkv["port"])]
     # 收敛 v2：GW_HTTPS_PORT 手编联动（gateway）——映射宿主端口与 caddy 监听同源
     # （重建 -p 对：移除旧 "-p","宿主:容器" 二元组，替换为 GW_HTTPS_PORT 成对映射）
+    # 端口暴露规则（需求方 2026-12-27 拍板）：1:1 直映射，禁回环前缀
     if solution == "gateway" and (declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")):
         hp = declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")
         cleaned = []
@@ -422,8 +432,8 @@ def deploy_suite_run(argv):
                 skip_next = True
                 continue
             cleaned.append(a)
-        run_args = cleaned + ["-p", "127.0.0.1:%s:%s" % (hp, hp),
-                              "-p", "127.0.0.1:9999:9999"]
+        run_args = cleaned + ["-p", "%s:%s" % (hp, hp),
+                              "-p", "9999:9999"]
     # G+D 同网互通前置：声明 network 在位 → docker network create（幂等）
     net_name = declkv.get("network")
     if net_name:
@@ -496,8 +506,14 @@ def deploy_suite_run(argv):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
+    # mcp-gw 站点凭证传导（需求方 2026-12-27 拍板：services 配置→容器 env→各站进程
+    # 消费——github 双键/jenkins/gerrit/atlassian 全键；answers 在场才 -e）
     for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "GATEWAY_TAILSCALE",
-                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED"):
+                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED", "GITHUB_MCP_TOKEN",
+                    "GITHUB_PERSONAL_ACCESS_TOKEN", "JENKINS_URL", "JENKINS_USERNAME",
+                    "JENKINS_API_TOKEN", "GERRIT_URL", "GERRIT_USERNAME",
+                    "GERRIT_HTTP_PASSWORD", "CONFLUENCE_URL", "CONFLUENCE_PERSONAL_TOKEN",
+                    "JIRA_URL", "JIRA_PERSONAL_TOKEN"):
         val = declkv.get(env_key) or answers.get(env_key)
         if val:
             run_args += ["-e", f"{env_key}={val}"]

@@ -1,0 +1,112 @@
+# =====================================================================
+# devbox-dsh.sample.yaml —— devbox-dsh 正式配置样例（最全配置项版本）
+# =====================================================================
+# 用法：
+#   1) make config   （= cp 本文件 → devbox-dsh.yaml，已存在则不覆盖）
+#   2) 按逐项注释填写（语义/默认/可取值）
+#   3) make up       （读 devbox-dsh.yaml 唯一源部署；手编后重新 make up 生效）
+# 备份：正式 devbox-dsh.yaml 已 gitignore（规范 Y2，不入公开仓）——推送到私有备份仓；
+#       恢复=从备份仓拉回放回本目录原位（solutions/devbox-dsh/devbox-dsh.yaml）。
+# 占位形式：本样例全部为安全形式 <...> 占位（不用 CHANGE_ME_ 前缀）。
+# 方案定位：devbox-dsh = devbox-ssh 全量继承（sshd/ttyd/filebrowser 三服务 + 工具链 +
+#   omz + vim/LazyVim + UID/GID auto + dev_user 可配 + 密码 + 端口默认零暴露）
+#   + DSH 组件第四服务（@deepseek-ai/dsh 运行时；网页可访问；插件可装可更）。
+#   单容器四服务 supervisord 编排（docker/devbox-dsh/devbox-dsh-supervisor.conf）。
+# =====================================================================
+
+# ── 容器与镜像 ──────────────────────────────────────────────────────
+# 容器名（docker run --name / 容器间网络互连主机名；make down 按 此名 过滤清理）
+# 默认：devbox-dsh；可取值：小写字母数字连字符
+container_name: devbox-dsh
+
+# 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
+# 默认：ghcr.io/<ORG>/ai-infra/devbox-dsh:stable
+# 可取值=stable（滚动最新）/ stable-dsh-<dsh版本>（版本锁定回退用）
+# tag 特例（需求方 2026-12-27 批准）：本制品无 stable-<yyyymmdd> 日期 tag——
+# 版本/配置不变不重建，重建由 Dockerfile/配置/dsh 版本变动驱动（skip-check hash）
+image: ghcr.io/<ORG>/ai-infra/devbox-dsh:stable
+
+# Docker 网络（容器间容器名互通通道；同网其他方案容器可直接 <container_name> 访问）
+# 默认：ai-infra-net；可取值：已存在或将自动创建的 bridge 网络名
+network: ai-infra-net
+
+# 时区（容器 TZ）
+# 默认：Asia/Shanghai
+tz: Asia/Shanghai
+
+# ── 登录用户归一（entrypoint 参数化，继承 devbox-ssh）──────────────
+# 登录用户名（entrypoint 归一命名：UID 被烘焙用户占用→usermod 继承式改名；
+# 空闲→useradd 新建；HOME=/home/<dev_user>；SSH/ttyd/filebrowser/DSH 服务均以此用户）
+# 默认：dev；可取值：任意 Linux 用户名（禁止 root）
+dev_user: dev
+
+# uid/gid 归一目标（挂载目录宿主/容器权限一致的基础：与宿主用户对齐即可互写）
+# 默认：auto（=部署时宿主 id -u / id -g 动态探测，消硬编码）；可取值：auto | 数字
+puid: auto
+pgid: auto
+
+# ── 登录密码 ────────────────────────────────────────────────────────
+# dev_user 的 SSH 密码登录密码（entrypoint chpasswd 设置；sshd PasswordAuthentication
+# 由 entrypoint drop-in 开启）。缺省 123（需求方拍板）——弱密码仅供开发调试，
+# 部署态请修改为强密码；正式值不入公开仓（本文件=样例）。
+user_password: "123"
+
+# ── 端口（容器内监听实测 · 默认零暴露 · 拍板 1:1 映射注释形态）──────
+# 容器内各服务实际监听端口（2026-12-27 容器内 ss -tlnp 实测：devbox-ssh:stable 基底+DSH 层）：
+#   sshd         22    （SSH 管理入口）
+#   ttyd         7681  （Web 终端）
+#   filebrowser  8081  （FileBrowser 数据视图；镜像另含 8082 系统视图 / 3000 dev 预留——本方案 supervisord 未启用）
+#   dsh web      8080  （DSH Web 面板；端口真源 config/ports.yaml）
+# 宿主映射规则（需求方拍板）：sshd 22→宿主 2222；其余端口与容器内 1:1 映射
+#   （7681:7681 / 8081:8081 / 8080:8080）。
+# 默认生效形态=零暴露（下方 ports: {}——一切访问走容器间网络/gateway 反代；
+# 自测口径也用零暴露，避免宿主多服务端口冲突）。
+ports: {}
+# 需要宿主/局域网直达：取消下面 5 行注释即可（上方 ports: {} 行可保留——解析器块级优先合并）：
+# ports:
+#   "2222": 22
+#   "7681": 7681
+#   "8081": 8081
+#   "8080": 8080
+
+# ── 卷挂载 ──────────────────────────────────────────────────────────
+volumes:
+  # 用户数据 bind mount（D25：宿主↔容器同路径挂载，权限一致可创建可删除）
+  # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（容器内同路径可见）
+  work: .
+  # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件、authorized_keys
+  # 与 DSH 数据目录 ~/.dsh——profiles/已装插件均随卷持久，升级镜像不丢插件）
+  # 默认：devbox-dsh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
+  home: devbox-dsh-home
+
+# ── FileBrowser 挂载根（配置化，继承 devbox-ssh）────────────────────
+# filebrowser 数据视图根（容器内路径）。缺省 home = 登录用户 HOME
+# （/home/<dev_user>，用户数据视图——与 config/ports.yaml「filebrowser-data 可写
+# 数据视图」语义一致）；可取值：
+#   home               → /home/<dev_user>（缺省）
+#   work               → volumes.work 的宿主路径（容器内同路径 bind）
+#   /abs/container/path → 任意容器内绝对路径（字面量）
+filebrowser_root: home
+
+# ── DSH 组件（devbox-dsh 新增第四服务）─────────────────────────────
+dsh:
+  # DSH 版本口径（npm registry 最新稳定版 = dist-tag latest，@deepseek-ai/dsh 实测）。
+  # 权威源=Dockerfile ARG DSH_VERSION（构建期单一事实源——镜像 tag stable-dsh-<该值>
+  # 与镜像内容一致）；本值为部署口径注记：make up VER 探针回显 + make check 一致性
+  # 比对（不一致 WARN）。**dsh 版本变动 → CI 重建 → stable 滚动更新 + 生成
+  # stable-dsh-<新版本> tag**（skip-check hash 同时编入 ARG 与本值；无
+  # stable-<yyyymmdd> 日期 tag——需求方 2026-12-27 批准特例）。改版=ARG 与本值同步改。
+  # 默认：0.3.0-rc.5（npm registry latest 实测 2026-12-27）；宿主桌面端对齐版=0.3.0-rc.4
+  # 可取值：npm registry 上存在的任意 @deepseek-ai/dsh 版本号
+  version: "0.3.0-rc.5"
+  # DSH Web 面板容器内端口（config/ports.yaml dsh-web 唯一真源=8080；默认零暴露，
+  # 经 gateway 反代访问；宿主/局域网调试访问用上面 ports 映射）
+  # 默认：8080；可取值：1-65535（改此值=改容器内监听端口，偏离 ports.yaml 标准口径需网关侧配合）
+  web_port: 8080
+  # 启动的 DSH profile（$DSH_HOME/profiles/<profile>；web profile 首启自动从发行模板初始化）
+  # 默认：web（浏览器 UI 面）；可取值：web | tui | headless | rescue | 自建 profile 名
+  profile: web
+  # DSH 数据目录（容器内绝对路径；profiles/插件/pnpm 工作区均在此，随 volumes.home 卷持久）
+  # 默认：/home/<dev_user>/.dsh（持久 HOME 卷内，跨 down/up 保留）；
+  # 可取值：容器内绝对路径（改 dev_user 时此处必须同步）
+  home: /home/dev/.dsh

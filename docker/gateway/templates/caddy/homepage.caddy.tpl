@@ -19,6 +19,3 @@ http://home.{{SITE_DOMAIN}}:80/files/* {
 	reverse_proxy devbox-ssh:8081
 }
 
-http://home.{{SITE_DOMAIN}}:80/files-sys/* {
-	reverse_proxy devbox-ssh:8082
-}

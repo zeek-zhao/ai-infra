@@ -1,0 +1,33 @@
+# CHANGES —— mcp-gw 方案变更记录（TODO 性质归档；需求文档域口径更新的前置留档）
+
+> 定位：本文件是方案目录内的变更说明归档（需求方 2026-12-26 拍板第 4 项）。
+> `docs/global/nodes/mcp-gw.md` 属需求文档域，更新须走需求 PR——本文先行留档，
+> 待需求 PR 时将下述口径迁入 nodes 文档并删除本条目。
+
+## 2026-12-26 UID 固定 10001 → UID/GID 归一（T1）
+
+| 项 | 变更前 | 变更后 |
+|---|---|---|
+| 运行身份 | Dockerfile `USER 10001`（固定，与宿主身份无对齐） | entrypoint PUID/PGID 归一（auto=宿主 id -u/id -g 部署侧探测；数值可配；非数值兜底 1000；PUID=0 显式 root 直跑防御）+ gosu 数值 uid:gid 降权 |
+| 入口形态 | `ENTRYPOINT ["/usr/bin/tini", "--"]` + `USER 10001` | `ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]`（root 入口，entrypoint 内降权） |
+| HOME | uid 10001 无 HOME 语义 | /home/mcp（属主随 PUID/PGID 归一） |
+| 数据卷 | 无 /data 语义 | /data 持久化挂载点（属主归一；保留理由=容器内安装软件需持久化——需求方拍板复核项） |
+| 动机 | — | 挂载权限一致性（规范 §2 硬性检测项）+ 宿主身份对齐 + 卷属主可控 |
+
+- 影响面：`docker/Dockerfile.mcp-gw`、`docker/mcp-gw/entrypoint.sh`（新增）
+- 验收：`solutions/mcp-gw/tests/mcp-gw.bats` 用例②⑧ + `features/mcp-gw/mcp-gw.feature` UID 归一/data 权限场景
+- TODO（需求 PR）：nodes/mcp-gw.md「USER 10001 非 root；tini 入口」→「PUID/PGID 归一；tini+entrypoint 入口」
+
+## 2026-12-27 站点凭证 services 节接线（需求方拍板）
+
+- sample 增 services 节（11 键：github 1 + jenkins 3 + gerrit 3 + atlassian 4）——逐项注释
+  语义/必填性/降级行为；占位安全形式（example.com/<USERNAME>/<TOKEN>），凭证零入库红线
+- 官方键名逐站实证：github=v2.4.2 消费 GITHUB_PERSONAL_ACCESS_TOKEN（dummy→401 实测；
+  拍板点名 GITHUB_MCP_TOKEN 非官方键——双键同值注入兼容）；jenkins 三键=镜像启动校验
+  输出实证；atlassian 四键=0.24.11 wheel 源码在册；gerrit 1.0.8 官方消费面=JSON 配置
+  文件（GERRIT_CONFIG_PATH/GERRIT_BASE_URL）——entrypoint 由 GERRIT_URL 生成
+  /home/mcp/gerrit-config.json 并导出官方键（该版本无用户名/密码消费字段，预留传导）
+- 链路：services.* →（MAPPING OPTIONAL 扩展+胶水 github 双键）→ answers(0600) →
+  deploy -e → 容器 env → 各站进程消费
+- 验收：bats ⑨ 接线核验（env 键在场）；github 真实检索数据断言需 GITHUB_MCP_TOKEN
+  （无 token=设备流引导——v2.4.2 实证，「公共只读检索」口径待需求方复核）

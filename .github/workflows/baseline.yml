@@ -144,7 +144,7 @@ jobs:
           chk('pull_request' in (on or {}) and 'workflow_dispatch' in (on or {}), 'build.yml PR/dispatch 触发')
           chk(b.get('permissions', {}).get('packages') == 'write', 'build.yml permissions packages:write')
           reuse = [j for j, v in b.get('jobs', {}).items() if str(v.get('uses', '')).endswith('build-reusable.yml')]
-          chk(len(reuse) == 20, f'build.yml 复用调用 20（实际 {len(reuse)}）')
+          chk(len(reuse) == 19, f'build.yml 复用调用 19（实际 {len(reuse)}）')
           for j in reuse:
               chk('outputs' not in b['jobs'][j], f'{j}: caller 不允许 outputs（actionlint 权威）')
           r = yaml.safe_load(open('.github/workflows/build-reusable.yml', encoding='utf-8'))
@@ -173,13 +173,13 @@ jobs:
                   if re.search(r'(FROM\s+|from=)ai-infra/', ln2) and 'ghcr.io/' not in ln2:
                       chk(False, f'{f} 非限定 ai-infra 镜像引用: {ln2.strip()[:60]}')
               chk('冒烟' in s2 or '--version' in s2 or 'version' in s2, f'{f} 冒烟命令')
-          for a in ['gateway','mcp-gw','magpie-gw','deploy-kit']:
+          for a in ['gateway','mcp-gw','magpie-gw']:
               chk(len(glob.glob(f'docker/Dockerfile.{a}')) == 1, f'Dockerfile.{a} 齐备')
 
           # ── 登记表对齐 ──
           reg = yaml.safe_load(open('config/image-registry.yaml', encoding='utf-8'))
           chk(len(reg.get('layers', [])) == 13, '登记表 layers 13')
-          chk(len(reg.get('artifacts', [])) == 7, '登记表 artifacts 7')
+          chk(len(reg.get('artifacts', [])) == 6, '登记表 artifacts 6')
           chk(len((reg.get('mirrors', {}) or {}).get('items', [])) == 18, '登记表 mirrors 18')
           chk('visibility' in reg, '登记表 visibility 段（v2.1.0 §7.5）')
           stubs = glob.glob('docker/Dockerfile.mirror.*')
@@ -228,7 +228,7 @@ jobs:
               for e in errs:
                   print(f'::error::{e}')
               sys.exit(1)
-          print(f'OK: 结构断言集全过（{len(reuse)} reuse / layers 13 / artifacts 7 / mirrors 18）')
+          print(f'OK: 结构断言集全过（{len(reuse)} reuse / layers 13 / artifacts 6 / mirrors 18）')
           PY
 
       - name: Binary resources（T-0.1：AGENTS 硬约束 15——二进制资源文件禁入库）

@@ -3,7 +3,7 @@
 #
 # 用法:
 #   ./features/run.sh all              # 全部场景（core + docker）
-#   ./features/run.sh evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|magpie
+#   ./features/run.sh evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|magpie|mcp
 #
 # 环境变量:
 #   IMPL=sh|py    被测实现（默认 sh；py 为镜像实现）
@@ -31,10 +31,10 @@ if [ -z "$BATS_BIN" ]; then
 fi
 
 case "${1:-all}" in
-  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe magpie" ;;
-  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|magpie) targets="$1" ;;
+  all) targets="evt report fs util auth confirm lock env net cli volume init config render backup build deploy gateway probe magpie mcp" ;;
+  evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|magpie|mcp) targets="$1" ;;
   *)
-    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe]" >&2
+    echo "用法: $0 [all|evt|report|fs|util|auth|confirm|lock|env|net|cli|volume|init|config|render|backup|build|deploy|gateway|probe|magpie|mcp]" >&2
     exit 1
     ;;
 esac
@@ -88,6 +88,16 @@ case " $targets " in
     fi
     # shellcheck source=steps/gateway.bash
     . "$ROOT/features/steps/gateway.bash"
+    ;;
+esac
+case " $targets " in
+  *" mcp "*)
+    if [ ! -r "$ROOT/features/steps/mcp.bash" ]; then
+      echo "错误: 缺少 features/steps/mcp.bash" >&2
+      exit 1
+    fi
+    # shellcheck source=steps/mcp.bash
+    . "$ROOT/features/steps/mcp.bash"
     ;;
 esac
 case " $targets " in
@@ -208,6 +218,14 @@ load '../steps/makefile'"
       extra_load="load '../steps/magpie'"
       setup_line='setup() { magpie_setup; }'
       teardown_line='teardown() { core_teardown; }'
+      ;;
+    mcp)
+      feat="$ROOT/features/mcp-gw/mcp-gw.feature"
+      gen="$ROOT/features/mcp-gw/.gen-mcp.bats"
+      extra_load="load '../steps/core'
+load '../steps/mcp'"
+      setup_line='setup() { mcp_setup; }'
+      teardown_line='teardown() { mcp_teardown; }'
       ;;
     render)
       feat="$ROOT/features/render/$t.feature"
