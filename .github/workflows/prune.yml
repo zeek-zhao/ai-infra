@@ -8,6 +8,18 @@
 # =============================================================================
 name: prune
 'on':
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true=只输出将删清单（不删除）"
+        required: false
+        default: false
+        type: boolean
+      retain:
+        description: "每通道保留最近 N 个 stable-<yyyymmdd>"
+        required: false
+        default: 3
+        type: number
   workflow_call:
     inputs:
       dry_run:
