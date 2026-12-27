@@ -1,19 +1,24 @@
 #!/usr/bin/env bats
-# solutions/devbox-dsh/tests/devbox-dsh.bats —— devbox-dsh 功能实证（14 测试块；
-# 用例编号 ①-⑫，其中 ⑫=DSH 三连测 a/b/c）
+# solutions/devbox-dsh/tests/devbox-dsh.bats —— devbox-dsh 功能实证（18 测试块；
+# 用例编号 ①-⑯，其中 ⑯=DSH 三连测 a/b/c）
 #
 # 运行：make test（推荐——自动注入 devbox-dsh.yaml 变量）或
 #       DEVBOX_CONTAINER=devbox-dsh DEVBOX_DEV_USER=dev bats tests/devbox-dsh.bats
 #
-# 用例构成：①-⑪ 全量沿用 solutions/devbox-ssh/tests/devbox-ssh.bats（容器名/端口/服务集
-# 按 devbox-dsh 调整：SUPERVISOR_CONF=devbox-dsh.conf、③ 三服务→四服务）；⑫ DSH 三连测
-# 新增（安装/服务/插件）。⑦ 复用同款 ttyd-ws-probe.py WebSocket 实发命令探针。
+# 用例构成：①-⑮ 全量沿用 solutions/devbox-ssh/tests/devbox-ssh.bats（容器名/
+# SUPERVISOR_CONF=devbox-dsh.conf、③ 三服务→四服务适配）；⑯a-c DSH 三连测
+# （原⑫，编号顺延避让 SSH 演进的 ⑫-⑮）。⑦ 复用同款 ttyd-ws-probe.py WebSocket
+# 实发命令探针。
 #
-# 只读口径：①-⑪ 与 devbox-ssh 同口径（临时 helper 容器 --rm 即弃，探针从容器网络内部
-# 发起，同时实证「容器间容器名互通」）；⑫c 为唯一变更性用例——在登录用户 HOME 卷内
-# 的 DSH profile 安装/升级一个官方插件（@deepseek-ai/dsh-skill-badge）并自证登记，
-# 卷数据随 HOME 卷持久、不外溢；⑫a/⑫b 只读。
-# 输出：bats TAP 编号 + 用例名（①…⑫ 编号+测什么）+ 结果（ok/not ok）。
+# 只读口径：①-⑮ 与 devbox-ssh 同口径（临时 helper 容器 --rm 即弃，探针从容器网络
+# 内部发起，同时实证「容器间容器名互通」；⑨ touch+rm 在容器 HOME 内自清理，⑫ 在
+# /work 内自清理）；⑯c 为唯一变更性用例——在登录用户 HOME 卷内的 DSH profile
+# 安装/升级一个官方插件（@deepseek-ai/dsh-skill-badge）并自证登记，卷数据随 HOME
+# 卷持久、不外溢；⑯a/⑯b 只读。
+# 输出：bats TAP 编号 + 用例名（①…⑯ 编号+测什么）+ 结果（ok/not ok/SKIP）。
+# 验收反馈新增：⑦=ttyd WebSocket 实发命令回显；⑧=FileBrowser API login+resources；
+# ⑪=SSH 密码登录；⑫=work 工作区可写+入口；⑬=ttyd 启动目录 /work；⑭=FB 多目录
+# symlink 农场；⑮=容器 IP 状态行；⑯=DSH 安装/服务/插件三连测。
 
 # ── 可注入变量（缺省=默认部署形态）────────────────────────────────
 CONTAINER="${DEVBOX_CONTAINER:-devbox-dsh}"
@@ -48,6 +53,7 @@ helper_ssh() {
         --entrypoint /usr/bin/ssh "$HELPER_IMAGE" \
         -o StrictHostKeyChecking=no \
         -o UserKnownHostsFile=/dev/null \
+        -o LogLevel=ERROR \
         -o ConnectTimeout=10 \
         -i /id_ed25519 "$DEV_USER@$CONTAINER" "$cmd"
 }
@@ -186,9 +192,79 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     [ "$output" = "$DEV_USER" ]
 }
 
-# ── ⑫ DSH 三连测（devbox-dsh 新增）─────────────────────────────────
+# ── 特性门（旧镜像未含特性时 skip，CI 重建镜像后自动全量）────────────
+feature_ready() {
+    docker exec "$CONTAINER" sh -c "grep -q 'devbox-welcome' /etc/zsh/zprofile 2>/dev/null || grep -q '工作区 /work' /usr/local/bin/entrypoint.sh" >/dev/null 2>&1
+}
 
-@test "⑫a DSH 安装在位: npm ls -g 全局 + dsh --version 版本输出" {
+@test "⑫ work 工作区: /work dev 可读写（touch+rm）+ ~/work 入口" {
+    run helper_ssh 'touch /work/.devbox-work-probe && rm /work/.devbox-work-probe && echo work-ok'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *work-ok* ]]
+    echo "  /work 可创建可删除（dev 用户，work bind 挂载）" >&3
+    if feature_ready; then
+        run helper_ssh 'readlink ~/work'
+        [ "$status" -eq 0 ]
+        last=$(echo "$output" | tail -1)
+        echo "  ~/work → $last" >&3
+        [ "$last" = "/work" ]
+    else
+        skip "~/work 入口为镜像内 entrypoint 特性（CI 重建后生效）"
+    fi
+}
+
+@test "⑬ ttyd 启动目录=/work（登录即工作区——非仅回显）" {
+    docker exec "$CONTAINER" grep -q 'cd /work' "$SUPERVISOR_CONF" \
+        || skip "镜像未含 ttyd cwd 特性（CI 重建后生效）"
+    probe="$(dirname "$BATS_TEST_FILENAME")/ttyd-ws-probe.py"
+    run docker run --rm --network "$NET" \
+        -v "$(realpath "$probe"):/probe.py:ro" \
+        --entrypoint /usr/bin/python3 "$HELPER_IMAGE" /probe.py "$CONTAINER" 7681 /work
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+}
+
+@test "⑭ FileBrowser 多目录 symlink 农场: DEVBOX_FB_EXTRA 配置项并入根内" {
+    [ -n "${DEVBOX_FB_EXTRA:-}" ] || skip "当前配置为单根（filebrowser_root 列表形态才触发多目录）"
+    feature_ready || skip "镜像未含多目录特性（CI 重建后生效）"
+    for spec in $DEVBOX_FB_EXTRA; do
+        name="${spec%%:*}"
+        run docker exec "$CONTAINER" sh -c "ls -ld /home/$DEV_USER/$name 2>/dev/null"
+        [ "$status" -eq 0 ]
+        echo "  $output" >&3
+        [[ "$output" == *"$name ->"* ]]
+    done
+    # API 视角：根内应列出符号链接条目
+    fb_script='tok=$(curl -s -X POST -H "Content-Type: application/json" -d "{\"username\":\"\",\"password\":\"\"}" "http://'"$CONTAINER"':8081/api/login")
+[ -n "$tok" ] || exit 3
+curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
+    run docker run --rm --network "$NET" --entrypoint /bin/sh "$HELPER_IMAGE" -c "$fb_script"
+    [ "$status" -eq 0 ]
+    for spec in $DEVBOX_FB_EXTRA; do
+        name="${spec%%:*}"
+        [[ "$output" == *"\"name\":\"$name\""* ]]
+    done
+    echo "  API 根目录列出: $(echo "$DEVBOX_FB_EXTRA" | tr ' ' ',')" >&3
+}
+
+@test "⑮ 容器 IP 运行态解析: entrypoint 状态行（docker logs 排查通道；用户横幅在宿主侧 make up）" {
+    docker logs "$CONTAINER" 2>&1 | grep -q '容器 IP' || skip "镜像未含 IP 提示特性（CI 重建后生效）"
+    run docker logs "$CONTAINER" 2>&1
+    ip_line=$(echo "$output" | grep -m1 '容器 IP')
+    echo "  状态行: $ip_line" >&3
+    [[ "$ip_line" =~ 容器\ IP:\ [0-9]+\.[0-9]+\.[0-9]+\.[0-9]+ ]]
+    if docker exec "$CONTAINER" grep -q '排查通道' /usr/local/bin/entrypoint.sh 2>/dev/null; then
+        run docker exec "$CONTAINER" sh -c '[ ! -e /etc/motd ]'
+        [ "$status" -eq 0 ]
+        echo "  /etc/motd 不存在（登录横幅已迁移宿主侧，无容器内重复横幅）" >&3
+    else
+        skip "镜像未含横幅精简特性（CI 重建后生效）"
+    fi
+}
+
+# ── ⑯ DSH 三连测（devbox-dsh 专属，原⑫编号顺延）───────────────────
+
+@test "⑯a DSH 安装在位: npm ls -g 全局 + dsh --version 版本输出" {
     run docker exec "$CONTAINER" sh -c 'command -v dsh && npm ls -g --depth=0 2>/dev/null | grep "@deepseek-ai/dsh" && dsh --version'
     [ "$status" -eq 0 ]
     echo "$output" | sed 's/^/  /' >&3
@@ -202,7 +278,7 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     fi
 }
 
-@test "⑫b DSH 服务在位: supervisor dsh RUNNING + 网页探活+页面特征（容器内 $DSH_WEB_PORT）" {
+@test "⑯b DSH 服务在位: supervisor dsh RUNNING + 网页探活+页面特征（容器内 $DSH_WEB_PORT）" {
     run docker exec "$CONTAINER" supervisorctl -c "$SUPERVISOR_CONF" status
     [ "$status" -eq 0 ]
     echo "$output" | grep -qE "^dsh[[:space:]]+RUNNING"
@@ -219,7 +295,7 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     [[ "$output" == *"Connect to this Host"* ]]   # DSH web 信任门页标题（2026-12-27 实测）
 }
 
-@test "⑫c DSH 插件装上+更上: dsh plugin add 官方插件 rc.4→rc.5（profile 登记实证；本套件唯一变更性用例）" {
+@test "⑯c DSH 插件装上+更上: dsh plugin add 官方插件 rc.4→rc.5（profile 登记实证；本套件唯一变更性用例）" {
     # 依赖 npm registry 可达；写态=self HOME 卷内 $DSH_HOME/profiles/$DSH_PROFILE（持久卷自愈，
     # 重跑幂等：allow-version 重复放行幂等，add 同版/换版均收敛）
     dsh_v=$(docker exec "$CONTAINER" dsh --version)
