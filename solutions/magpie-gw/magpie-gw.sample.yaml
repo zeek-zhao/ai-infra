@@ -1,0 +1,111 @@
+# =====================================================================
+# magpie-gw.sample.yaml —— magpie-gw 正式配置样例（最全配置项版本）
+# =====================================================================
+# 版本口径（需求方拍板）：使用官方最新稳定版——image 跟随 ghcr.io/yetone/magpie:latest
+#   （GitHub release latest 跟随）；mirror.magpie 由 nightly crane copy 滚动到最新。
+#   不钉具体版本号；严格钉版需求（可复现快照）可自行改 image 为 digest 锁定形态。
+# 方案口径：官方镜像直跑（不自建）——验证结论见交付报告；自建链
+#           （docker/Dockerfile.magpie-gw）保留暂缓不删（任务拍板项）。
+# 用法：
+#   1) make config          （生成 magpie-gw.yaml 初稿=本样例副本，gitignore 不入库）
+#   2) 填写 backend_api 三项（真实值仅落本地 magpie-gw.yaml，零入库）
+#   3) make up              （backend_api 全填时自动注册 provider，key 走 stdin 不落 argv）
+# 凭据红线：backend_api.api_key 只落本文件（gitignore），零入库零硬编码零日志回显。
+# =====================================================================
+
+# ── 镜像 ──
+# 官方最新稳定版：latest 滚动 tag（GitHub release latest 跟随，多架构 linux/amd64+arm64）。
+# 可取值：ghcr.io/yetone/magpie:latest（官方最新稳定，默认）| digest 锁定形态（可复现快照，
+#   docker image inspect 取 RepoDigests）| 下条 mirror 引用（上游不可达时）。
+image: ghcr.io/yetone/magpie:latest
+
+# ── mirror 引用（备选源，默认注释不启用）──
+# mirror.magpie：nightly crane copy 滚动到官方最新（stable / stable-<yyyymmdd> 通道，
+#   .github/workflows/mirror-sync.yml；D31 白名单）。上游 ghcr.io 不可达时把 image 改为：
+#mirror: ghcr.io/<owner>/ai-infra/mirror.magpie:stable
+
+# ── 版本登记（信息性，描述性口径）──
+# 跟随官方最新稳定 release；实际运行版本以 docker exec <容器> magpie --version 实测为准，
+#   测试用例③默认只校验官方版本格式，可用 MAGPIE_EXPECTED_VERSION env 钉版严校。
+version: latest
+
+# ── backend_api（经网关路由的既有后端）──
+# 真实值由需求方本地填写（零入库）；三项全填时 make up/make reload 自动注册为 magpie
+#   provider：magpie provider add ai-infra-backend url=<endpoint> key=- models=<model>（key 经 stdin）。
+# endpoint：OpenAI 兼容地址。接受 BASE URL（如 https://<host>/v1，推荐）或完整
+#   /v1/chat/completions 地址（make up/reload 与用例②自动归一为 BASE——magpie 侧自行拼接路径）。
+# api_key：后端 API key（样例空=占位；禁止写入任何真实值）。
+# model：经网关暴露的后端模型 id（调用时 /v1/chat/completions 的 model 即此值）。
+# 三项全空=裸网关启动（/v1/models 空目录；测试用例②自配临时 provider 实证路由）。
+backend_api:
+  endpoint: ""
+  api_key: ""
+  model: ""
+
+# ── 端口（宿主映射；需求方规则：1:1 预设默认注释，用时取消注释即生效）──
+# 默认生效=零暴露 {}（D29：出口统一走 gateway 反代；容器内 magpie 实测监听：
+#   3425=gateway API（OpenAI Chat/Responses、Anthropic Messages、Gemini 多协议入口，serve 模式常驻）
+#   3430=web 面板（仅 web_enable: true 时监听——映射 3430 前须先开 web_enable））
+# 1:1 映射预设（取消下一行注释即生效；键=容器端口，值=宿主端口，1:1 同号）：
+# ports: {"3425": 3425, "3430": 3430}
+# 变体写法（解析兼容）：值可为 int / "数字串" / "ip:宿主端口"（仅回环） / "宿主端口:容器端口" / 完整 docker -p 右值；
+#   兼容列表形态；示例：
+#   ports: {"3425": "127.0.0.1:3425"}          # 仅本机回环绑定
+#   ports: {"3425": "127.0.0.1:18425:3425"}    # 宿主端口换号
+#   ports: ["3425:3425"]                        # 块级/内联列表（docker -p 右值逐项）
+# 外部访问：http://<宿主IP>:<宿主端口>（3425=gateway API；3430=web 面板）。
+#   容器内调用免鉴权；经宿主端口（非容器内）访问需 gateway key（官方契约），
+#   key 由 `docker exec magpie-gw magpie gateway-key add <名称>` 创建（缺 key 应答 401）。
+ports: {}
+
+# ── 网关地址（容器内监听）──
+# MAGPIE_ADDR：gateway API 容器内监听（OpenAI Chat/Responses、Anthropic Messages、Gemini 多协议翻译）。
+# 默认 0.0.0.0:3425（官方镜像默认值；网关侧出口由 gateway 反代统一承担）。
+gateway_addr: 0.0.0.0:3425
+
+# ── 面板 ──
+# web_enable=true：网页面板默认开（需求方规则；3430=浏览器 UI，容器内反代 /v1 一并承载）。
+# 关闭改 false（纯网关模式 magpie serve，仅 3425 监听）。
+# 网页访问三步（联动：web_enable → ports → gateway_keys；本节默认已开=第 1 步完成）：
+#   1) web_enable: true（已默认开启）
+#   2) ports 节取消 1:1 预设注释（含 "3430": 3430）
+#   3) 浏览器打开 make up 输出的带 key 地址：http://<宿主IP>:3430/?k=<gateway_keys key 值>
+web_enable: true
+panel_addr: 0.0.0.0:3430
+
+# ── gateway_keys（声明式网关 key：网页与 API 共用）──
+# 列表形态 [{name, key}]；正式值落本地 magpie-gw.yaml（gitignore 不入库合规）。
+# 两种模式：
+#   key 填值 → make up/reload 幂等注册为该值（同名已注册且值一致=跳过；值不同=换值保名；
+#              需 16+ 位且仅字母数字与 - . _ ~，方可兼作网页登录 key）
+#   key 留空 → make up 自动生成（32 位 hex，网页/API 兼容）并写回本地 magpie-gw.yaml
+#              （声明式一致：重启后同值），同时在输出打印一次（自行抄存）；
+#              仅首条支持写回；值不满足网页字符约束时网页 key 退化为每次启动随机
+# 用途统一口径：
+#   网页（3430）：登录 = 地址带 ?k=<key>（或登录框粘贴同一 key）
+#   API（3425）：Authorization: Bearer <key>（缺 key=401）
+# 占位形态（样例安全值；正式版请本地填值或留空走自动生成）：
+gateway_keys:
+  - name: dev-key
+    key: ""            # ← 本地填写；样例空占位=make up 自动生成并写回本文件
+
+# ── TLS ──
+# enabled=true 时 make up 挂载 make certs 产物至容器内路径并设 MAGPIE_TLS_CERT/KEY（容器内 https）。
+# 默认关：跨机 https 由 gateway 统一出口承担（D29 口径）；证书不入库（certs/ 已 gitignore）。
+tls:
+  enabled: false
+  cert: /run/magpie-tls/magpie-gw.crt
+  key: /run/magpie-tls/magpie-gw.key
+
+# ── 数据 ──
+# 官方镜像唯一数据面=/config 命名卷（providers/keys/usage/plugins 全在此；官方件无特殊处理）。
+# 升级=换镜像不换卷（D18 口径天然满足）；容器内可装软件（Debian 13 trixie + apt，测试用例④实证）。
+# 宿主不做 bind mount（nonroot uid 65532 写权限由命名卷承担，免宿主 chown）。
+volume: magpie-gw-config
+
+# ── 网络 ──
+# 与 gateway 反代同网（容器名解析；网络不存在时 make up 自动创建）。
+network: ai-infra-net
+
+# ── 重启策略 ──
+restart: unless-stopped
