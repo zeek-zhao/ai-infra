@@ -129,6 +129,44 @@ done
 
 # ── 组网件开关已移除（需求方验收反馈③：开关功能不需要）────────────────
 
+# ── /work 工作区归一（D25 数据卷口径；make up 将 work 宿主目录 bind 至 /work）────
+# 属主修复：镜像 VOLUME /work 匿名卷/bind 均收敛为 dev(PUID:PGID)——可创建可删除；
+# ~/work 符号链接 = SSH 登录便捷入口（登录 shell 直达 /work）
+if [ -d /work ]; then
+  chown -R "$PUID:$PGID" /work 2>/dev/null || true
+  chmod 0750 /work 2>/dev/null || true
+  ln -sfn /work "$DEV_HOME/work"
+  echo "[entrypoint] 工作区 /work 属主: $(stat -c %U:%G /work 2>/dev/null)（~/work 入口已就绪）"
+fi
+
+# ── FileBrowser 多目录（filebrowser_root 列表形态：第 1 项=scope 根，其余以符号
+#    链接并入根内——symlink 农场选型，见交付报告选型记录）──────────────────
+for spec in ${DEVBOX_FB_EXTRA:-}; do
+  fb_name="${spec%%:*}"
+  fb_target="${spec#*:}"
+  [ -n "$fb_name" ] && [ -n "$fb_target" ] || continue
+  ln -sfn "$fb_target" "$DEV_HOME/$fb_name"
+done
+
+# ── 容器 IP 与服务提示（运行态解析主接口 IP；登录提示=motd+profile 双通道）────
+# IP 形态：hostname -i 首地址（容器主接口运行态解析；devbox-dsh web wrapper 参照
+# 为空壳 stub——本形态与其实测语义一致，见交付报告）
+mkdir -p /usr/local/share
+cat > /usr/local/share/devbox-welcome.sh <<'WEOF'
+#!/bin/sh
+echo "[devbox] 容器 IP: $(hostname -i 2>/dev/null | awk '{print $1}')  登录用户: ${DEV_USER:-dev}  工作区: /work（~/work）"
+echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081（宿主映射见部署 ports 配置）"
+WEOF
+chmod 0755 /usr/local/share/devbox-welcome.sh
+# SSH motd（pam_motd noupdate 通道）——每次启动重写，IP 保持新鲜
+/usr/local/share/devbox-welcome.sh > /etc/motd 2>/dev/null || true
+# bash 会话（ttyd/ssh bash）经 profile.d；zsh 登录会话经 /etc/zsh/zprofile 追加 source（幂等）
+ln -sf /usr/local/share/devbox-welcome.sh /etc/profile.d/zz-devbox-welcome.sh
+if [ -f /etc/zsh/zprofile ] && ! grep -q devbox-welcome /etc/zsh/zprofile 2>/dev/null; then
+  echo '[ -x /usr/local/share/devbox-welcome.sh ] && /usr/local/share/devbox-welcome.sh' >> /etc/zsh/zprofile
+fi
+echo "[entrypoint] 容器 IP: ${CONTAINER_IP:-$(hostname -i 2>/dev/null | awk '{print $1}')}（服务: sshd 22 / ttyd 7681 / filebrowser 8081；工作区 /work→~/work）"
+
 # 执行分流（继承 devbox-base 选型②：sshd 以 root 起服务——特权端口 22 绑定+
 # hostkeys 0600 标准权限；ttyd/filebrowser 由 supervisord conf user=%(ENV_DEV_USER)s 降权）
 case "${1:-}" in

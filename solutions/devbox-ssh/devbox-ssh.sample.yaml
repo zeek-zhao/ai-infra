@@ -60,18 +60,20 @@ ports: {}
 
 # ── 卷挂载 ──────────────────────────────────────────────────────────
 volumes:
-  # 用户数据 bind mount（D25：宿主↔容器同路径挂载，权限一致可创建可删除）
-  # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（容器内同路径可见）
+  # 用户数据 bind mount（D25：宿主↔容器同路径挂载 + 容器内固定 /work 工作区双映射，
+  # 权限一致可创建可删除——entrypoint 启动归一 + make up 预创建兜底）
+  # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（同路径可见 + 容器内 /work 可见）
   work: .
   # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件与 authorized_keys）
   # 默认：devbox-ssh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
   home: devbox-ssh-home
 
-# ── FileBrowser 挂载根（配置化）─────────────────────────────────────
-# filebrowser 数据视图根（容器内路径）。缺省 home = 登录用户 HOME
-# （/home/<dev_user>，用户数据视图——与 config/ports.yaml「filebrowser-data 可写
-# 数据视图」语义一致）；可取值：
-#   home               → /home/<dev_user>（缺省）
-#   work               → volumes.work 的宿主路径（容器内同路径 bind）
+# ── FileBrowser 挂载根（配置化；支持多目录）─────────────────────────
+# filebrowser 数据视图根（容器内路径）。形态一=单根（字符串）：
+#   home               → /home/<dev_user>（缺省；用户数据视图）
+#   work               → /work（工作区视图；与默认工作区口径天然一致）
 #   /abs/container/path → 任意容器内绝对路径（字面量）
+# 形态二=多目录（列表，symlink 农场）：第 1 项=scope 根，其余以符号链接并入根内
+#   filebrowser_root: [home, work]   # 根=home，home 内出现 work→/work 链接
+# 注：filebrowser 原生 -r 单根限制——多目录经 symlink 农场实现（选型记录见交付报告）
 filebrowser_root: home
