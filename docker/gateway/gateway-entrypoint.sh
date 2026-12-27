@@ -60,8 +60,15 @@ export HOMEPAGE_ALLOWED_HOSTS="home.${GW_SITE}:${GW_HP},home.${GW_SITE},localhos
 if [ "${GATEWAY_HOMEPAGE:-${HOMEPAGE_ENABLED_DEFAULT:-true}}" != "false" ] \
    && [ -f "$HOMEPAGE_DIR/server.js" ]; then
   echo "gateway-entrypoint: 启动 homepage（容器内 3000；caddy home.<域名> 反代）"
-  PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production \
-    node "$HOMEPAGE_DIR/server.js" > /var/log/homepage.log 2>&1 &
+  # 看护循环（homepage 进程名 next-server；route-sync 卡片变更会 SIGTERM 触发
+  # 重启换卡——无热重载实证；supervisor 路径由 autorestart 承担同语义）
+  ( while true; do
+      if ! pgrep -f 'next-serv[e]r' >/dev/null 2>&1; then
+        PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production \
+          node "$HOMEPAGE_DIR/server.js" >> /var/log/homepage.log 2>&1 &
+      fi
+      sleep 10
+    done ) &
 else
   echo "gateway-entrypoint: homepage 关闭（GATEWAY_HOMEPAGE=false 或产物缺失）"
 fi
@@ -72,9 +79,10 @@ fi
 if [ "${GATEWAY_MDNS:-true}" != "false" ]; then
   if python3 -c 'import zeroconf' >/dev/null 2>&1; then
     echo "gateway-entrypoint: 启动 mdns-announce（gateway.local → 容器 IP）"
+    # gw-mdns-child=唯一 argv 标记（pgrep 只认子进程——看护串自身含同路径会自匹配）
     ( while true; do
-        if ! pgrep -f 'mdns-announc[e].py' >/dev/null 2>&1; then
-          python3 /opt/ai-infra/mdns-announce.py >> /var/log/mdns-announce.log 2>&1 &
+        if ! pgrep -f 'gw-mdns-chil[d]' >/dev/null 2>&1; then
+          python3 /opt/ai-infra/mdns-announce.py gw-mdns-child >> /var/log/mdns-announce.log 2>&1 &
         fi
         sleep 10
       done ) &
