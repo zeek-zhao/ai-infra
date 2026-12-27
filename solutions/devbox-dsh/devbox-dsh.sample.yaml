@@ -109,3 +109,10 @@ dsh:
   # 默认：/home/<dev_user>/.dsh（持久 HOME 卷内，跨 down/up 保留）；
   # 可取值：容器内绝对路径（改 dev_user 时此处必须同步）
   home: /home/dev/.dsh
+  # Web 访问信任 token（声明式预留）。实测口径（2026-12-27，dsh 0.3.0-rc.5）：dsh web
+  # 无 token 注入通道——无 --token 旗标（web --help 全量核对）/DSH_WEB_TOKEN、DSH_TOKEN
+  # 环境变量被忽略（容器实测）/profile 配置与 dump-config-schema 均无 token 键/
+  # token 每启动随机生成不落盘（43 位字母数字，重启即换）。故当前语义：
+  #   留空（推荐）→ dsh 启动自动生成，make up 末尾打印带 token 登录链接（一键进入）
+  #   填写 → 暂不生效（make up 提示以启动生成为准；dsh 升级支持注入后接线——拍板项）
+  token: ""

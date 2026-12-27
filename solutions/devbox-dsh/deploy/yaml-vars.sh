@@ -79,6 +79,7 @@ dsh_version = str(dsh.get("version", "") or "")
 dsh_web_port = str(dsh.get("web_port", "") or "8080") or "8080"
 dsh_profile = str(dsh.get("profile", "") or "web") or "web"
 dsh_home = str(dsh.get("home", "") or "") or ("/home/%s/.dsh" % user)
+dsh_token = str(dsh.get("token", "") or "")
 
 
 def out(key, value):
@@ -101,4 +102,5 @@ out("DSH_VERSION", dsh_version)
 out("DSH_WEB_PORT", dsh_web_port)
 out("DSH_PROFILE", dsh_profile)
 out("DSH_HOME_DIR", dsh_home)
+out("DSH_TOKEN_CFG", dsh_token)
 PYEOF
