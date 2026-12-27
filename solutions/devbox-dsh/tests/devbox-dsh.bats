@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # solutions/devbox-dsh/tests/devbox-dsh.bats —— devbox-dsh 功能实证（19 测试块；
-# 用例编号 ①-⑯，其中 ⑯=DSH 专属组 a-d：安装/服务+token 三段/插件装更/插件清单烘焙）
+# 用例编号 ①-⑯，其中 ⑯=DSH 专属组 a-e：安装/服务+token 三段/插件装更/插件清单烘焙/store 同源固化）
 #
 # 运行：make test（推荐——自动注入 devbox-dsh.yaml 变量）或
 #       DEVBOX_CONTAINER=devbox-dsh DEVBOX_DEV_USER=dev bats tests/devbox-dsh.bats
@@ -362,4 +362,31 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     [ "$status" -eq 0 ]
     echo "  dump-config 插件标记命中行: $output" >&3
     [ "$output" -ge 1 ]
+}
+
+@test "⑯e pnpm store 同源固化: 构建记录=运行解析同 STRING（/home/dev/.local/share/pnpm/store）+ 装卸写通" {
+    # 构建期记录（node_modules/.modules.yaml storeDir——需求方错位三元组口径之一）
+    run docker exec "$CONTAINER" sh -c 'grep -oE "\"storeDir\": \"[^\"]+\"" /opt/dsh-appdata/profiles/web/node_modules/.modules.yaml 2>/dev/null'
+    [ "$status" -eq 0 ]
+    [[ "$output" == *'"/opt/dsh-pnpm-store"'* ]]
+    echo "  modules.yaml 记录: $output" >&3
+    # 运行解析（dev 用户、profile 目录内——与构建期/声明完全一致）
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "cd $DSH_HOME_C/profiles/$DSH_PROFILE && pnpm store path"
+    [ "$status" -eq 0 ]
+    [[ "$output" == "/home/dev/.local/share/pnpm/store/v11" ]]
+    echo "  运行 pnpm store path: $output（三元一致）" >&3
+    # dev 对 store 可写（装卸写前提）
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "cd $DSH_HOME_C/profiles/$DSH_PROFILE && pnpm store path >/dev/null && test -w node_modules && echo store-rw-ok"
+    [[ "$output" == *store-rw-ok* ]]
+    echo "  运行期 store/node_modules 可写（dev，HOME 卷内）: $output" >&3
+    # 装卸写冒烟：update + remove/add（主树插件，同线兼容）
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "dsh plugin --profile $DSH_PROFILE update dsh-cnb >/dev/null 2>&1 && echo update-ok && dsh plugin --profile $DSH_PROFILE remove dsh-mnemon >/dev/null 2>&1 && echo remove-ok && dsh plugin --profile $DSH_PROFILE add dsh-mnemon >/dev/null 2>&1 && echo add-ok"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *update-ok* ]]
+    [[ "$output" == *remove-ok* ]]
+    [[ "$output" == *add-ok* ]]
+    echo "  装卸写: update/remove/add 全通" >&3
 }

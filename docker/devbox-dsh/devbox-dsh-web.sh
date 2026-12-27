@@ -21,11 +21,8 @@ if [ -d /opt/dsh-appdata/profiles/web ] && [ ! -d "$DSH_HOME/profiles/web" ]; th
   echo "[devbox-dsh-web] 插件 profile 播种: /opt/dsh-appdata → $DSH_HOME（首启一次）"
 fi
 
-# pnpm store 同源固化（需求方拍板：构建/运行同源根除 store 错位）
-# 运行期 env 注入（dsh plugin→pnpm 继承）+ 全 profile pnpm-workspace.yaml 声明
-# `storeDir: '/opt/dsh-pnpm-store'`（顶层驼峰单引号官方口径；幂等——已一致不覆写，
-# 覆盖旧 HOME 卷形态无声明的历史 profile）
-# pnpm store 同源（同 STRING 方案）：构建期已显式对齐运行期 dev 默认推导路径
+# pnpm store 同源固化（同 STRING 方案，2026-12-27 三级取证定案）：构建期已显式对齐运行期
+# dev 默认推导路径
 # /home/dev/.local/share/pnpm/store（见 Dockerfile 注释）——运行期零配置一致。
 # workspace 声明尽力而为（dsh 成功操作后会重写丢弃，不影响对齐）；幂等
 if [ -d "$DSH_HOME/profiles" ]; then
