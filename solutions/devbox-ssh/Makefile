@@ -6,6 +6,10 @@
 # 值零硬编码：IMAGE/dev_user/PUID/PGID/ports/登录密码/FileBrowser 挂载根/卷挂载
 #   全部经 deploy/yaml-vars.sh 从 YAML 读取（PUID/PGID auto=宿主 id -u/id -g 动态探测）
 # 镜像策略（规范 §2）：只从 ghcr 拉取（CI 构建），禁止本地编译
+# IMAGE 切换（yaml image 键，make up 自动拉取对应形态）：
+#   devbox-ssh:stable        = SSH 精简形态（默认）
+#   devbox-ssh-plus:stable   = Plus 调试形态（+debug 工具集 gdb/strace/lsof/htop/
+#     valgrind/sysstat；tcpdump 待镜像补装——缺口已上报）——bats ⑯⑰ 自动启用
 # 端口策略：ports 为空 = 零 -p 映射（默认；容器间经 network 容器名互通）；
 #   非空 = 按配置映射（调试暴露）
 # 部署期 ro bind-mount 补丁已移除（需求方验收指令③选「随本 PR 前置移除」记录）：
@@ -28,6 +32,7 @@ BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/b
 help:
 	@echo "devbox-ssh 一键启动目标集:"
 	@echo "  make up      - 读 devbox-ssh.yaml 部署（ghcr 镜像；ports 默认零暴露；三服务就绪等待+VER 探针）"
+	@echo "                 IMAGE 切换：yaml image 键填 devbox-ssh-plus:stable 即 Plus 调试形态（+debug 工具集），make up 自动拉取"
 	@echo "  make down    - 停止并移除容器（按名过滤；home 数据卷保留）"
 	@echo "  make logs    - 容器日志（docker logs -f）"
 	@echo "  make certs   - 部署 SSH keypair 缺失生成（.run/id_ed25519[.pub]，make up 自动调用）"
