@@ -38,6 +38,14 @@ jsonrpc_pick() {
   printf '%s\n' "$1" | grep "\"id\":$2" | tail -1
 }
 
+# fail 助手（宿主 bats 1.2.1/1.11 均不内建 fail——守卫式补齐；features 组同型来自 core.bash）
+if ! type fail >/dev/null 2>&1; then
+  fail() {
+    echo "✗ $*" >&2
+    return 1
+  }
+fi
+
 @test "①容器常驻：docker ps 显示 ${CONTAINER} Up（运行态）" {
   req_container
   run docker ps --filter "name=${CONTAINER}" --format '{{.Names}}|{{.Status}}'
@@ -94,7 +102,7 @@ jsonrpc_pick() {
   req_container
   run docker exec "$CONTAINER" test -x /opt/gerrit-mcp/bin/gerrit-mcp-server
   [ "$status" -eq 0 ]
-  run mcp_roundtrip "" "/opt/gerrit-mcp/bin/gerrit-mcp-server" "$MCP_INIT" "$MCP_INITD" "$MCP_LIST"
+  run mcp_roundtrip "" "/opt/gerrit-mcp/bin/gerrit-mcp-server stdio" "$MCP_INIT" "$MCP_INITD" "$MCP_LIST"
   INIT_RESP=$(jsonrpc_pick "$output" 1)
   [ -n "$INIT_RESP" ]
   echo "$INIT_RESP" | jq -e '.result.protocolVersion | length > 0' >/dev/null
@@ -156,4 +164,65 @@ jsonrpc_pick() {
   if echo "$output" | grep -q '^GITHUB_MCP_TOKEN='; then
     echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN=' || fail "github 双键注入断链（MCP_TOKEN 有而官方键无）"
   fi
+}
+
+# ── L3 真实只读调用（需求方 2026-12-27 拍板 1d：逐站绿、SKIP 清零）──
+# 前置=部署时 services 凭证已接线（容器 env）；红线：不回显任何 key 值——
+# 断言只看 JSON 结构与 isError，fail 文案不引用 env 值
+
+container_env_has() {
+  docker exec "$CONTAINER" env | grep -qE "^$1="
+}
+
+@test "⑩L3 github 真实只读：search_repositories 返回真实公开仓数据" {
+  req_container
+  container_env_has GITHUB_MCP_TOKEN || skip "容器 env 无 GITHUB_MCP_TOKEN（services.github_mcp_token 未接凭证）"
+  SEARCH='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_repositories","arguments":{"query":"ai-infra mcp","perPage":1}}}'
+  run mcp_roundtrip "" "github-mcp-server stdio" "$MCP_INIT" "$MCP_INITD" "$SEARCH"
+  SEARCH_RESP=$(jsonrpc_pick "$output" 3)
+  [ -n "$SEARCH_RESP" ]
+  echo "$SEARCH_RESP" | jq -e 'has("error") | not' >/dev/null || fail "JSON-RPC error 层失败"
+  TEXT=$(echo "$SEARCH_RESP" | jq -r '.result.content[0].text // ""')
+  echo "$TEXT" | grep -q 'login/device' && fail "返回设备流引导=token 未被消费（非真实数据）"
+  echo "$SEARCH_RESP" | jq -e '.result.isError != true' >/dev/null || fail "检索 isError=true（token 无效或过期）"
+  [ -n "$TEXT" ] || fail "检索结果为空"
+}
+
+@test "⑪L3 jenkins 真实只读：getJobs 返回真实任务数据" {
+  req_container
+  container_env_has JENKINS_API_TOKEN || skip "容器 env 无 JENKINS_API_TOKEN（services.jenkins_* 未接凭证）"
+  JOBS='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"getJobs","arguments":{}}}'
+  run mcp_roundtrip "" "jenkins-mcp" "$MCP_INIT" "$MCP_INITD" "$JOBS"
+  JOBS_RESP=$(jsonrpc_pick "$output" 3)
+  [ -n "$JOBS_RESP" ] || fail "无 id=3 响应（服务端未起/握手失败）"
+  echo "$JOBS_RESP" | jq -e 'has("error") | not' >/dev/null || fail "JSON-RPC error 层失败"
+  echo "$JOBS_RESP" | jq -e '.result.isError != true' >/dev/null || fail "getJobs isError=true（凭证或 URL 无效）"
+  echo "$JOBS_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null || fail "getJobs 结果为空"
+}
+
+@test "⑫L3 gerrit 真实只读：get_most_recent_cl 返回真实变更数据" {
+  req_container
+  container_env_has GERRIT_URL || skip "容器 env 无 GERRIT_URL（services.gerrit_* 未接凭证）"
+  GERRIT_USERNAME_ARG=$(docker exec "$CONTAINER" env | grep '^GERRIT_USERNAME=' | cut -d= -f2)
+  # gerrit 1.0.8 需位置参数 stdio（缺省=streamable-http 服务形态，实测）；真实调用
+  # 工具实名 get_most_recent_cl（1.0.8 无 list_projects——wheel 源码实证，拍板口径修正）
+  CL='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_most_recent_cl","arguments":{"user":"'"$GERRIT_USERNAME_ARG"'"}}}'
+  run mcp_roundtrip "" "/opt/gerrit-mcp/bin/gerrit-mcp-server stdio" "$MCP_INIT" "$MCP_INITD" "$CL"
+  CL_RESP=$(jsonrpc_pick "$output" 3)
+  [ -n "$CL_RESP" ] || fail "无 id=3 响应（镜像内 gerrit venv 需 CI 重建后复验）"
+  echo "$CL_RESP" | jq -e 'has("error") | not' >/dev/null || fail "JSON-RPC error 层失败"
+  echo "$CL_RESP" | jq -e '.result.isError != true' >/dev/null || fail "get_most_recent_cl isError=true（凭证/URL/网络待查）"
+  echo "$CL_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null || fail "结果为空"
+}
+
+@test "⑬L3 atlassian 真实只读：get_confluence_spaces 返回真实空间数据" {
+  req_container
+  container_env_has CONFLUENCE_PERSONAL_TOKEN || skip "容器 env 无 CONFLUENCE_PERSONAL_TOKEN（services.atlassian 未接凭证）"
+  SP='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_confluence_spaces","arguments":{}}}'
+  run mcp_roundtrip "" "/opt/atlassian-mcp/bin/mcp-atlassian" "$MCP_INIT" "$MCP_INITD" "$SP"
+  SP_RESP=$(jsonrpc_pick "$output" 3)
+  [ -n "$SP_RESP" ] || fail "无 id=3 响应（镜像内 atlassian venv 需 CI 重建后复验）"
+  echo "$SP_RESP" | jq -e 'has("error") | not' >/dev/null || fail "JSON-RPC error 层失败"
+  echo "$SP_RESP" | jq -e '.result.isError != true' >/dev/null || fail "get_confluence_spaces isError=true（凭证/URL/网络待查）"
+  echo "$SP_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null || fail "结果为空"
 }

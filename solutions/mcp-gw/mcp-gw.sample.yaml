@@ -26,7 +26,8 @@ image: ghcr.io/<ORG>/ai-infra/mcp-gw:stable
 # 默认：8888；可取值：1024-65535（宿主不直连——经 gateway /mcp 反代）
 container_port: 8888
 # 对外端口映射（宿主直连发布表；默认空=不发布——mcp-gw 经 gateway /mcp 反代访问）
-# 可取值：-p 形态列表，如 ["127.0.0.1:8888:8888"]
+# 可取值：1:1 端口对端口列表（需求方 2026-12-27 拍板：一律 1:1，禁 127.0.0.1 回环前缀），
+# 如 ["8888:8888"]
 # 注：当前部署编排（deploy_suite_run）端口映射真源=config/ports.yaml（published=false），
 #     本键为语义声明，生效需部署编排扩展（见交付报告拍板项）
 ports: []

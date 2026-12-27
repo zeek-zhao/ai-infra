@@ -44,7 +44,8 @@ RUN npm install -g supergateway@${SUPERGATEWAY_VERSION} --no-audit --no-fund \
 # 自身亦锁 mcp<2.0.0）按 <2 收敛
 RUN apt-get install -y --no-install-recommends python3-venv \
     && python3 -m venv /opt/gerrit-mcp \
-    && /opt/gerrit-mcp/bin/pip install --no-cache-dir --index-url https://pypi.org/simple/ "gerrit-mcp-server==${GERRIT_MCP_VERSION}" "mcp<2"
+    && /opt/gerrit-mcp/bin/pip install --no-cache-dir --index-url https://pypi.org/simple/ "gerrit-mcp-server==${GERRIT_MCP_VERSION}" "mcp<2" \
+    && chmod -R a+rwX /opt/gerrit-mcp
 
 # mcp-atlassian（venv；版本口径=最新稳定版，与 magpie 方案统一——需求方 2026-12-26 拍板，
 # 不锁版本拉上游最新稳定发布）

@@ -76,6 +76,7 @@ certs:
 render-input: $(CONFIG_YAML)
 	@mkdir -p $(SOL_DIR)
 	@cp $(CONFIG_YAML) $(RENDER_INPUT); \
+	chmod 600 $(RENDER_INPUT); \
 	for kv in 'https_port: $(CONTAINER_PORT)' 'vpn_port: 9999' 'puid: auto' 'pgid: auto' 'sock_ro: false' 'selfcheck_port: 9998' 'network: ai-infra-net' 'site_domain: mcp-gw.lan' 'tls_cert: /etc/mcp-gw/certs/mcp-gw.crt' 'tls_key: /etc/mcp-gw/certs/mcp-gw.key'; do \
 		k=$${kv%%:*}; \
 		grep -qE "^$${k}:" $(RENDER_INPUT) || printf '%s\n' "$$kv" >> $(RENDER_INPUT); \
