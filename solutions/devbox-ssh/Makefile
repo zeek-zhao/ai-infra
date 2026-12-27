@@ -111,7 +111,10 @@ up: certs
 	[ "$$ok" = "1" ] || { echo "ERROR: 三服务 90s 未全部 RUNNING（make logs 排查）"; docker logs --tail 50 "$$CONTAINER" || true; exit 1; }; \
 	echo "[up] devbox-ssh 就绪（sshd/ttyd/filebrowser 全 RUNNING）"; \
 	echo "[up] VER 探针:"; \
-	docker exec "$$CONTAINER" sh -c 'printf "  %s\n" "zsh=$$(zsh --version 2>/dev/null | head -1)" "vim=$$(vim --version 2>/dev/null | head -1)" "node=$$(node --version 2>/dev/null)" "python3=$$(python3 --version 2>&1 | head -1)" "go=$$(go version 2>/dev/null | cut -d" " -f3)" "ttyd=$$(ttyd --version 2>&1 | head -1)" "filebrowser=$$(filebrowser version 2>&1 | head -1)" "sshd=$$(sshd -V 2>&1 | head -1)"'
+	docker exec "$$CONTAINER" sh -c 'printf "  %s\n" "zsh=$$(zsh --version 2>/dev/null | head -1)" "vim=$$(vim --version 2>/dev/null | head -1)" "node=$$(node --version 2>/dev/null)" "python3=$$(python3 --version 2>&1 | head -1)" "go=$$(go version 2>/dev/null | cut -d" " -f3)" "ttyd=$$(ttyd --version 2>&1 | head -1)" "filebrowser=$$(filebrowser version 2>&1 | head -1)" "sshd=$$(sshd -V 2>&1 | head -1)"'; \
+	MAP_REAL="$$(docker port "$$CONTAINER" 2>/dev/null | tr '\n' ' ' | sed 's/ *$$//')"; \
+	echo "[devbox] 容器 IP: $$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)  登录用户: $$DEV_USER@$$CONTAINER  工作区: /work（~/work 入口）"; \
+	[ -n "$$MAP_REAL" ] && echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081  宿主映射: $$MAP_REAL" || echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081  宿主映射: 零暴露（容器名直连）"
 
 down:
 	@set -eu; \
