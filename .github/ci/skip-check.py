@@ -7,6 +7,8 @@
 #   上游 digest 变化 → input_hash 变 → 必然重建（D4 传递语义）。
 #   PR 语境（只测不推 D23）：上游未推送 digest 为空 → 本层跳过（上游镜像在
 #   Actions 独立 runner 不可引用）；main push 语境 digest 全链传递（G 阶段验证）。
+#   devbox-dsh 特例（需求方 2026-12-27 批准）：hash 额外编入 sample dsh.version 值——
+#   dsh 版本变动→重建（tag=stable-dsh-<新版本>，无日期 tag；ARG 为构建权威源）。
 # env：
 #   UPSTREAM_DIGEST        上游 job 输出 digest（needs 传递）
 #   INPUT_HASH_BASELINE    上次 run 的 input_hash（actions/cache 恢复）
@@ -38,6 +40,18 @@ def input_hash() -> str:
                 rel = os.path.relpath(p, ctx)
                 h.update(rel.encode())
                 h.update(open(p, "rb").read())
+    # devbox-dsh 特例（需求方 2026-12-27 批准）：sample devbox-dsh.sample.yaml 的
+    # dsh.version 值编入 hash——版本变动→重建。仅取 version 值（非整文件），
+    # sample 其余编辑（注释/端口等）不触发重建；ARG 已随 Dockerfile 在位。
+    if name == "devbox-dsh":
+        sample = os.path.join(repo_root, "solutions", "devbox-dsh", "devbox-dsh.sample.yaml")
+        dsh_ver = "<none>"
+        if os.path.isfile(sample):
+            m = re.search(r'^\s+version:\s*"?([0-9A-Za-z.\-]+)"?\s*$',
+                          open(sample, encoding="utf-8").read(), re.M)
+            if m:
+                dsh_ver = m.group(1)
+        h.update(f"dsh-version:{dsh_ver}".encode())
     return h.hexdigest()
 
 

@@ -20,7 +20,10 @@
 container_name: devbox-dsh
 
 # 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
-# 默认：ghcr.io/<ORG>/ai-infra/devbox-dsh:stable；升级=换 tag（stable / stable-<yyyymmdd>）
+# 默认：ghcr.io/<ORG>/ai-infra/devbox-dsh:stable
+# 可取值=stable（滚动最新）/ stable-dsh-<dsh版本>（版本锁定回退用）
+# tag 特例（需求方 2026-12-27 批准）：本制品无 stable-<yyyymmdd> 日期 tag——
+# 版本/配置不变不重建，重建由 Dockerfile/配置/dsh 版本变动驱动（skip-check hash）
 image: ghcr.io/<ORG>/ai-infra/devbox-dsh:stable
 
 # Docker 网络（容器间容器名互通通道；同网其他方案容器可直接 <container_name> 访问）
@@ -88,9 +91,11 @@ filebrowser_root: home
 # ── DSH 组件（devbox-dsh 新增第四服务）─────────────────────────────
 dsh:
   # DSH 版本口径（npm registry 最新稳定版 = dist-tag latest，@deepseek-ai/dsh 实测）。
-  # 本值用于 make up VER 探针回显与 make check 一致性比对；镜像内实际版本由 CI 构建
-  # Dockerfile ARG DSH_VERSION 烘焙定版——两者不一致时 check 提示 WARN（升级=CI 调
-  # ARG 重建镜像换新 stable，YAML 同步跟版本号）。
+  # 权威源=Dockerfile ARG DSH_VERSION（构建期单一事实源——镜像 tag stable-dsh-<该值>
+  # 与镜像内容一致）；本值为部署口径注记：make up VER 探针回显 + make check 一致性
+  # 比对（不一致 WARN）。**dsh 版本变动 → CI 重建 → stable 滚动更新 + 生成
+  # stable-dsh-<新版本> tag**（skip-check hash 同时编入 ARG 与本值；无
+  # stable-<yyyymmdd> 日期 tag——需求方 2026-12-27 批准特例）。改版=ARG 与本值同步改。
   # 默认：0.3.0-rc.5（npm registry latest 实测 2026-12-27）；宿主桌面端对齐版=0.3.0-rc.4
   # 可取值：npm registry 上存在的任意 @deepseek-ai/dsh 版本号
   version: "0.3.0-rc.5"

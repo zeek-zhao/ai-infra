@@ -1,6 +1,8 @@
 # =============================================================================
 # prune.yml —— D3：stable-<yyyymmdd> retain-3 清理（build 成功后 workflow_call +
-# 独立 schedule 兜底每日一次）。GITHUB_TOKEN packages:write delete；按名过滤红线
+# 独立 schedule 兜底每日一次）。devbox-dsh 特例（需求方 2026-12-27 批准）：无日期
+# tag 可清；stable-dsh-<dsh版本> 仅保留最新 1 个（被新版取代的旧版删，两 tag 语义一致）。
+# GITHUB_TOKEN packages:write delete；按名过滤红线
 # （AGENTS 硬约束 2：禁无过滤全量删）；主逻辑 scripts/prune-list.py 纯函数可离线单测。
 # dry_run 输入默认 false；true 时仅输出将删清单不删除。
 # =============================================================================
@@ -49,15 +51,23 @@ jobs:
       - name: ghcr 登录（GITHUB_TOKEN）
         run: echo "${{ secrets.GITHUB_TOKEN }}" | crane auth login ghcr.io -u "${{ github.actor }}" --password-stdin
 
-      - name: 列 stable-<yyyymmdd> 全量 → prune-list.py 计算删除清单
+      - name: 列 tag → 删除清单计算（devbox-dsh 特例=stable-dsh-保留最新 1 个）
         id: calc
         env:
           PKG: ai-infra/${{ matrix.name }}
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
-          crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^stable-[0-9]{8}$' > /tmp/tags.txt || true
+          if [ "${{ matrix.name }}" = "devbox-dsh" ]; then
+            # devbox-dsh tag 特例（需求方 2026-12-27 批准）：无 stable-<yyyymmdd> 可清；
+            # stable-dsh-<dsh版本> 仅保留最新 1 个，被新版取代的旧版删（与 stable 滚动
+            # 语义一致）；版本序纯函数 .github/ci/prune-dsh-list.py 可离线单测
+            crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^stable-dsh-' > /tmp/tags.txt || true
+            python3 .github/ci/prune-dsh-list.py --tags-file /tmp/tags.txt --mode delete > /tmp/delete.txt
+          else
+            crane ls "ghcr.io/$OWNER/$PKG" | grep -E '^stable-[0-9]{8}$' > /tmp/tags.txt || true
+            python3 scripts/prune-list.py --tags-file /tmp/tags.txt --retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
+          fi
           echo "tags=$(tr '\n' ',' < /tmp/tags.txt | sed 's/,$//')" >> "$GITHUB_OUTPUT"
-          python3 scripts/prune-list.py --tags-file /tmp/tags.txt --retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
           echo "delete_count=$(grep -c . /tmp/delete.txt || echo 0)" >> "$GITHUB_OUTPUT"
 
       - name: dry_run 输出将删清单（不删除）
