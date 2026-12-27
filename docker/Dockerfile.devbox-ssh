@@ -69,7 +69,9 @@ RUN set -eux; \
     done; \
     vim --version | head -1; vi --version | head -1
 
-EXPOSE 22 7681 8081 8082 3000
+# EXPOSE 收敛（需求方 2026-12-27 拍板移除预留端口 3000/8082——容器内 ss -tlnp 无监听、
+# 无消费进程，盘点结论见交付记录；三服务实际监听：sshd 22 / ttyd 7681 / filebrowser 8081）
+EXPOSE 22 7681 8081
 
 # 冒烟自检（sshd 配置有效 + 三语言版本 + ttyd/filebrowser 在位）
 RUN sshd -t && sshd -T | grep -q '^port 22' \
