@@ -16,8 +16,21 @@
 container_name: devbox-ssh
 
 # 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
-# 默认：ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable；升级=换 tag（stable / stable-<yyyymmdd>）
-image: ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
+# 两形态切换（注释/换行即可）：
+#   SSH 精简形态（默认）：ghcr.io/<ORG>/ai-infra/devbox-ssh:stable
+#   Plus 调试形态：      ghcr.io/<ORG>/ai-infra/devbox-ssh-plus:stable
+#     （= SSH 精简 + debug 工具集，增量见下方「Plus 增量」节；升级=换 tag
+#       stable / stable-<yyyymmdd>）
+image: ghcr.io/<ORG>/ai-infra/devbox-ssh:stable
+
+# ── Plus 增量（image 切 devbox-ssh-plus:stable 时生效）──────────────
+# debug 工具集默认清单（需求方 2026-12-27 拍板；随 plus 镜像内置，无需部署侧安装）：
+#   gdb / strace / lsof / htop / tcpdump / valgrind / sysstat（sar·iostat）
+# 实测注记（2026-12-27 ghcr devbox-ssh-plus:stable）：除 tcpdump 外全部在位
+#   ——tcpdump 缺口已上报（镜像 debug 层补装走 CI，另行处理）；bats ⑯⑰ 按此清单
+#   实证（⑯ 逐个在位+版本；⑰ gdb/strace/lsof 功能冒烟），IMAGE=ssh 形态自动 skip
+# plus 增量键占位（当前无部署侧配置键——工具集随镜像；后续如需按需裁剪再扩键）：
+# debug_tools: default
 
 # Docker 网络（容器间容器名互通通道；同网其他方案容器可直接 <container_name> 访问）
 # 默认：ai-infra-net；可取值：已存在或将自动创建的 bridge 网络名

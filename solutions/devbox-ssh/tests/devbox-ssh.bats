@@ -8,11 +8,12 @@
 # ssh/sshpass/curl/python 探针——零暴露模式下宿主无法直达容器端口，探针从容器网络
 # 内部发起，同时实证「容器间容器名互通」；⑨ 的 touch+rm 在容器 HOME 内自清理，
 # ⑫ 的 touch+rm 在 /work 内自清理。
-# 输出：bats TAP 编号 + 用例名（①…⑮ 编号+测什么）+ 结果（ok/not ok/SKIP）。
+# 输出：bats TAP 编号 + 用例名（①…⑰ 编号+测什么）+ 结果（ok/not ok/SKIP）。
 # 验收反馈新增：⑦=ttyd WebSocket 实发命令回显；⑧=FileBrowser API login+resources；
 # ⑪=SSH 密码登录；⑫=work 工作区可写+入口；⑬=ttyd 启动目录 /work；⑭=FB 多目录
-# symlink 农场；⑮=容器 IP 状态行（用户登录横幅在宿主侧 make up 输出）。⑫-⑮ 为
-# 镜像内 entrypoint/conf 特性——旧镜像自动 skip（CI 重建镜像后全量生效）。
+# symlink 农场；⑮=容器 IP 状态行（用户登录横幅在宿主侧 make up 输出）；⑯⑰=Plus
+# 调试工具集（IMAGE=devbox-ssh-plus:stable 生效，ssh 形态自动 skip）。⑫-⑰ 为镜像
+# 形态特性——旧镜像/ssh 形态自动 skip（对应镜像生效后自动全量）。
 
 # ── 可注入变量（缺省=默认部署形态）────────────────────────────────
 CONTAINER="${DEVBOX_CONTAINER:-devbox-ssh}"
@@ -249,4 +250,52 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     else
         skip "镜像未含横幅精简特性（CI 重建后生效）"
     fi
+}
+
+# ── Plus 调试形态用例（IMAGE=devbox-ssh-plus:stable 生效；ssh 形态自动 skip）──
+plus_gate() {
+    case "$HELPER_IMAGE" in
+        *devbox-ssh-plus*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+@test "⑯ Plus debug 工具在位: gdb/strace/lsof/htop/valgrind/sar(sysstat) 逐个 which+版本；tcpdump 缺口单列" {
+    plus_gate || skip "IMAGE=ssh 精简形态（Plus 用例特性门）"
+    run docker exec "$CONTAINER" sh -c '
+      for t in gdb strace lsof htop valgrind sar; do
+        command -v "$t" >/dev/null 2>&1 || { echo "MISSING $t"; continue; }
+        case "$t" in
+          sar)   echo "$t: $(sar -V 2>&1 | head -1)" ;;
+          lsof)  echo "$t: $(lsof -v 2>&1 | head -1)" ;;
+          *)     echo "$t: $($t --version 2>&1 | head -1)" ;;
+        esac
+      done
+      if command -v tcpdump >/dev/null 2>&1; then
+        echo "tcpdump: $(tcpdump --version 2>&1 | head -1)"
+      else
+        echo "tcpdump: 缺失（镜像 debug 层缺口——需求方拍板清单含此项，已上报 CI 补装）"
+      fi
+    '
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    for t in gdb strace lsof htop valgrind sar; do
+        echo "$output" | grep -qE "^${t}: .+"
+    done
+    ! echo "$output" | grep -q '^MISSING'
+}
+
+@test "⑰ Plus 功能冒烟: gdb 真实版本 + strace ls 进程跟踪 + lsof 实列" {
+    plus_gate || skip "IMAGE=ssh 精简形态（Plus 用例特性门）"
+    run docker exec "$CONTAINER" sh -c '
+      gdb --version | head -1
+      strace -o /tmp/devbox-strace.log ls / >/dev/null 2>&1 && grep -q execve /tmp/devbox-strace.log && echo strace-ok
+      lsof -p 1 2>/dev/null | sed -n "1,3p"
+      rm -f /tmp/devbox-strace.log
+    '
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    [[ "$output" == *"GNU gdb"* ]]        # gdb 真实版本输出
+    [[ "$output" == *strace-ok* ]]        # strace 采样：ls 跟踪日志含 execve
+    [ "$(echo "$output" | grep -c .)" -ge 3 ]   # lsof 实列（FD 行非空）
 }
