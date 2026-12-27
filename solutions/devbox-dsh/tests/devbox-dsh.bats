@@ -316,6 +316,29 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     echo "  应用页 HTML 在位" >&3
 }
 
+@test "⑯c DSH 插件装上+更上: dsh plugin add 官方插件 rc.4→rc.5（profile 登记实证；本套件唯一变更性用例）" {
+    # 依赖 npm registry 可达；写态=self HOME 卷内 $DSH_HOME/profiles/$DSH_PROFILE（持久卷自愈，
+    # 重跑幂等：allow-version 重复放行幂等，add 同版/换版均收敛）
+    dsh_v=$(docker exec "$CONTAINER" dsh --version)
+    [ -n "$dsh_v" ]
+    pkg_json="$DSH_HOME_C/profiles/$DSH_PROFILE/package.json"
+    # 装上：旧一版（0.3.0-rc.4 对 dsh $dsh_v 属跨版——按 dsh 自身引导的 allow-version 门放行）
+    APPROVE="[ -d \"$DSH_HOME_C/profiles/$DSH_PROFILE\" ] && pnpm --dir \"$DSH_HOME_C/profiles/$DSH_PROFILE\" approve-builds --all >/dev/null 2>&1 || true"
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "dsh plugin --profile $DSH_PROFILE allow-version @deepseek-ai/dsh-skill-badge@0.3.0-rc.4 --dsh-version $dsh_v --accept-risk >/dev/null 2>&1; dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.4 >/dev/null 2>&1 || { $APPROVE; dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.4 >/dev/null 2>&1; }; grep -o '\"@deepseek-ai/dsh-skill-badge\": \"[^\"]*\"' '$pkg_json'"
+    [ "$status" -eq 0 ]
+    echo "  装上: $output" >&3
+    [[ "$output" == *'"0.3.0-rc.4"'* ]]
+    # 更上：add 换版至与运行版同线的 0.3.0-rc.5（update --latest 受 profile pnpm peers
+    # 检查限此形态未收敛——2026-12-27 实测，见交付报告），再 why 断言登记可见
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.5 >/dev/null 2>&1 || { $APPROVE; dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.5 >/dev/null 2>&1; }; grep -o '\"@deepseek-ai/dsh-skill-badge\": \"[^\"]*\"' '$pkg_json'; dsh plugin --profile $DSH_PROFILE why @deepseek-ai/dsh-skill-badge 2>&1 | head -2"
+    [ "$status" -eq 0 ]
+    echo "  更上: $output" >&3
+    [[ "$output" == *'"0.3.0-rc.5"'* ]]
+    [[ "$output" == *"dsh-skill-badge@0.3.0-rc.5"* ]]   # why → profile 依赖登记可见（功能可用）
+}
+
 @test "⑯d DSH 插件清单: 构建期烘焙在位（report 对照/失败项零残留）+ 加载冒烟" {
     # 烘焙报告（构建期逐个结果；失败项如实记录不阻塞——2026-12-27 探针 19 ok/6 fail）
     run docker exec "$CONTAINER" sh -c 'cat /opt/dsh-appdata/plugins-install-report.txt 2>/dev/null || echo no-report'
@@ -342,26 +365,4 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     [ "$status" -eq 0 ]
     echo "  dump-config 插件标记命中行: $output" >&3
     [ "$output" -ge 1 ]
-}
-
-@test "⑯c DSH 插件装上+更上: dsh plugin add 官方插件 rc.4→rc.5（profile 登记实证；本套件唯一变更性用例）" {
-    # 依赖 npm registry 可达；写态=self HOME 卷内 $DSH_HOME/profiles/$DSH_PROFILE（持久卷自愈，
-    # 重跑幂等：allow-version 重复放行幂等，add 同版/换版均收敛）
-    dsh_v=$(docker exec "$CONTAINER" dsh --version)
-    [ -n "$dsh_v" ]
-    pkg_json="$DSH_HOME_C/profiles/$DSH_PROFILE/package.json"
-    # 装上：旧一版（0.3.0-rc.4 对 dsh $dsh_v 属跨版——按 dsh 自身引导的 allow-version 门放行）
-    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
-        sh -c "dsh plugin --profile $DSH_PROFILE allow-version @deepseek-ai/dsh-skill-badge@0.3.0-rc.4 --dsh-version $dsh_v --accept-risk >/dev/null 2>&1; dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.4 >/dev/null 2>&1; grep -o '\"@deepseek-ai/dsh-skill-badge\": \"[^\"]*\"' '$pkg_json'"
-    [ "$status" -eq 0 ]
-    echo "  装上: $output" >&3
-    [[ "$output" == *'"0.3.0-rc.4"'* ]]
-    # 更上：add 换版至与运行版同线的 0.3.0-rc.5（update --latest 受 profile pnpm peers
-    # 检查限此形态未收敛——2026-12-27 实测，见交付报告），再 why 断言登记可见
-    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
-        sh -c "dsh plugin --profile $DSH_PROFILE add @deepseek-ai/dsh-skill-badge@0.3.0-rc.5 >/dev/null 2>&1; grep -o '\"@deepseek-ai/dsh-skill-badge\": \"[^\"]*\"' '$pkg_json'; dsh plugin --profile $DSH_PROFILE why @deepseek-ai/dsh-skill-badge 2>&1 | head -2"
-    [ "$status" -eq 0 ]
-    echo "  更上: $output" >&3
-    [[ "$output" == *'"0.3.0-rc.5"'* ]]
-    [[ "$output" == *"dsh-skill-badge@0.3.0-rc.5"* ]]   # why → profile 依赖登记可见（功能可用）
 }
