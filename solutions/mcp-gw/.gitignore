@@ -1,0 +1,8 @@
+# 正式版配置不入公开仓（规范 11 Y2；gateway 样式；备份=私有备份仓）
+mcp-gw.yaml
+config.yaml
+# 部署态产物防护（DEPLOY_ROOT 指向本目录时；默认部署根=~/ai-infra）
+certs/
+render/
+state/
+backups/

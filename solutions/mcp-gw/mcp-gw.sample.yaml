@@ -1,0 +1,94 @@
+# =====================================================================
+# mcp-gw.sample.yaml —— mcp-gw 正式配置样例（最全配置项版本；规范 11 Y1）
+# =====================================================================
+# 用法：
+#   1) make config（= cp mcp-gw.sample.yaml mcp-gw.yaml）
+#   2) 填写各项（语义/默认/可取值见逐项注释）
+#   3) make up（读 mcp-gw.yaml 唯一源部署；手编后 make up 重部署 / make reload 重启生效）
+# 备份：正式 mcp-gw.yaml 不入公开仓（.gitignore，规范 11 Y2）——推送到私有备份仓；
+#       恢复=从备份仓拉回放回本目录原位（solutions/mcp-gw/mcp-gw.yaml）。
+# 说明：
+#   a) 值行禁加行内注释——gw-yaml-to-vars.py 不剥离 `#` 后内容，行内注释会污染值
+#      （注释一律写在键的上一行）。
+#   b) 配置全量审计（需求方 2026-12-26 拍板）后仅保留 mcp-gw 实消费键；gw-yaml-to-vars.py
+#      MAPPING 要求的其余语义键（vpn_port/sock_ro/selfcheck_port/tls_cert/tls_key/
+#      site_domain/components.*）由 Makefile 渲染胶水在缺失时注入中性缺省——用户面
+#      配置保持最小（删减清单见交付报告）。
+# =====================================================================
+
+# ── 镜像 ──
+# mcp-gw 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
+# 默认：ghcr.io/<ORG>/ai-infra/mcp-gw:stable；可取值：CI 构建的 stable / stable-<yyyymmdd> / digest
+image: ghcr.io/<ORG>/ai-infra/mcp-gw:stable
+
+# ── 端口（两类）──
+# 容器内端口（supergateway sse 监听端口；映射脚本键 GW_HTTPS_PORT）
+# 默认：8888；可取值：1024-65535（宿主不直连——经 gateway /mcp 反代）
+container_port: 8888
+# 对外端口映射（宿主直连发布表；默认空=不发布——mcp-gw 经 gateway /mcp 反代访问）
+# 可取值：1:1 端口对端口列表（需求方 2026-12-27 拍板：一律 1:1，禁 127.0.0.1 回环前缀），
+# 如 ["8888:8888"]
+# 注：当前部署编排（deploy_suite_run）端口映射真源=config/ports.yaml（published=false），
+#     本键为语义声明，生效需部署编排扩展（见交付报告拍板项）
+ports: []
+
+# ── 用户归一（PUID/PGID：auto | 数值）──
+# 容器内全部进程的运行身份（entrypoint 启动时 usermod 归一 + gosu 降权——消固定
+# USER 10001；与宿主挂载目录权限一致）
+# 默认：auto（=宿主 id -u/id -g，make 时解析）；可取值：auto | 数值 uid
+puid: auto
+pgid: auto
+
+# ── 数据卷挂载 ──
+# 宿主数据目录 → 容器 /data（entrypoint 启动时归一属主 PUID:PGID——挂载权限一致性口径）
+# 默认：./data（相对部署根 ~/ai-infra/mcp-gw/data）；可取值：宿主绝对路径
+# 保留理由（需求方 2026-12-26 拍板复核）：容器内安装的软件需持久化——无卷则容器
+# 重建后安装内容即失，/data 为持久化挂载点（默认挂载）
+# 注：bind 实际生效需部署编排泛化挂载支持（当前 deploy_suite_run 不带 -v——见交付
+# 报告拍板项）；容器内 /data 可写已由 entrypoint 保证
+data_dir: ./data
+
+# ── 网络 ──
+# 容器网络（与 gateway 同网=容器名解析互通；gateway 反代 /mcp/* 经此网络直达）
+# 默认：ai-infra-net；可取值：已存在或可自动创建的 docker 网络
+network: ai-infra-net
+
+# ── 站点凭证（services；正式版不入公开仓——凭证零入库红线）──
+# 逐站官方键名实证（需求方拍板 2026-12-27「逐站核对官方文档」）：
+#   github  → GITHUB_PERSONAL_ACCESS_TOKEN（v2.4.2 消费实证：设 dummy 值→401；
+#             拍板点名键 GITHUB_MCP_TOKEN 非该版本官方键——同值一并注入作升级兼容）
+#   jenkins → JENKINS_URL/JENKINS_USERNAME/JENKINS_API_TOKEN（镜像启动校验输出实证）
+#   gerrit  → 拍板键名经 entrypoint 生成 1.0.8 官方配置文件消费（该版本无用户名/密码
+#             env 消费字段——预留传导，见逐项注释）
+#   atlassian → CONFLUENCE_URL/CONFLUENCE_PERSONAL_TOKEN/JIRA_URL/JIRA_PERSONAL_TOKEN
+#             （0.24.11 wheel 源码实证在册）
+services:
+  # github 只读 token（可选）。必填性：否；降级行为：空=公共只读子集——但 v2.4.2
+  # 实证无 token 时工具调用返回设备流授权引导而非公开数据（检索数据断言需 token）
+  github_mcp_token: ""
+  # jenkins 站 URL。必填性：是（站启用前提）；降级行为：占位 example.com 值可完成
+  # 握手（启动校验仅查非空+URL 形态），真实调用待需求方填真实值+提供测试
+  jenkins_url: https://jenkins.example.com
+  # jenkins 用户名（官方键）。必填性：是；占位待需求方后补
+  jenkins_username: <USERNAME>
+  # jenkins API token（官方键）。必填性：是；占位待需求方后补——真实调用 skip 待此值
+  jenkins_api_token: <TOKEN>
+  # gerrit 站 URL（拍板键名）。必填性：否（1.0.8 无凭证也可握手）；接线=entrypoint
+  # 由本值生成官方配置文件（default_gerrit_base_url/gerrit_hosts）并导出
+  # GERRIT_CONFIG_PATH/GERRIT_BASE_URL
+  gerrit_url: https://gerrit.example.com
+  # gerrit 用户名（拍板键名）。必填性：否；1.0.8 官方配置面无消费字段——env 预留传导
+  # （版本升级即用），真实调用待需求方填值+提供测试
+  gerrit_username: <USERNAME>
+  # gerrit HTTP 凭证（拍板键名）。必填性：否；同上预留；真实调用 skip 待此值
+  gerrit_http_password: <TOKEN>
+  # confluence 站 URL（官方键实证）。必填性：是；降级行为：占位值仅传导，站未由
+  # CMD 启动进程消费（四站编排=后续扩展）——真实调用待需求方填值
+  confluence_url: https://confluence.example.com
+  # confluence PAT（官方键 CONFLUENCE_PERSONAL_TOKEN 实证）。必填性：是；占位待后补
+  confluence_personal_token: <TOKEN>
+  # jira 站 URL（官方键实证）。必填性：是；同 confluence 降级语义
+  jira_url: https://jira.example.com
+  # jira PAT（官方键 JIRA_PERSONAL_TOKEN 实证）。必填性：是；占位待后补
+  jira_personal_token: <TOKEN>
+
