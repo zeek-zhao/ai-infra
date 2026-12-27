@@ -64,13 +64,13 @@ ports: {}
 gateway_addr: 0.0.0.0:3425
 
 # ── 面板 ──
-# web_enable=false：官方默认纯网关模式（magpie serve，仅 3425 监听）。
-# true 时容器内改跑 magpie web --addr <panel_addr> --no-open（3430=浏览器 UI，容器内反代 /v1 一并承载）。
-# 网页访问三步（联动：web_enable → ports → gateway_keys）：
-#   1) 本节 web_enable: true（面板监听 3430）
+# web_enable=true：网页面板默认开（需求方规则；3430=浏览器 UI，容器内反代 /v1 一并承载）。
+# 关闭改 false（纯网关模式 magpie serve，仅 3425 监听）。
+# 网页访问三步（联动：web_enable → ports → gateway_keys；本节默认已开=第 1 步完成）：
+#   1) web_enable: true（已默认开启）
 #   2) ports 节取消 1:1 预设注释（含 "3430": 3430）
-#   3) 浏览器打开 http://<宿主IP>:3430/?k=<gateway_keys 首条 key 值>（网页登录与 API Bearer 共用同一 key）
-web_enable: false
+#   3) 浏览器打开 make up 输出的带 key 地址：http://<宿主IP>:3430/?k=<gateway_keys key 值>
+web_enable: true
 panel_addr: 0.0.0.0:3430
 
 # ── gateway_keys（声明式网关 key：网页与 API 共用）──
@@ -78,15 +78,16 @@ panel_addr: 0.0.0.0:3430
 # 两种模式：
 #   key 填值 → make up/reload 幂等注册为该值（同名已注册且值一致=跳过；值不同=换值保名；
 #              需 16+ 位且仅字母数字与 - . _ ~，方可兼作网页登录 key）
-#   key 留空 → 启动时 magpie 自动生成并在 make up 输出打印一次（自行抄存；网页 key 退化为
-#              每次启动随机，见启动日志链接）
+#   key 留空 → make up 自动生成（32 位 hex，网页/API 兼容）并写回本地 magpie-gw.yaml
+#              （声明式一致：重启后同值），同时在输出打印一次（自行抄存）；
+#              仅首条支持写回；值不满足网页字符约束时网页 key 退化为每次启动随机
 # 用途统一口径：
 #   网页（3430）：登录 = 地址带 ?k=<key>（或登录框粘贴同一 key）
 #   API（3425）：Authorization: Bearer <key>（缺 key=401）
 # 占位形态（样例安全值；正式版请本地填值或留空走自动生成）：
 gateway_keys:
   - name: dev-key
-    key: ""            # ← 本地填写；样例空占位=自动生成模式
+    key: ""            # ← 本地填写；样例空占位=make up 自动生成并写回本文件
 
 # ── TLS ──
 # enabled=true 时 make up 挂载 make certs 产物至容器内路径并设 MAGPIE_TLS_CERT/KEY（容器内 https）。

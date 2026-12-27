@@ -31,7 +31,7 @@ help:
 	@echo ""
 	@echo "make config   生成部署态配置初稿（=样例副本 magpie-gw.yaml，0600，gitignore 不入库；含 backend_api/gateway_keys 占位）"
 	@echo "              用法: make config ｜ 幂等：已存在不覆盖，重复执行安全"
-	@echo "make up       部署/重建容器（读 magpie-gw.yaml 唯一源；backend_api 全填时自动注册 provider，key 走 stdin 零回显；gateway_keys 声明幂等注册——网页与 API 共用同一 key）"
+	@echo "make up       部署/重建容器（读 magpie-gw.yaml 唯一源；backend_api 全填时自动注册 provider，key 走 stdin 零回显；gateway_keys 声明幂等注册+输出网页地址/API 测试 curl）"
 	@echo "              用法: make up ｜ 幂等：先移除旧容器再建（数据卷保留）；provider 播种先 rm 再 add"
 	@echo "              典型输出: 「magpie-gw 已部署（容器 magpie-gw；宿主映射见 docker port magpie-gw…）」"
 	@echo "make down     停止并移除容器（数据卷 $(VOLUME) 与网络 $(NETWORK) 保留——数据不丢，重建=再次 make up）"
@@ -40,7 +40,7 @@ help:
 	@echo "              用法: make logs"
 	@echo "make certs    生成自签证书到 certs/（仅 tls.enabled: true 时需要；make up 会自动挂载）"
 	@echo "              用法: make certs ｜ 典型输出: 「证书就绪: …/certs/magpie-gw.{crt,key}…」"
-	@echo "make check    只读预检：配置结构 / 镜像可达 / 网关就绪（不改任何状态）"
+	@echo "make check    只读预检+API 断言：配置结构/镜像可达/网关就绪/经网关 chat completion content 非空（唯一写操作=一次生成调用）"
 	@echo "              用法: make check ｜ 典型输出: 「预检通过: …（ports=N 映射, backend_api=…）」+「网关就绪」"
 	@echo "make reload   热更新 backend_api provider（改配置后不重建容器；端口/镜像/TLS 变更须 make up 重建）"
 	@echo "              用法: make reload ｜ 典型输出: 「reload 完成: provider ai-infra-backend 已重注册…」"
@@ -67,6 +67,8 @@ certs:
 
 up:
 	@test -f "$(CONFIG_YAML)" || { echo "缺 $(CONFIG_YAML)：先 make config 并填写 backend_api（零入库）"; exit 1; }
+	@GENOUT=$$(python3 $(DEPLOY_ARGS) --ensure-key0 $(CONFIG_YAML)); \
+	case "$$GENOUT" in GENERATED*) echo "gateway_keys[0].key 留空——已自动生成并写回 magpie-gw.yaml（请自行抄存）: $${GENOUT#GENERATED }";; esac
 	@docker network inspect $(NETWORK) >/dev/null 2>&1 || docker network create $(NETWORK)
 	@docker rm -f $(NAME) >/dev/null 2>&1 || true
 	@docker run -d --name $(NAME) $$($(DEPLOY_ARGS) $(CONFIG_YAML) --image $(IMAGE) --volume $(VOLUME) --network $(NETWORK) --certs $(CERTS_DIR))
@@ -92,6 +94,24 @@ up:
 		echo "backend_api 未配全——裸网关启动（/v1/models 为空目录；测试用例②自配临时 provider）"; \
 	fi
 	@python3 $(SEED_KEYS) $(CONFIG_YAML) --name $(NAME)
+	@HOST_IP=$$(hostname -I 2>/dev/null | awk '{print $$1}'); \
+	WEB_HP=$$(python3 $(DEPLOY_ARGS) --host-port $(CONFIG_YAML) 3430); \
+	API_HP=$$(python3 $(DEPLOY_ARGS) --host-port $(CONFIG_YAML) 3425); \
+	GKEY=$$(python3 -c 'import yaml;ks=(yaml.safe_load(open("$(CONFIG_YAML)")) or {}).get("gateway_keys") or [];print((ks[0].get("key") or "").strip())'); \
+	MODEL=$$($(BACKEND_GET) model); \
+	echo "── 网页访问（web 模式）──"; \
+	if [ -n "$$GKEY" ]; then \
+		echo "  http://$${HOST_IP:-127.0.0.1}:$$WEB_HP/?k=$$GKEY"; \
+	else \
+		echo "  http://$${HOST_IP:-127.0.0.1}:$$WEB_HP/  （gateway_keys 未声明——key 见启动日志链接）"; \
+	fi; \
+	echo "  （地址在 ports 映射生效后可达；当前零暴露时经 gateway 反代，或取消 sample 端口预设注释）"; \
+	if [ -n "$$MODEL" ]; then \
+		echo "── API 测试（可直接复制执行）──"; \
+		echo "  curl -X POST http://$${HOST_IP:-127.0.0.1}:$$API_HP/v1/chat/completions -H 'Authorization: Bearer $$GKEY' -H 'Content-Type: application/json' -d '{\"model\":\"$$MODEL\",\"messages\":[{\"role\":\"user\",\"content\":\"reply with the single word: pong\"}],\"max_tokens\":512}'"; \
+	else \
+		echo "── API ── backend_api 未配全，路由暂不可用（填写后 make reload）──"; \
+	fi
 	@echo "magpie-gw 已部署（容器 $(NAME)；宿主映射见 docker port $(NAME)，默认零暴露经 gateway 反代）"
 
 down:
@@ -108,6 +128,22 @@ check:
 	@if docker ps --format '{{.Names}}' | grep -qx '$(NAME)'; then \
 		docker exec $(NAME) curl -sf http://127.0.0.1:$(GW_PORT)/v1/models >/dev/null && \
 		echo "网关就绪: 容器内 $(GW_PORT)（/v1/models 应答）"; \
+		M=$$($(BACKEND_GET) model); \
+		if [ -n "$$M" ]; then \
+			R=""; A=1; \
+			while [ $$A -le 2 ]; do \
+				R=$$(docker exec $(NAME) curl -s --max-time 120 -X POST http://127.0.0.1:$(GW_PORT)/v1/chat/completions -H 'Content-Type: application/json' -d "{\"model\":\"$$M\",\"messages\":[{\"role\":\"user\",\"content\":\"reply with the single word: pong\"}],\"max_tokens\":512}"); \
+				if echo "$$R" | python3 -c 'import json,sys;d=json.load(sys.stdin);c=(d.get("choices") or [{}])[0].get("message",{}).get("content") or "";sys.exit(0 if len(c)>0 else 1)' 2>/dev/null; then break; fi; \
+				A=$$(( A + 1 )); [ $$A -le 2 ] && sleep 3; \
+			done; \
+			if echo "$$R" | python3 -c 'import json,sys;d=json.load(sys.stdin);c=(d.get("choices") or [{}])[0].get("message",{}).get("content") or "";sys.exit(0 if len(c)>0 else 1)' 2>/dev/null; then \
+				echo "API 断言: 经网关 chat completion content 非空 ✓"; \
+			else \
+				echo "API 断言失败: $$(printf '%s' "$$R" | head -c 200)"; exit 1; \
+			fi; \
+		else \
+			echo "API 断言: backend_api 未配全——跳过（裸网关无路由）"; \
+		fi; \
 	else \
 		echo "容器未运行（make up 启动）"; \
 	fi

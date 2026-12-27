@@ -67,10 +67,18 @@ remove_test_provider() {
         echo "# 用例②提示: 临时 provider 未注册（同 key 已由配置态注册或注册被拒）——直接经网关复验" >&2
     fi
     # 经网关发起 chat completion：容器内回环直连（零端口暴露、免 gateway key，官方契约=容器内任意 key 可用）
-    local resp
-    resp=$(docker exec "$NAME" curl -s --max-time 180 -X POST "http://127.0.0.1:${GW_PORT}/v1/chat/completions" \
-        -H 'Content-Type: application/json' \
-        -d "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":\"reply with the single word: pong\"}],\"max_tokens\":512,\"stream\":false}")
+    # 上游偶发抖动（note3-prev-api 间歇挂起）→ 单次重试；末次失败仍如实报红
+    local resp=""
+    local attempt
+    for attempt in 1 2; do
+        resp=$(docker exec "$NAME" curl -s --max-time 180 -X POST "http://127.0.0.1:${GW_PORT}/v1/chat/completions" \
+            -H 'Content-Type: application/json' \
+            -d "{\"model\":\"${model}\",\"messages\":[{\"role\":\"user\",\"content\":\"reply with the single word: pong\"}],\"max_tokens\":512,\"stream\":false}")
+        if echo "$resp" | jq -e '.choices[0].message.content | length > 0' >/dev/null 2>&1; then
+            break
+        fi
+        [ "$attempt" -lt 2 ] && sleep 3
+    done
     # 断言前先注销临时 provider（失败路径也零残留；key 不落 /config）
     remove_test_provider
     # 断言：JSON 200 形且 content 非空 = 网关路由/代理实证（失败时输出响应首段便于诊断，响应无凭据）

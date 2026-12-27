@@ -10,6 +10,7 @@
 # 凭据红线：只输出结构参数，绝不输出 api_key 值。
 import os
 import re
+import secrets
 import sys
 import shlex
 
@@ -79,15 +80,59 @@ def norm_ports(ports):
     return out
 
 
+def host_port_of(ports, cp: str) -> str:
+    """ports 声明 → 容器端口 cp 对应的宿主端口（未映射=容器端口自身）"""
+    v = None
+    if isinstance(ports, dict):
+        v = ports.get(cp, ports.get(int(cp)) if cp.isdigit() else None)
+    elif isinstance(ports, list):
+        for item in ports:
+            seg = str(item).split(":")
+            if (len(seg) == 2 and seg[1] == cp) or (len(seg) >= 3 and seg[-1] == cp):
+                v = item
+                break
+    if v is None:
+        return cp
+    s = str(v)
+    if s.isdigit():
+        return s
+    seg = s.split(":")
+    if len(seg) == 2:
+        return seg[1] if ("." in seg[0]) else seg[0]  # ip:宿主端口 → 宿主端口；宿主:容器 → 宿主
+    if len(seg) >= 3:
+        return seg[1]
+    return cp
+
+
 def main() -> None:
     argv = sys.argv[1:]
     check = "--check" in argv
     if check:
         argv.remove("--check")
+    mode = next((m for m in ("--ensure-key0", "--host-port") if m in argv), "")
+    if mode:
+        argv.remove(mode)
     if not argv:
         fail("缺配置文件参数")
 
     cfg_path = argv[0]
+    if mode == "--ensure-key0":
+        # gateway_keys[0].key 留空 → 自动生成（32 位 hex，网页/API 兼容）并写回本地 yaml（0600）
+        d = load(cfg_path)
+        ks = d.get("gateway_keys") or []
+        if ks and isinstance(ks[0], dict) and not (ks[0].get("key") or "").strip():
+            gen = secrets.token_hex(16)
+            ks[0]["key"] = gen
+            yaml.safe_dump(d, open(cfg_path, "w", encoding="utf-8"), allow_unicode=True, sort_keys=False)
+            os.chmod(cfg_path, 0o600)
+            print(f"GENERATED {gen}")
+        return
+    if mode == "--host-port":
+        if len(argv) <= 1:
+            fail("--host-port 需 <容器端口> 参数（用法: deploy-args.py <config> --host-port <容器端口>）")
+        d = load(cfg_path)
+        print(host_port_of(d.get("ports") or {}, argv[1]))
+        return
     opts = {}
     for flag, key in (("--image", "image"), ("--volume", "volume"),
                       ("--network", "network"), ("--certs", "certs")):
