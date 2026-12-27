@@ -8,6 +8,18 @@
 # =============================================================================
 name: prune
 'on':
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "true=只输出将删清单（不删除）"
+        required: false
+        default: false
+        type: boolean
+      retain:
+        description: "每通道保留最近 N 个 stable-<yyyymmdd>"
+        required: false
+        default: 3
+        type: number
   workflow_call:
     inputs:
       dry_run:
@@ -68,7 +80,7 @@ jobs:
             python3 scripts/prune-list.py --tags-file /tmp/tags.txt --retain ${{ inputs.retain || 3 }} --mode delete > /tmp/delete.txt
           fi
           echo "tags=$(tr '\n' ',' < /tmp/tags.txt | sed 's/,$//')" >> "$GITHUB_OUTPUT"
-          echo "delete_count=$(grep -c . /tmp/delete.txt || echo 0)" >> "$GITHUB_OUTPUT"
+          DC=$(grep -c . /tmp/delete.txt || true); echo "delete_count=$DC" >> "$GITHUB_OUTPUT"
 
       - name: dry_run 输出将删清单（不删除）
         if: ${{ inputs.dry_run == true }}
@@ -79,7 +91,7 @@ jobs:
       - name: 删除（按名+tag 过滤；保留 stable 滚动与最新 retain 个）
         if: ${{ inputs.dry_run != true }}
         env:
-          PKG: ${{ github.repository_owner }}/ai-infra/${{ matrix.name }}
+          PKG: ai-infra/${{ matrix.name }}   # 与 calc 步一致（脚本内拼 OWNER，勿重复）
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
           while read -r tag; do

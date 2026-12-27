@@ -278,21 +278,42 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
     fi
 }
 
-@test "⑯b DSH 服务在位: supervisor dsh RUNNING + 网页探活+页面特征（容器内 $DSH_WEB_PORT）" {
+@test "⑯b DSH 服务在位: supervisor dsh RUNNING + 信任门 401/303 + 带 cookie 应用页 200（容器内 $DSH_WEB_PORT）" {
     run docker exec "$CONTAINER" supervisorctl -c "$SUPERVISOR_CONF" status
     [ "$status" -eq 0 ]
     echo "$output" | grep -qE "^dsh[[:space:]]+RUNNING"
     # dsh web 仅收具体接口地址（wildcard 拒收）——curl 走运行态容器主接口 IP
     ip=$(docker exec "$CONTAINER" hostname -i | awk '{print $1}' | head -1)
     [ -n "$ip" ]
+    # 信任门（无 token）=401 + 门页特征（2026-12-27 实测形态）
     run docker exec "$CONTAINER" sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://$ip:$DSH_WEB_PORT/'"
     [ "$status" -eq 0 ]
-    echo "  HTTP=$output（401=信任门页【无 token 实测形态】/200=已进入）" >&3
-    [ "$output" = "401" ] || [ "$output" = "200" ]
+    echo "  无 token: HTTP=$output（401=信任门页）" >&3
+    [ "$output" = "401" ]
     run docker exec "$CONTAINER" sh -c "curl -s --max-time 10 'http://$ip:$DSH_WEB_PORT/' | grep -o '<title>[^<]*</title>'"
     [ "$status" -eq 0 ]
     echo "  页面特征: $output" >&3
-    [[ "$output" == *"Connect to this Host"* ]]   # DSH web 信任门页标题（2026-12-27 实测）
+    [[ "$output" == *"Connect to this Host"* ]]
+    # token 生效三段实证：无效=401 对照 → 有效=303（信任握手接受）→ cookie=应用页 200
+    tok=$(docker exec "$CONTAINER" sh -c "grep -oE 'token=[A-Za-z0-9._-]+' /tmp/devbox-logs/devbox-dsh.log 2>/dev/null | head -1 | cut -d= -f2")
+    [ -n "$tok" ]
+    echo "  token 提取: ${#tok} 字符（supervisord 日志行）" >&3
+    run docker exec "$CONTAINER" sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://$ip:$DSH_WEB_PORT/?token=INVALIDINVALIDINVALID'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "401" ]
+    echo "  无效 token → 401（对照）" >&3
+    run docker exec "$CONTAINER" sh -c "curl -s -o /dev/null -w '%{http_code}' --max-time 10 'http://$ip:$DSH_WEB_PORT/?token=$tok'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "303" ]
+    echo "  有效 token → 303 See Other（信任握手接受）" >&3
+    run docker exec "$CONTAINER" sh -c "curl -s -c /tmp/dsh-cj -o /dev/null --max-time 10 'http://$ip:$DSH_WEB_PORT/?token=$tok' && curl -s -b /tmp/dsh-cj -o /tmp/dsh-page -w '%{http_code}' --max-time 10 'http://$ip:$DSH_WEB_PORT/'"
+    [ "$status" -eq 0 ]
+    [ "$output" = "200" ]
+    echo "  cookie 信任后应用页: HTTP=200" >&3
+    run docker exec "$CONTAINER" sh -c "head -c 40 /tmp/dsh-page"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"<!doctype html"* || "$output" == *"<html"* ]]
+    echo "  应用页 HTML 在位" >&3
 }
 
 @test "⑯c DSH 插件装上+更上: dsh plugin add 官方插件 rc.4→rc.5（profile 登记实证；本套件唯一变更性用例）" {
