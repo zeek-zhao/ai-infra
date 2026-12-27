@@ -88,7 +88,8 @@ remove_test_provider() {
 @test "③官方版本校验：docker exec magpie --version 输出官方版本号" {
     run docker exec "$NAME" /magpie --version
     [ "$status" -eq 0 ]
-    # 版本口径：使用官方最新稳定版（跟随 GitHub release latest，不钉具体版本号）
+    # 版本口径：自建镜像=官方基底 digest 锁定（二进制继承官方，版本跟随官方最新稳定版，
+    # 不钉具体版本号；官方与自建两种基底同口径）
     echo "$output" | grep -Eq '^magpie v[0-9]+\.[0-9]+\.[0-9]+'
     # MAGPIE_EXPECTED_VERSION 设定时钉版严校
     [ -z "$EXPECTED_VERSION" ] || echo "$output" | grep -q "magpie ${EXPECTED_VERSION}"
@@ -130,4 +131,21 @@ remove_test_provider() {
     echo "$output" | grep -Eq '/magpie (serve|web)'
     # 还原 procps（保持容器态与官方镜像一致）
     docker exec -u 0 "$NAME" sh -c 'apt-get remove --purge -y -qq procps >/dev/null 2>&1; apt-get autoremove -y -qq >/dev/null 2>&1; true'
+}
+
+@test "⑦自建插件在位：plugin list 含 6 社区件与 OFM（自建镜像生效项）" {
+    local img
+    img=$(docker inspect "$NAME" --format '{{.Config.Image}}')
+    case "$img" in
+        *yetone/magpie*)
+            skip "官方基底镜像不含烘焙插件——自建镜像（ai-infra/magpie-gw:stable）部署后生效"
+            ;;
+    esac
+    run docker exec "$NAME" /magpie plugin list
+    [ "$status" -eq 0 ]
+    local p
+    for p in opencode-zen-free-auth opencode-zcode-auth opencode-workbuddy-auth opencode-trae-auth opencode-zed-auth page-usage; do
+        echo "$output" | grep -q "@magpie-community/$p"
+    done
+    echo "$output" | grep -qE '(magpie-our-free-model|/opt/magpie-our-free-model)'
 }

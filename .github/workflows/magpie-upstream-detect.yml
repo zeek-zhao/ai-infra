@@ -1,0 +1,71 @@
+# =============================================================================
+# magpie-upstream-detect.yml —— magpie-gw 自建基底每日检测（需求方 2026-12-27 批准全套）
+#
+# 机制选型（记录）：独立 workflow（与 mirror-sync 解耦——mirror 管镜像放仓，本件管自建触发；
+# 状态单源=.github/ci/baseline/magpie-gw.txt 第二字段<上次构建注入 digest>，由 build-step.py
+# 仅在推送成功后写入——红不入库/断裂防护天然成立：构建红→baseline 不更新→旧 stable 不动→次日再探）
+#
+# 流程：nightly 探测 ghcr.io/yetone/magpie:latest digest → 与 baseline 第二字段比对 →
+#   变化 → gh workflow dispatch build.yml -f magpie-digest=<新digest>（CI 自建重建，push 通道）
+#   不变 → skip
+# 时点：cron 03:00 UTC（mirror-sync 02:20 / prune 02:40 之后）；schedule 仅在仓库默认分支生效
+#       ——本 workflow 随 magpie-gw→main 合入后进入值勤（feat 分支期可用 workflow_dispatch 手动演练）
+# =============================================================================
+name: magpie-upstream-detect
+'on':
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch: null
+
+concurrency:
+  group: magpie-upstream-detect
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  detect:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装 crane（go-containerregistry v0.20.3）
+        run: |
+          curl -fsSL "https://github.com/google/go-containerregistry/releases/download/v0.20.3/go-containerregistry_Linux_x86_64.tar.gz" \
+            | tar -xz -C /usr/local/bin crane
+          crane version
+
+      - name: 官方 latest digest 探测
+        id: probe
+        run: echo "digest=$(crane digest ghcr.io/yetone/magpie:latest)" >> "$GITHUB_OUTPUT"
+
+      - name: 与已建基线比对（baseline 第二字段=上次构建注入 digest）
+        id: cmp
+        run: |
+          BL=".github/ci/baseline/magpie-gw.txt"
+          LAST=""
+          [ -f "$BL" ] && LAST="$(cut -d'|' -f2 "$BL" | tr -d ' ')"
+          UP="${{ steps.probe.outputs.digest }}"
+          echo "last_built=$LAST"
+          echo "upstream=$UP"
+          echo "upstream=$UP" >> "$GITHUB_OUTPUT"
+          if [ -z "$LAST" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "无已建基线（首次/重建基线缺失）→ 触发重建"
+          elif [ "$LAST" != "$UP" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            echo "官方 digest 变化：$LAST → $UP → 触发自建重建"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "官方 digest 未变化——skip 重建"
+          fi
+
+      - name: 变化 → 触发自建重建（workflow_dispatch 带 digest；断裂防护：红不入库）
+        if: steps.cmp.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UP: ${{ steps.cmp.outputs.upstream }}
+        run: |
+          gh workflow dispatch build.yml --ref "${{ github.ref }}" -f magpie-digest="$UP"
+          echo "已触发 build.yml（magpie-digest=$UP）；构建红→baseline 不更新→旧 stable 不动，次日再探"
