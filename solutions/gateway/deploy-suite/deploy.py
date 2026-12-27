@@ -526,7 +526,25 @@ def deploy_suite_run(argv):
                 if lbl:
                     run_args += ["-l", lbl]
     run_args.append(declkv["image"])
-    emit("INFO", "拉起参数: %s" % " ".join(run_args))
+    # 拉起参数日志脱敏（需求方 2026-12-27 拍板 3）：-e 凭证 key 保留、值打码——
+    # 敏感键=TOKEN/PASSWORD/SECRET 模式；实际 docker 运行参数不脱敏（仅日志）
+    display_args = []
+    skip_next = False
+    for a in run_args:
+        if skip_next:
+            key, _, _ = a.partition("=")
+            if "TOKEN" in key or "PASSWORD" in key or "SECRET" in key:
+                display_args.append("%s=***" % key)
+            else:
+                display_args.append(a)
+            skip_next = False
+            continue
+        if a == "-e":
+            display_args.append(a)
+            skip_next = True
+            continue
+        display_args.append(a)
+    emit("INFO", "拉起参数(凭证已掩码): %s" % " ".join(display_args))
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
     if r.returncode != 0:
         report_add("RUN", "拉起容器", "FAIL", fix="检查镜像与参数（dk_cli 事件流）")
