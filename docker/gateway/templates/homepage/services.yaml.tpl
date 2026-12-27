@@ -6,16 +6,7 @@
     - 统一质检:
         icon: mdi-check-decagram
         href: /selfcheck/
-        description: 统一质检中心（触发全量自检并查看报告）
-    - Web 终端:
-        icon: mdi-console
-        href: /ttyd/
-        description: devbox Web 终端（经 gateway 反代）
-    - 文件浏览:
-        icon: mdi-folder
-        href: /files/
-        description: FileBrowser 数据视图（经 gateway 反代）
-    - 文件系统:
-        icon: mdi-folder-lock
-        href: /files-sys/
-        description: FileBrowser 系统视图只读（经 gateway 反代）
+        description: 统一质检中心（周期质检报告直出）
+# v3-C：devbox 三卡（Web 终端/文件浏览/文件系统）静态卡移除——devbox 容器带
+# ai-infra.service.* 标签在场时经动态发现自动出卡+路由（服务存在才呈现）；
+# VPN 管理卡由 route-sync 按 vpn 组件启用态动态合成（关闭=零呈现）

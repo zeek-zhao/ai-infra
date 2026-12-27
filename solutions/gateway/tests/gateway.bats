@@ -225,27 +225,28 @@ class H(BaseHTTPRequestHandler):
 HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   for i in $(seq 1 30); do
     html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
-    if echo "$html" | grep -q '统一质检' && echo "$html" | grep -q '文件浏览' \
-       && echo "$html" | grep -q '卡片夹具'; then
+    if echo "$html" | grep -q '统一质检' && echo "$html" | grep -q '卡片夹具'; then
       hit=1; break
     fi
     sleep 3
   done
   docker rm -f gw-bats-card-fx >/dev/null 2>&1 || true
-  [ -n "$hit" ] || { echo "$html" | grep -oE '(统一质检|文件浏览|卡片夹具)' | sort -u; fail "homepage 卡片未齐（静态卡+动态发现卡）"; }
-  echo "$html" | grep -q 'Web 终端' || fail "homepage 缺 Web 终端卡"
+  [ -n "$hit" ] || { echo "$html" | grep -oE '(统一质检|卡片夹具)' | sort -u; fail "homepage 卡片未齐（静态卡+动态发现卡）"; }
+  # v3-C：devbox 静态三卡已移除（服务存在才呈现——devbox 缺席=零呈现）
+  echo "$html" | grep -q '文件浏览' && fail "文件浏览卡应已移除（C 动态呈现）" || true
 }
 
 @test "⑨ v3 结构断言（output/ 统一目录+方案根零散落+selfcheck 零端口）" {
   local SOL="$(root_of "$PWD")/solutions/gateway"
   local O="$DEPLOY/output"
   for d in output/certs output/render/Caddyfile output/render/services \
-           output/state output/reports/selfcheck; do
+           output/state output/reports/selfcheck output/reports/vpn; do
     [ -e "$DEPLOY/$d" ] || fail "output/ 结构缺失: $d"
   done
   [ -f "$O/render/services/homepage.caddy" ] || fail "services/homepage.caddy 片段缺失"
   [ -f "$O/render/services/selfcheck.caddy" ] || fail "services/selfcheck.caddy 片段缺失"
-  [ -f "$O/render/services/devbox.caddy" ] || fail "services/devbox.caddy 片段缺失"
+  # v3-C：devbox 静态片段已删（动态呈现——devbox 带标签在场时由 route-sync 动态轨出路由）
+  [ ! -f "$O/render/services/devbox.caddy" ] || fail "devbox 静态片段应已删除（C 动态呈现）"
   # 方案根零散落：顶层仅白名单（部署态全在 output/）
   local stray
   stray=$(ls -A "$SOL" | grep -vE '^(\.gitignore|Makefile|cli\.sh|gateway\.sh|deploy\.py|gateway\.sample\.yaml|gateway\.yaml|README\.md|deploy$|tests$|output$)$' || true)
@@ -269,4 +270,48 @@ sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/
     || fail "selfcheck-reporter 未落位"
   # 宿主映射两类断言收口：仅 8000（portal）映射在位
   docker port gateway 2>/dev/null | grep -q ':8000' || fail "8000 门户映射缺失"
+}
+
+@test "⑩ VPN 管理页双态（关闭=零呈现；启用 tailscale=卡+/vpn/+QR SVG+状态表）" {
+  # 关闭态（sample 默认 vpn none/组件 false）→ 卡不呈现+零路由
+  local SOL="$(root_of "$PWD")/solutions/gateway"
+  local lan html
+  lan=$(hostname -I | awk '{print $1}')
+  html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
+  echo "$html" | grep -q 'VPN 管理' && fail "vpn 关闭态不应呈现 VPN 管理卡"
+  code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/vpn/" 2>/dev/null || true)
+  [ "$code" != "200" ] || fail "vpn 关闭态 /vpn/ 不应可达（got=$code）"
+  # 启用 tailscale（组件开关）→ make up → 卡呈现+/vpn/ 管理页
+  sed -i 's/^  tailscale: false$/  tailscale: true/' "$CFG"
+  make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-vpn.log 2>&1
+  sleep 5
+  for i in $(seq 1 15); do
+    html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
+    echo "$html" | grep -q 'VPN 管理' && break
+    sleep 3
+  done
+  echo "$html" | grep -q 'VPN 管理' || fail "vpn 启用后 VPN 管理卡未呈现"
+  # qrcode 库本地模拟（镜像 pip 层待 CI——wheel 解包 pylibs；deploy 兜底启动带 PYTHONPATH）
+  rm -rf /tmp/qr-wheels && mkdir -p /tmp/qr-wheels
+  pip3 download 'qrcode==8.2' --python-version 3.14 --only-binary=:all: -d /tmp/qr-wheels -q 2>/dev/null \
+    || pip3 download qrcode -d /tmp/qr-wheels -q || fail "qrcode wheel 下载失败"
+  docker exec gateway mkdir -p /opt/ai-infra/pylibs
+  docker cp "$(root_of "$PWD")/docker/gateway/vpn-reporter.py" gateway:/opt/ai-infra/vpn-reporter.py
+  docker cp /tmp/qr-wheels gateway:/tmp/qr-wheels
+  docker exec gateway sh -c 'python3 -c "import zipfile,glob;[zipfile.ZipFile(w).extractall(\"/opt/ai-infra/pylibs\") for w in glob.glob(\"/tmp/qr-wheels/*.whl\")]"; pkill -f "vpn-report[e]r.py" 2>/dev/null; true'
+  docker exec -d gateway sh -c 'PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT='"$DEPLOY"' TAILSCALE_LOGIN_URL=https://login.tailscale.com/a/demo-auth-1234 nohup python3 /opt/ai-infra/vpn-reporter.py >/var/log/vpn-reporter.log 2>&1 & exit 0'
+  # 轮询等待 URL 出现（reporter 重启后首轮落盘需数秒——非仅 200）
+  local page=""
+  for i in $(seq 1 20); do
+    page=$(curl -sk "https://$lan:8000/vpn/" 2>/dev/null || true)
+    echo "$page" | grep -q 'tailscale' && echo "$page" | grep -q 'demo-auth-1234' && break
+    sleep 3
+  done
+  echo "$page" | grep -q 'tailscale' || { docker exec gateway tail -4 /var/log/vpn-reporter.log 2>/dev/null; fail "状态表缺 tailscale"; }
+  echo "$page" | grep -q 'demo-auth-1234' || fail "认证 URL（形态 b）未呈现"
+  code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/vpn/qr-tailscale-login.svg" 2>/dev/null || true)
+  [ "$code" = "200" ] || fail "认证 QR SVG 未生成（got=$code）"
+  # 恢复关闭态
+  sed -i 's/^  tailscale: true$/  tailscale: false/' "$CFG"
+  make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-vpn2.log 2>&1
 }

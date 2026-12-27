@@ -325,7 +325,8 @@ def deploy_suite_run(argv):
     # ── v3：统一输出目录 <部署根>/output/（gateway）──
     sol_dir = os.path.join(deploy_root, "output" if solution == "gateway" else solution)
     os.makedirs(sol_dir, exist_ok=True)
-    for sub in ("certs", "render", "state", os.path.join("reports", "selfcheck")):
+    for sub in ("certs", "render", "state", os.path.join("reports", "selfcheck"),
+                os.path.join("reports", "vpn")):
         os.makedirs(os.path.join(sol_dir, sub), exist_ok=True)
     report_dir = os.path.join(sol_dir, "reports")
     config_yaml = os.path.join(sol_dir, "config.yaml")
@@ -573,6 +574,10 @@ def deploy_suite_run(argv):
     sc_dir = os.path.join(sol_dir, "reports", "selfcheck")
     if solution == "gateway" and os.path.isdir(sc_dir):
         run_args += ["-v", sc_dir + ":/opt/ai-infra/reports/selfcheck"]
+    # vpn 管理页目录（vpn-reporter 产物）→ /vpn/ file_server 直出（rw）
+    vp_dir = os.path.join(sol_dir, "reports", "vpn")
+    if solution == "gateway" and os.path.isdir(vp_dir):
+        run_args += ["-v", vp_dir + ":/opt/ai-infra/reports/vpn"]
     if declkv.get("network"):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
@@ -662,6 +667,25 @@ def deploy_suite_run(argv):
                  % ((sc.stderr or "") + (sc2.stderr or "")).strip()[-200:])
         else:
             emit("INFO", "selfcheck-reporter 已就位（零端口周期质检→output/reports/selfcheck）")
+        # vpn-reporter 条件落位+启动（vpn 组件启用集非空才启动——关闭=零呈现/
+        # 零进程；qrcode=镜像 pip 层，现役镜像 PYTHONPATH 解包模拟；pkill 与启动
+        # 拆双 exec 防自匹配自杀）
+        if (answers.get("GATEWAY_VPN") or "none") != "none" or any(
+                (answers.get(k) or "").strip().lower() == "true"
+                for k in ("GATEWAY_TAILSCALE", "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED")):
+            vp_src = os.path.join(ROOT, "docker", "gateway", "vpn-reporter.py")
+            _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "cp", vp_src,
+                 declkv["name"] + ":/opt/ai-infra/vpn-reporter.py"], capture=True)
+            _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                 "pkill", "-f", "vpn-report[e]r.py"], capture=True)
+            vp2 = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", declkv["name"], "sh", "-c",
+                       "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
+                       "nohup python3 /opt/ai-infra/vpn-reporter.py "
+                       ">/var/log/vpn-reporter.log 2>&1 & exit 0" % deploy_root], capture=True)
+            if vp2.returncode != 0:
+                emit("WARN", "vpn-reporter 落位失败: %s" % (vp2.stderr or "").strip()[-200:])
+            else:
+                emit("INFO", "vpn-reporter 已就位（/vpn/ 管理页生成；vpn 启用集）")
 
 
     # ⑤ 自检（部署声明 probe；失败回滚）
