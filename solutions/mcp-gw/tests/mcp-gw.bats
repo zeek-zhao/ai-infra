@@ -203,11 +203,12 @@ container_env_has() {
 @test "⑫L3 gerrit 真实只读：get_most_recent_cl 返回真实变更数据" {
   req_container
   container_env_has GERRIT_URL || skip "容器 env 无 GERRIT_URL（services.gerrit_* 未接凭证）"
+  # GERRIT_CONFIG_PATH 为 entrypoint 进程级导出（docker exec 新进程不继承）——显式传导
   GERRIT_USERNAME_ARG=$(docker exec "$CONTAINER" env | grep '^GERRIT_USERNAME=' | cut -d= -f2)
   # gerrit 1.0.8 需位置参数 stdio（缺省=streamable-http 服务形态，实测）；真实调用
   # 工具实名 get_most_recent_cl（1.0.8 无 list_projects——wheel 源码实证，拍板口径修正）
   CL='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_most_recent_cl","arguments":{"user":"'"$GERRIT_USERNAME_ARG"'"}}}'
-  run mcp_roundtrip "" "/opt/gerrit-mcp/bin/gerrit-mcp-server stdio" "$MCP_INIT" "$MCP_INITD" "$CL"
+  run mcp_roundtrip "-e GERRIT_CONFIG_PATH=/home/mcp/gerrit-config.json" "/opt/gerrit-mcp/bin/gerrit-mcp-server stdio" "$MCP_INIT" "$MCP_INITD" "$CL"
   CL_RESP=$(jsonrpc_pick "$output" 3)
   [ -n "$CL_RESP" ] || fail "无 id=3 响应（镜像内 gerrit venv 需 CI 重建后复验）"
   echo "$CL_RESP" | jq -e 'has("error") | not' >/dev/null || fail "JSON-RPC error 层失败"
@@ -215,14 +216,16 @@ container_env_has() {
   echo "$CL_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null || fail "结果为空"
 }
 
-@test "⑬L3 atlassian 真实只读：get_confluence_spaces 返回真实空间数据" {
+@test "⑬L3 atlassian 真实只读：confluence_search 返回真实空间数据" {
   req_container
   container_env_has CONFLUENCE_PERSONAL_TOKEN || skip "容器 env 无 CONFLUENCE_PERSONAL_TOKEN（services.atlassian 未接凭证）"
-  SP='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_confluence_spaces","arguments":{}}}'
+  # 0.25.1 实名修正：无 get_confluence_spaces（tools/list 实测 96 工具 confluence_*
+  # 前缀体系）——只读空间列举等价=confluence_search query type=space
+  SP='{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"confluence_search","arguments":{"query":"type=space","limit":3}}}'
   run mcp_roundtrip "" "/opt/atlassian-mcp/bin/mcp-atlassian" "$MCP_INIT" "$MCP_INITD" "$SP"
   SP_RESP=$(jsonrpc_pick "$output" 3)
   [ -n "$SP_RESP" ] || fail "无 id=3 响应（镜像内 atlassian venv 需 CI 重建后复验）"
   echo "$SP_RESP" | jq -e 'has("error") | not' >/dev/null || fail "JSON-RPC error 层失败"
-  echo "$SP_RESP" | jq -e '.result.isError != true' >/dev/null || fail "get_confluence_spaces isError=true（凭证/URL/网络待查）"
+  echo "$SP_RESP" | jq -e '.result.isError != true' >/dev/null || fail "confluence_search isError=true（凭证/URL/网络待查）"
   echo "$SP_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null || fail "结果为空"
 }
