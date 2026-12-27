@@ -2,20 +2,19 @@
 #
 # 规范：docs/global/11-开发与构建规范.md §3（M1 目标集 / M2 变量区 / M3 零新逻辑 / M4 位置）
 # 用法：make config（=生成 sample 副本 mcp-gw.yaml）→ 填写 → make up
+#       或外部凭证直读：make up CONFIG_YAML=/home/jenkins/.zeek/.secrets/mcp-gw.yaml
 # 配置唯一源：mcp-gw.yaml（不入公开仓；语义键经 scripts/gw-yaml-to-vars.py 单一映射实现）
-# 前置：docker 可用；ghcr 公共镜像可匿名拉取；gateway 按 label 动态发现本服务（/mcp/* 反代）
-#
-# 渲染胶水（M3 最小接线）：gw-yaml-to-vars.py MAPPING 要求 15 语义键全集（缺任一键
-# 快速失败）；mcp-gw.sample.yaml 全量审计（需求方 2026-12-26 拍板）后仅保留 mcp-gw
-# 实消费键——缺失的映射语义键由本 Makefile 在渲染前注入中性缺省（组网件全关/
-# gateway 遗留键缺省），用户面配置保持最小且映射契约不破。
-#
-# 验收：bats solutions/mcp-gw/tests/mcp-gw.bats（8 用例，全部只读断言）
+# 输出收敛（需求方 2026-12-27 拍板 5b）：部署态产出（report/certs/state/config/render/
+# 日志）统一落 solutions/mcp-gw/output/（不入库）；终端输出精简——只留部署结果/
+# 访问入口/逐站测试指引（拍板 5a），全过程日志在 output/deploy.log
+# 验收：bats solutions/mcp-gw/tests/mcp-gw.bats（13 用例，全部只读断言）
 
 SOLUTION      := mcp-gw
-DEPLOY_ROOT   ?= $(HOME)/ai-infra
+DEPLOY_ROOT   ?= $(CURDIR)/output
+OUTPUT_DIR    := $(DEPLOY_ROOT)
 SOL_DIR       := $(DEPLOY_ROOT)/$(SOLUTION)
 CERTS         := $(SOL_DIR)/certs
+DEPLOY_LOG    := $(OUTPUT_DIR)/deploy.log
 CONFIG_YAML   ?= $(CURDIR)/mcp-gw.yaml
 RENDER_INPUT  := $(SOL_DIR)/render-input.yaml
 VARS_SCRIPT   := $(CURDIR)/../../scripts/gw-yaml-to-vars.py
@@ -23,7 +22,7 @@ ANSWERS       := $(CURDIR)/deploy/answers.env
 DEPLOY_CLI    := $(CURDIR)/../../solutions/gateway/deploy-suite/cli.sh
 
 # M2 变量区（缺省=探测/登记值；正式值以 mcp-gw.yaml 唯一源为准——从 YAML 读取零硬编码）
-# 端口两类（需求方 2026-12-26 拍板）：CONTAINER_PORT=容器内端口；ports 对外映射默认空
+# 端口两类（需求方 2026-12-27 拍板）：CONTAINER_PORT=容器内端口；ports 对外映射默认注释态
 # PUID/PGID 可取值 auto | 数值：auto=宿主 id -u/id -g 探测（make 时解析）
 # 注：赋值行不加行内注释——make 保留 # 前尾随空格，会破坏 auto 等值比较
 IMAGE             ?= ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable
@@ -50,13 +49,13 @@ PROBE := bash -c "for i in 1 2 3 4 5 6 7 8 9 10; do (exec 3<>/dev/tcp/127.0.0.1/
 help:
 	@echo "mcp-gw 一键启动目标集（规范 11 M1）:"
 	@echo "  make config  - 生成 sample 副本 mcp-gw.yaml（配置唯一源，填写后 make up）"
-	@echo "  make certs   - 自签证书缺失生成（复用 certgen.sh，产物=部署根 mcp-gw/certs/）"
-	@echo "  make up      - 语义键映射+deploy_suite_run 部署（PUID/PGID 归一，容器内全进程宿主身份）"
+	@echo "  make certs   - 自签证书缺失生成（复用 certgen.sh，产物=output/mcp-gw/certs/）"
+	@echo "  make up      - 语义键映射+deploy_suite_run 部署（PUID/PGID 归一；输出收敛 output/）"
 	@echo "  make check   - 同 up 且强制 preflight（--skip-preflight=false）"
-	@echo "  make reload  - 重渲染映射+重启容器（热加载等价；路由 label 经 gateway 动态发现）"
+	@echo "  make reload  - 重渲染映射+重启容器（凭证/配置生效；路由 label 经 gateway 动态发现）"
 	@echo "  make logs    - 容器日志"
 	@echo "  make down    - 停止并移除容器（卷/证书/配置保留）"
-	@echo "变量: PUID/PGID=auto|数值  IMAGE  CONTAINER_PORT  CONFIG_YAML  DEPLOY_ROOT"
+	@echo "变量: CONFIG_YAML(外部凭证路径可直读) PUID/PGID=auto|数值 IMAGE CONTAINER_PORT DEPLOY_ROOT"
 
 config:
 	@if [ -f "$(CONFIG_YAML)" ]; then \
@@ -71,8 +70,8 @@ certs:
 	@bash $(CURDIR)/../../docker/gateway/certgen.sh $(CERTS) mcp-gw.ai-infra.lan
 
 # 渲染胶水①：映射语义键补全（仅注入用户 yaml 缺失的键——用户值权威不被覆盖）。
-# gw-yaml-to-vars.py MAPPING 15 键全集：sample 精简后缺省注入清单如下（组网件全关）。
-# SOLUTION/CONTAINER_NAME 不在此层（映射输出后以权威值覆盖——见胶水②）。
+# gw-yaml-to-vars.py MAPPING 15 键全集 + OPTIONAL services.*：sample 精简后缺省注入
+# 清单如下（组网件全关/gateway 遗留键缺省）。SOLUTION/CONTAINER_NAME 不在此层。
 render-input: $(CONFIG_YAML)
 	@mkdir -p $(SOL_DIR)
 	@cp $(CONFIG_YAML) $(RENDER_INPUT); \
@@ -82,11 +81,9 @@ render-input: $(CONFIG_YAML)
 		grep -qE "^$${k}:" $(RENDER_INPUT) || printf '%s\n' "$$kv" >> $(RENDER_INPUT); \
 	done; \
 	grep -qE '^components:' $(RENDER_INPUT) || printf 'components:\n  tailscale: false\n  easytier: false\n  cloudflared: false\n  vpn: none\n' >> $(RENDER_INPUT)
-	@echo "渲染输入就绪（映射语义键补全）: $(RENDER_INPUT)"
 
-# 渲染胶水②：answers 合成（顺序=权威覆盖序：answers 基线 → 映射产物 → 方案权威值）
-# SOLUTION/CONTAINER_NAME/PORT/PROBE 由 Makefile 权威落定（用户 yaml 不暴露这些键）；
-# PUID/PGID auto=宿主 id -u/id -g 探测（M2）
+# 渲染胶水②：answers 合成（顺序=权威覆盖序：answers 基线 → 映射产物 → 方案权威值）；
+# github token 非空时双键注入；全链落盘 0600（凭证零入库红线的落盘侧配套）
 answers: render-input
 	@cat $(ANSWERS) > $(SOL_DIR)/config.yaml
 	@python3 $(VARS_SCRIPT) $(RENDER_INPUT) >> $(SOL_DIR)/config.yaml
@@ -98,29 +95,36 @@ answers: render-input
 		printf 'GITHUB_MCP_TOKEN=%s\nGITHUB_PERSONAL_ACCESS_TOKEN=%s\n' "$$TOKEN_VAL" "$$TOKEN_VAL" >> $(SOL_DIR)/config.yaml; \
 	fi
 	@chmod 600 $(SOL_DIR)/config.yaml
-	@echo "answers 合成完成: $(SOL_DIR)/config.yaml（0600——站点凭证零入库红线）"
 
 up: certs answers
-	@/bin/sh $(DEPLOY_CLI) deploy_suite_run \
-		--deploy-root $(DEPLOY_ROOT) \
-		--solution $(SOLUTION) \
-		--config $(SOL_DIR)/config.yaml
-	@echo "mcp-gw 已部署（容器内 MCP:$(CONTAINER_PORT)；宿主经 gateway /mcp 反代访问）"
-
-check: certs answers
+	@mkdir -p $(OUTPUT_DIR)
 	@/bin/sh $(DEPLOY_CLI) deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
 		--config $(SOL_DIR)/config.yaml \
-		--skip-preflight=false
+		> $(DEPLOY_LOG) 2>&1 || { echo "── mcp-gw 部署失败（末尾日志如下，全文: $(DEPLOY_LOG)）──"; tail -12 $(DEPLOY_LOG); exit 1; }
+	@echo "── mcp-gw 部署完成 ──"
+	@echo "访问入口 : 经 gateway /mcp 反代（容器内 MCP:$(CONTAINER_PORT)；局域网直连见 TESTING.md §6）"
+	@echo "逐站测试 : bats $(CURDIR)/tests/mcp-gw.bats（13 用例含 L3 真实调用；分站可复制命令见 TESTING.md §4）"
+	@echo "报告/日志 : $(DEPLOY_ROOT)/report.md | $(DEPLOY_LOG)"
+
+check: certs answers
+	@mkdir -p $(OUTPUT_DIR)
+	@/bin/sh $(DEPLOY_CLI) deploy_suite_run \
+		--deploy-root $(DEPLOY_ROOT) \
+		--solution $(SOLUTION) \
+		--config $(SOL_DIR)/config.yaml \
+		--skip-preflight=false \
+		> $(DEPLOY_LOG) 2>&1 || { echo "── mcp-gw check 失败（末尾日志）──"; tail -12 $(DEPLOY_LOG); exit 1; }
+	@echo "── mcp-gw check 通过（preflight+部署+探针，详见 $(DEPLOY_ROOT)/report.md）──"
 
 down:
 	@docker rm -f mcp-gw 2>/dev/null || true
-	@echo "mcp-gw 容器已移除（certs/config.yaml 保留）"
+	@echo "mcp-gw 容器已移除（output/ 产出保留）"
 
 logs:
 	@docker logs --tail 100 -f mcp-gw
 
 reload: answers
-	@docker restart mcp-gw
-	@echo "mcp-gw 已重渲染+重启（entrypoint 重新归一 PUID/PGID；路由 label 经 gateway 动态发现生效）"
+	@docker restart mcp-gw >/dev/null
+	@echo "── mcp-gw 已重载（凭证/配置生效：容器 env 重读；路由 label 经 gateway 动态发现生效）──"
