@@ -20,7 +20,10 @@
 container_name: devbox-dsh
 
 # 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
-# 默认：ghcr.io/<ORG>/ai-infra/devbox-dsh:stable；升级=换 tag（stable / stable-<yyyymmdd>）
+# 默认：ghcr.io/<ORG>/ai-infra/devbox-dsh:stable
+# 可取值=stable（滚动最新）/ stable-dsh-<dsh版本>（版本锁定回退用）
+# tag 特例（需求方 2026-12-27 批准）：本制品无 stable-<yyyymmdd> 日期 tag——
+# 版本/配置不变不重建，重建由 Dockerfile/配置/dsh 版本变动驱动（skip-check hash）
 image: ghcr.io/<ORG>/ai-infra/devbox-dsh:stable
 
 # Docker 网络（容器间容器名互通通道；同网其他方案容器可直接 <container_name> 访问）
@@ -48,17 +51,23 @@ pgid: auto
 # 部署态请修改为强密码；正式值不入公开仓（本文件=样例）。
 user_password: "123"
 
-# ── 端口（默认零暴露）──────────────────────────────────────────────
-# 宿主端口映射表（host: container，空 {} = 零 -p 映射）
-# 默认：{} 零暴露——一切访问走容器间网络（docker network + 容器名）或组网件网内直达；
-#       需要宿主/局域网调试访问时才按需填写（调试暴露）。
-# 可取值示例（调试暴露）：
-#   ports: {"8888": 22, "7681": 7681, "18080": 8080}
-#   （宿主 8888→容器 sshd 22；宿主 7681→容器 ttyd 7681；宿主 18080→容器 DSH Web 8080；
-#     filebrowser 容器 8081 同形态追加）
-# 注：容器内端口固定——sshd 22 / ttyd 7681 / filebrowser 8081 / DSH Web 8080
-#     （镜像端口真源 config/ports.yaml：devbox-dsh = dsh-web 8080 + 继承 devbox-ssh 全部条目）
+# ── 端口（容器内监听实测 · 默认零暴露 · 拍板 1:1 映射注释形态）──────
+# 容器内各服务实际监听端口（2026-12-27 容器内 ss -tlnp 实测：devbox-ssh:stable 基底+DSH 层）：
+#   sshd         22    （SSH 管理入口）
+#   ttyd         7681  （Web 终端）
+#   filebrowser  8081  （FileBrowser 数据视图；镜像另含 8082 系统视图 / 3000 dev 预留——本方案 supervisord 未启用）
+#   dsh web      8080  （DSH Web 面板；端口真源 config/ports.yaml）
+# 宿主映射规则（需求方拍板）：sshd 22→宿主 2222；其余端口与容器内 1:1 映射
+#   （7681:7681 / 8081:8081 / 8080:8080）。
+# 默认生效形态=零暴露（下方 ports: {}——一切访问走容器间网络/gateway 反代；
+# 自测口径也用零暴露，避免宿主多服务端口冲突）。
 ports: {}
+# 需要宿主/局域网直达：取消下面 5 行注释即可（上方 ports: {} 行可保留——解析器块级优先合并）：
+# ports:
+#   "2222": 22
+#   "7681": 7681
+#   "8081": 8081
+#   "8080": 8080
 
 # ── 卷挂载 ──────────────────────────────────────────────────────────
 volumes:
@@ -82,9 +91,11 @@ filebrowser_root: home
 # ── DSH 组件（devbox-dsh 新增第四服务）─────────────────────────────
 dsh:
   # DSH 版本口径（npm registry 最新稳定版 = dist-tag latest，@deepseek-ai/dsh 实测）。
-  # 本值用于 make up VER 探针回显与 make check 一致性比对；镜像内实际版本由 CI 构建
-  # Dockerfile ARG DSH_VERSION 烘焙定版——两者不一致时 check 提示 WARN（升级=CI 调
-  # ARG 重建镜像换新 stable，YAML 同步跟版本号）。
+  # 权威源=Dockerfile ARG DSH_VERSION（构建期单一事实源——镜像 tag stable-dsh-<该值>
+  # 与镜像内容一致）；本值为部署口径注记：make up VER 探针回显 + make check 一致性
+  # 比对（不一致 WARN）。**dsh 版本变动 → CI 重建 → stable 滚动更新 + 生成
+  # stable-dsh-<新版本> tag**（skip-check hash 同时编入 ARG 与本值；无
+  # stable-<yyyymmdd> 日期 tag——需求方 2026-12-27 批准特例）。改版=ARG 与本值同步改。
   # 默认：0.3.0-rc.5（npm registry latest 实测 2026-12-27）；宿主桌面端对齐版=0.3.0-rc.4
   # 可取值：npm registry 上存在的任意 @deepseek-ai/dsh 版本号
   version: "0.3.0-rc.5"
