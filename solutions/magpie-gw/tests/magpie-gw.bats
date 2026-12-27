@@ -118,7 +118,8 @@ remove_test_provider() {
     docker exec -u 0 "$NAME" sh -c 'command -v ps >/dev/null 2>&1 || { apt-get update -qq >/dev/null 2>&1; apt-get install -y -qq procps >/dev/null 2>&1; }'
     run docker exec "$NAME" sh -c 'ps -ef | grep -v grep | grep -F "/magpie"'
     [ "$status" -eq 0 ]
-    echo "$output" | grep -q '/magpie serve'
+    # 模式无关：纯网关（serve）或网页（web）主进程在位均算健康
+    echo "$output" | grep -Eq '/magpie (serve|web)'
     # 还原 procps（保持容器态与官方镜像一致）
     docker exec -u 0 "$NAME" sh -c 'apt-get remove --purge -y -qq procps >/dev/null 2>&1; apt-get autoremove -y -qq >/dev/null 2>&1; true'
 }

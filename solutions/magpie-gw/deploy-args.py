@@ -9,6 +9,7 @@
 #
 # 凭据红线：只输出结构参数，绝不输出 api_key 值。
 import os
+import re
 import sys
 import shlex
 
@@ -109,6 +110,14 @@ def main() -> None:
     filled = [k for k in ("endpoint", "api_key", "model") if backend.get(k)]
     if filled and len(filled) < 3:
         fail(f"backend_api 三项须全填或全空，当前仅填: {','.join(filled)}")
+    gkeys = d.get("gateway_keys") or []
+    if not isinstance(gkeys, list):
+        fail("gateway_keys 必须为列表 [{name, key}]（key 空=自动生成模式）")
+    for k in gkeys:
+        if not isinstance(k, dict) or not isinstance(k.get("name"), str) or not k["name"].strip():
+            fail(f"gateway_keys 条目须含非空 name: {k!r}")
+        if not isinstance(k.get("key", ""), str):
+            fail(f"gateway_keys[{k['name']}].key 必须为字符串（空=自动生成模式）")
     tls = d.get("tls") or {}
     tls_on = bool(tls.get("enabled"))
     port_args = norm_ports(ports)
@@ -122,7 +131,7 @@ def main() -> None:
         image = d.get("image") or opts.get("image", "")
         if not image:
             fail("image 未配置")
-        print(f"预检通过: {cfg_path}（ports={len(port_args)//2} 映射, backend_api={'全填' if len(filled) == 3 else '空占位'}, tls={'开' if tls_on else '关'}）")
+        print(f"预检通过: {cfg_path}（ports={len(port_args)//2} 映射, backend_api={'全填' if len(filled) == 3 else '空占位'}, gateway_keys={len(gkeys)} 条, tls={'开' if tls_on else '关'}）")
         return
 
     # ── docker run 参数拼装 ──
@@ -148,6 +157,17 @@ def main() -> None:
     cmd = ["serve"]
     if d.get("web_enable"):
         cmd = ["web", "--addr", str(d.get("panel_addr") or "0.0.0.0:3430"), "--no-open"]
+        # 统一口径：网页登录 key= gateway_keys 首条声明值（MAGPIE_WEB_KEY 稳定可复用）
+        # 经 0600 env-file 注入（值不落 docker run argv）；up 在容器启动后即删该文件。
+        web_key = gkeys[0].get("key", "") if gkeys else ""
+        if web_key and len(web_key) >= 16 and re.fullmatch(r"[A-Za-z0-9._~-]+", web_key):
+            env_path = os.path.join(os.path.dirname(os.path.abspath(cfg_path)), ".magpie-gw.env")
+            with open(env_path, "w", encoding="utf-8") as f:
+                f.write(f"MAGPIE_WEB_KEY={web_key}\n")
+            os.chmod(env_path, 0o600)
+            args += ["--env-file", env_path]
+        elif web_key:
+            print("提示: gateway_keys 首条值不满足网页 key 约束（16+ 位，仅字母数字与 - . _ ~）——网页登录 key 退化为每次启动随机（见启动日志链接）", file=sys.stderr)
 
     print(" ".join(shlex.quote(a) for a in args + [image] + cmd))
 

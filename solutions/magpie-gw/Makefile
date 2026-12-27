@@ -17,6 +17,7 @@ NETWORK     ?= ai-infra-net
 VOLUME      ?= magpie-gw-config
 GW_PORT     ?= 3425
 PROVIDER_ID ?= ai-infra-backend
+SEED_KEYS   := $(CURDIR)/seed-gateway-keys.py
 
 # backend_api 子键读取（api_key 只进 shell 变量/stdin，不回显）
 BACKEND_GET = python3 -c 'import yaml,sys;d=yaml.safe_load(open(sys.argv[1]));b=d.get("backend_api") or {};print(b.get(sys.argv[2],"") or "")' $(CONFIG_YAML)
@@ -28,9 +29,9 @@ help:
 	@echo ""
 	@echo "快速开始: make config → 编辑 magpie-gw.yaml 填 backend_api → make up → make check"
 	@echo ""
-	@echo "make config   生成部署态配置初稿（=样例副本 magpie-gw.yaml，0600，gitignore 不入库）"
+	@echo "make config   生成部署态配置初稿（=样例副本 magpie-gw.yaml，0600，gitignore 不入库；含 backend_api/gateway_keys 占位）"
 	@echo "              用法: make config ｜ 幂等：已存在不覆盖，重复执行安全"
-	@echo "make up       部署/重建容器（读 magpie-gw.yaml 唯一源；backend_api 全填时自动注册 provider，key 走 stdin 零回显）"
+	@echo "make up       部署/重建容器（读 magpie-gw.yaml 唯一源；backend_api 全填时自动注册 provider，key 走 stdin 零回显；gateway_keys 声明幂等注册——网页与 API 共用同一 key）"
 	@echo "              用法: make up ｜ 幂等：先移除旧容器再建（数据卷保留）；provider 播种先 rm 再 add"
 	@echo "              典型输出: 「magpie-gw 已部署（容器 magpie-gw；宿主映射见 docker port magpie-gw…）」"
 	@echo "make down     停止并移除容器（数据卷 $(VOLUME) 与网络 $(NETWORK) 保留——数据不丢，重建=再次 make up）"
@@ -69,6 +70,7 @@ up:
 	@docker network inspect $(NETWORK) >/dev/null 2>&1 || docker network create $(NETWORK)
 	@docker rm -f $(NAME) >/dev/null 2>&1 || true
 	@docker run -d --name $(NAME) $$($(DEPLOY_ARGS) $(CONFIG_YAML) --image $(IMAGE) --volume $(VOLUME) --network $(NETWORK) --certs $(CERTS_DIR))
+	@rm -f $(CURDIR)/.magpie-gw.env
 	@i=1; \
 	while [ $$i -le 30 ]; do \
 		docker exec $(NAME) curl -sf http://127.0.0.1:$(GW_PORT)/v1/models >/dev/null 2>&1 && break; \
@@ -89,6 +91,7 @@ up:
 	else \
 		echo "backend_api 未配全——裸网关启动（/v1/models 为空目录；测试用例②自配临时 provider）"; \
 	fi
+	@python3 $(SEED_KEYS) $(CONFIG_YAML) --name $(NAME)
 	@echo "magpie-gw 已部署（容器 $(NAME)；宿主映射见 docker port $(NAME)，默认零暴露经 gateway 反代）"
 
 down:
@@ -125,3 +128,4 @@ reload:
 	else \
 		echo "backend_api 未配全——reload 仅清除既有 provider（配置后重跑生效）"; \
 	fi
+	@python3 $(SEED_KEYS) $(CONFIG_YAML) --name $(NAME)
