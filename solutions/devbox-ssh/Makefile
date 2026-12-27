@@ -141,10 +141,12 @@ check:
 	if [ -z "$$PORTS" ]; then echo "  ok: 零暴露（ports 空，无宿主映射）"; else \
 		if command -v ss >/dev/null 2>&1; then \
 			conflict=0; \
+			held=$$(docker port "$$CONTAINER" 2>/dev/null | grep -oE ':[0-9]+$$' | tr -d ':' | sort -u || true); \
 			for pair in $$PORTS; do hp="$${pair%%:*}"; \
+				if echo "$$held" | grep -qx "$$hp"; then continue; fi; \
 				if ss -ltn 2>/dev/null | awk '{print $$4}' | grep -q ":$$hp$$"; then echo "  FAIL: 宿主端口 $$hp 已被占用"; conflict=1; fi; \
 			done; \
-			[ "$$conflict" = "0" ] && echo "  ok: 所选宿主端口空闲" || exit 1; \
+			[ "$$conflict" = "0" ] && echo "  ok: 所选宿主端口空闲（本容器已发布端口除外）" || exit 1; \
 		else echo "  skip: ss 不可用，跳过冲突检测"; fi; \
 	fi; \
 	echo "[check 6/6] 运行态体检（容器在跑时）"; \
