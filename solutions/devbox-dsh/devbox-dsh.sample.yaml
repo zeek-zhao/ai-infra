@@ -116,3 +116,32 @@ dsh:
   #   留空（推荐）→ dsh 启动自动生成，make up 末尾打印带 token 登录链接（一键进入）
   #   填写 → 暂不生效（make up 提示以启动生成为准；dsh 升级支持注入后接线——拍板项）
   token: ""
+  # 插件清单（需求方提供 2026-12-27；构建期逐个 `dsh plugin add` 最新兼容版烘焙进镜像
+  # ——/opt/dsh-appdata 首启播种进 DSH_HOME，随后随 HOME 卷持久；安装失败的逐个记录在
+  # 镜像 /opt/dsh-appdata/plugins-install-report.txt，不阻塞其余）。逐项用途可后补：
+  plugins:
+    - "@liustack/modlens"                       # （用途后补）
+    - "@liustack/modsearch"                     # （用途后补）
+    - "@michengai/dsh-agency-agents"            # （用途后补）
+    - "@michengai/dsh-automation"               # （用途后补）
+    - "@michengai/dsh-skills-manager"           # （用途后补）
+    - "@y1x1n/dsh-prompt-optimizer"             # （用途后补）
+    - "billion-context"                         # （用途后补）
+    - "ds-harness-remote"                       # （用途后补）
+    - "dsh-better-sidebar"                      # （用途后补）
+    - "dsh-cnb"                                 # CNB 账号/仓库/云环境工具组
+    - "dsh-config-sync-plugin"                  # （用途后补）
+    - "dsh-context"                             # （用途后补）
+    - "dsh-github-flow"                         # GitHub PR/Issue 协作流程
+    - "dsh-image-gen"                           # （用途后补）
+    - "dsh-mermaid"                             # （用途后补）
+    - "dsh-mnemon"                              # 记忆中心（runtime/project 记忆）
+    - "dsh-notify-me"                           # （用途后补）
+    - "dsh-remote"                              # （用途后补）
+    - "dsh-rtk-workbench"                       # （用途后补）
+    - "dsh-search-index"                        # （用途后补）
+    - "dsh-session-manager"                     # （用途后补）
+    - "dsh-subagent-workspace-ui"               # （用途后补）
+    - "dsh-tool-manager"                        # （用途后补）
+    - "dsh-voice-mode"                          # （用途后补）
+    - "dshmarket"                               # （用途后补；社区插件市场）
