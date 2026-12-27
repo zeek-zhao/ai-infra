@@ -31,3 +31,16 @@
   deploy -e → 容器 env → 各站进程消费
 - 验收：bats ⑨ 接线核验（env 键在场）；github 真实检索数据断言需 GITHUB_MCP_TOKEN
   （无 token=设备流引导——v2.4.2 实证，「公共只读检索」口径待需求方复核）
+
+## 2026-12-27（晚）收官四项（需求方拍板：分支清理/TLS 烘焙/日志脱敏/sample 调整+输出收敛+TESTING）
+
+- gerrit TLS 链镜像烘焙：docker/mcp-gw/gerrit-chain.pem（叶子+AIA 官方源 Sectigo R36
+  中间，叶子 2027-04-20 到期）COPY 入镜像 CA 库+update-ca-certificates——重建不丢，
+  替代运行时注入
+- deploy.py 拉起参数日志脱敏：-e 凭证（TOKEN/PASSWORD/SECRET 模式）值打码 ***
+- sample：ORG 实值化；data_dir 键移除（不做容器内数据保留特殊处理）；ports 默认注释态
+  1:1 预写（取消注释生效，默认零暴露）
+- 输出收敛+精简：DEPLOY_ROOT 缺省=solutions/mcp-gw/output/（report/certs/state/render/
+  config/日志统一落此，不入库）；make up 终端只留结果/入口/测试指引（全文日志
+  output/deploy.log）；完成后提示逐站测试指引
+- TESTING.md 新增：配置→部署→测试→凭证管理全流程手册（含逐站可复制冒烟命令+生效保证）

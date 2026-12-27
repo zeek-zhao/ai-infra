@@ -18,19 +18,17 @@
 
 # ── 镜像 ──
 # mcp-gw 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
-# 默认：ghcr.io/<ORG>/ai-infra/mcp-gw:stable；可取值：CI 构建的 stable / stable-<yyyymmdd> / digest
-image: ghcr.io/<ORG>/ai-infra/mcp-gw:stable
+# 默认：ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable（需求方 2026-12-27 拍板 ORG 实值化）
+image: ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable
 
 # ── 端口（两类）──
 # 容器内端口（supergateway sse 监听端口；映射脚本键 GW_HTTPS_PORT）
 # 默认：8888；可取值：1024-65535（宿主不直连——经 gateway /mcp 反代）
 container_port: 8888
-# 对外端口映射（宿主直连发布表；默认空=不发布——mcp-gw 经 gateway /mcp 反代访问）
-# 可取值：1:1 端口对端口列表（需求方 2026-12-27 拍板：一律 1:1，禁 127.0.0.1 回环前缀），
-# 如 ["8888:8888"]
-# 注：当前部署编排（deploy_suite_run）端口映射真源=config/ports.yaml（published=false），
-#     本键为语义声明，生效需部署编排扩展（见交付报告拍板项）
-ports: []
+# 对外端口映射（宿主直连发布表；默认注释态=零暴露——mcp-gw 经 gateway /mcp 反代访问）
+# 需求方拍板（2026-12-27）：一律 1:1 端口对端口（内外端口一致——局域网直接用），
+# 禁 127.0.0.1 回环前缀；取消下行注释即生效（生效需部署编排扩展，见交付报告拍板项）
+# ports: ["8888:8888"]
 
 # ── 用户归一（PUID/PGID：auto | 数值）──
 # 容器内全部进程的运行身份（entrypoint 启动时 usermod 归一 + gosu 降权——消固定
@@ -40,13 +38,8 @@ puid: auto
 pgid: auto
 
 # ── 数据卷挂载 ──
-# 宿主数据目录 → 容器 /data（entrypoint 启动时归一属主 PUID:PGID——挂载权限一致性口径）
-# 默认：./data（相对部署根 ~/ai-infra/mcp-gw/data）；可取值：宿主绝对路径
-# 保留理由（需求方 2026-12-26 拍板复核）：容器内安装的软件需持久化——无卷则容器
-# 重建后安装内容即失，/data 为持久化挂载点（默认挂载）
-# 注：bind 实际生效需部署编排泛化挂载支持（当前 deploy_suite_run 不带 -v——见交付
-# 报告拍板项）；容器内 /data 可写已由 entrypoint 保证
-data_dir: ./data
+# （需求方 2026-12-27 拍板：data_dir 键移除——不做容器内数据保留特殊处理；
+# 容器内 /data 目录仍由 entrypoint 归一属主供运行使用）
 
 # ── 网络 ──
 # 容器网络（与 gateway 同网=容器名解析互通；gateway 反代 /mcp/* 经此网络直达）
