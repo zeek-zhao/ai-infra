@@ -60,6 +60,13 @@ COPY docker/mcp-gw/caddy_2.11.9_linux_amd64.tar.gz /tmp/caddy.tgz
 RUN tar -xz -C /usr/local/bin -f /tmp/caddy.tgz caddy \
     && chmod 0755 /usr/local/bin/caddy
 
+# gerrit TLS 证书链镜像烘焙（需求方 2026-12-27 拍板 2 选项 a）：gerrit 服务端只发
+# 叶子证书，客户端需叶子+Sectigo R36 中间链方可校验（缺中间=curl exit 60 实测）——
+# 链文件=AIA 官方源文本件（叶子有效期至 2027-04-20，续期后同步更新该文件）；
+# 镜像固化替代运行时注入（容器重建不丢）
+COPY docker/mcp-gw/gerrit-chain.pem /usr/local/share/ca-certificates/gerrit-chain.crt
+RUN update-ca-certificates
+
 # 四站进程配置（在位断言；站点可用性随部署凭据启用）+ 运行时目录（entrypoint 归一属主：
 # /home/mcp=HOME、/data=数据卷挂载点——挂载权限一致性口径）
 RUN mkdir -p /etc/mcp-gw /home/mcp /data \
