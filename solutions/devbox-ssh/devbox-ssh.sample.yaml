@@ -16,8 +16,8 @@
 container_name: devbox-ssh
 
 # 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
-# 默认：ghcr.io/<ORG>/ai-infra/devbox-ssh:stable；升级=换 tag（stable / stable-<yyyymmdd>）
-image: ghcr.io/<ORG>/ai-infra/devbox-ssh:stable
+# 默认：ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable；升级=换 tag（stable / stable-<yyyymmdd>）
+image: ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
 
 # Docker 网络（容器间容器名互通通道；同网其他方案容器可直接 <container_name> 访问）
 # 默认：ai-infra-net；可取值：已存在或将自动创建的 bridge 网络名
@@ -76,4 +76,4 @@ volumes:
 # 形态二=多目录（列表，symlink 农场）：第 1 项=scope 根，其余以符号链接并入根内
 #   filebrowser_root: [home, work]   # 根=home，home 内出现 work→/work 链接
 # 注：filebrowser 原生 -r 单根限制——多目录经 symlink 农场实现（选型记录见交付报告）
-filebrowser_root: home
+filebrowser_root: /work

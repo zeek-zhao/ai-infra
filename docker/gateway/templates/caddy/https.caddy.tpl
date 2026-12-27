@@ -19,9 +19,6 @@ https://home.{{SITE_DOMAIN}}:{{GW_HTTPS_PORT}} {
 	handle /files/* {
 		reverse_proxy devbox-ssh:8081
 	}
-	handle /files-sys/* {
-		reverse_proxy devbox-ssh:8082
-	}
 	handle /selfcheck/* {
 		reverse_proxy 127.0.0.1:9998
 	}
