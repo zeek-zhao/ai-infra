@@ -42,7 +42,7 @@
 6. **需求先行**：`git tag req-frozen/*` 打上之前不启动实现开发。
 7. **配置唯一源 + 随机生成**：每方案一个配置事实源；可随机凭据部署时自动生成落 0600；部署态配置不入库。
 8. **平台变量不写死**：镜像地址一律用 GitHub Actions 变量拼装（`github.repository_owner` / `github.repository` 转小写），不把组织名写死进代码。
-9. **tag 纪律**：只允许 `stable` 与 `stable-<yyyymmdd>`；先测后推、红不入库；缓存走 `<artifact>-cache:buildkit` 独立引用。**mirror 豁免：stub Dockerfile + crane copy 类镜像同步体系按需求 v2.0.0 白名单放行（只放仓不使用侧，D31）。**
+9. **tag 纪律**：只允许 `stable` 与 `stable-<yyyymmdd>`；先测后推、红不入库；缓存走 `<artifact>-cache:buildkit` 独立引用。**mirror 豁免：stub Dockerfile + crane copy 类镜像同步体系按需求 v2.0.0 白名单放行（只放仓不使用侧，D31）。** **devbox-dsh 特例（需求方 2026-12-27 批准）：tag 仅 `stable` + `stable-dsh-<dsh版本>` 两 tag，无 `stable-<yyyymmdd>` 日期 tag——版本/配置不变不重建，重建由 Dockerfile/配置/dsh 版本变动驱动（skip-check hash；版本权威源=Dockerfile ARG DSH_VERSION）。**
 10. **需求与验收基准不可被实现方改写**：`docs/global/**`、`docs/local/**`、`contracts/**`、`AGENTS.md` 只能经需求方确认的需求 PR 变更。
 11. **先读需求再动手**：接手任何范围先按 `docs/global/06-镜像体系交接.md` §2 读档顺序读完需求与 nodes/ 清单，有疑问回需求方确认。
 12. **部署期文件与构建期文件分离**：部署期文件留 `solutions/<方案ID>/deploy/`；构建期文件只进 `docker/<节点名>/`（D24）。

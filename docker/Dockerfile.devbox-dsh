@@ -1,38 +1,59 @@
-# docker/Dockerfile.devbox-dsh —— DSH 差量层（D19：FROM devbox-ssh；D27：无 VPN 端口）
-# builder：node:24-slim 解析 @deepseek-ai/dsh + playwright chromium 烘焙
-# 如实注记：@deepseek-ai/dsh 为 npm 探测安装（包不可得时落骨架占位——DSH 差量细节留方案里程碑）
-# BUILD_BASE_REF：CI 传上游 registry digest ref（全局 ARG，作用于 final FROM）
+# docker/Dockerfile.devbox-dsh —— DSH 应用差量层（D19：FROM devbox-ssh 精简版；D27：无 VPN 端口）
+# devbox-dsh = devbox-ssh 全量继承 + DSH 组件：@deepseek-ai/dsh node 全局安装 + pnpm
+# 插件管理链 + supervisord 第四服务 dsh-web（8080，默认零暴露）。方案实况
+# （Makefile/sample/bats）见 solutions/devbox-dsh/。
+# 版本口径：npm registry 最新稳定版（dist-tag latest，2026-12-27 实测=0.3.0-rc.5；
+# 宿主桌面端对齐版=0.3.0-rc.4，升 ARG 一行走 CI 重建）。
+# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
 ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
 
-FROM node:24-slim AS dsh-builder
-
-RUN rm -rf /build/node_modules /build/package-lock.json \
-    && mkdir -p /opt/dsh /build/node_modules/@deepseek-ai \
-    && export PLAYWRIGHT_BROWSERS_PATH=/opt/dsh/ms-playwright \
-    && npm exec --yes --package playwright@1.49.0 -- playwright install --with-deps chromium
-
-RUN mkdir -p /opt/dsh/node_modules /opt/dsh/ms-playwright \
-    && { npm view @deepseek-ai/dsh version >/dev/null 2>&1 \
-         && npm install @deepseek-ai/dsh --no-audit --no-fund \
-         && cp -R node_modules/@deepseek-ai /opt/dsh/node_modules/ \
-         || echo "npm: @deepseek-ai/dsh 不可得（骨架占位）"; }
-
-# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
 FROM ${BUILD_BASE_REF}
 
-# DSH 差量（npm 运行时继承 devbox-ssh node ✓；chromium 烘焙在 /opt/dsh/ms-playwright）
-COPY --from=dsh-builder /opt/dsh /opt/dsh
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/dsh/ms-playwright
+# DSH CLI + pnpm 版本（ARG 定版可复现；基底 node 层 v24.11.0 + npm 11.6.1 容器内实测）
+ARG DSH_VERSION=0.3.0-rc.5
+ARG PNPM_VERSION=12.31.0
 
-# settings.yaml / entrypoint.d / versions.json 骨架（方案里程碑细化）
-COPY docker/devbox-dsh/ /opt/dsh/etc/
-RUN printf 'dsh: skeleton\n' > /opt/dsh/versions.json
+# DSH 运行时全局安装 + pnpm（dsh plugin 按 pnpm 转发实现插件装/更——缺 pnpm 实测
+# spawn ENOENT 插件链全断，故与 dsh 同一 RUN 装定）
+# 如实注记（engines）：@deepseek-ai/dsh@0.3.0-rc.5 声明 node ^24.22.3 || >=26.13.1，
+# 基底 node v24.11.0 低于声明——npm 默认 engine-strict=false 安装不阻断（实测），
+# CLI 与 web 服务运行实测正常（probe 2026-12-27）；基底 node 升版后本层零改动消除注记。
+RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@${PNPM_VERSION}" \
+    && dsh --version \
+    && pnpm --version
 
+# DSH Web 启动包装（supervisord [program:dsh] 调用；运行态解析容器主接口 IP 传 --host）
+COPY docker/devbox-dsh/devbox-dsh-web.sh /usr/local/bin/devbox-dsh-web.sh
+# 四服务编排 conf（sshd/ttyd/filebrowser 继承 + dsh 第四程序；与 CMD/make up 的
+# -c /etc/supervisor/conf.d/devbox-dsh.conf 路径严格对齐——需求方崩溃循环根因修复：
+# 旧脚手架期 CI 构建的镜像缺本 COPY，make up 显式注入 conf 路径即「could not find
+# config file」崩溃循环）
+COPY docker/devbox-dsh/devbox-dsh-supervisor.conf /etc/supervisor/conf.d/devbox-dsh.conf
+# 基底旧 conf 清除（防双 conf 混淆——CMD 仅指向 devbox-dsh.conf）：ghcr 新版基底实测携
+# /etc/supervisor/conf.d/devbox-ssh.conf（硬编码 dev/1000、无 dsh 程序），本地旧基底为
+# devbox.conf——两名一并 rm -f（幂等，不存在的名字无害）
+RUN rm -f /etc/supervisor/conf.d/devbox-ssh.conf /etc/supervisor/conf.d/devbox.conf
+RUN chmod 0755 /usr/local/bin/devbox-dsh-web.sh \
+    && sh -n /usr/local/bin/devbox-dsh-web.sh
+
+# DSH Web 面板（config/ports.yaml dsh-web=8080；默认零暴露——ports 映射/经 gateway 反代）
+# ENV 兜底：make up 未注入时 supervisord conf %(ENV_*)s 展开仍有值
+ENV DSH_WEB_PORT=8080
+ENV DSH_PROFILE=web
 EXPOSE 8080
 
-# 冒烟自检（dsh 差量在位；chromium headless 执行冒烟降级为产物在位——执行闭环留方案里程碑）
-RUN test -d /opt/dsh/node_modules \
-    && CHROMIUM=$(find /opt/dsh/ms-playwright -name chrome -o -name headless_shell 2>/dev/null | head -1) \
-    && { [ -n "$CHROMIUM" ] && "$CHROMIUM" --headless --no-sandbox --disable-gpu --dump-dom about:blank >/dev/null 2>&1 \
-         || echo "WARN: chromium 执行冒烟未闭环（产物在位检查通过）"; } \
+# 冒烟自检（DSH 全局在位+版本输出 + pnpm 在位 + 四程序 conf 齐 + 旧 conf 已清除 +
+# 包装脚本可执行；npm root -g 目录断言替代管道 grep——hadolint DL4006 规避）
+RUN test -d "$(npm root -g)/@deepseek-ai/dsh" \
+    && dsh --version \
+    && pnpm --version >/dev/null \
+    && test -f /etc/supervisor/conf.d/devbox-dsh.conf \
+    && [ "$(grep -c '^\[program:' /etc/supervisor/conf.d/devbox-dsh.conf)" = "4" ] \
+    && grep -q '^\[program:dsh\]' /etc/supervisor/conf.d/devbox-dsh.conf \
+    && [ ! -e /etc/supervisor/conf.d/devbox-ssh.conf ] \
+    && [ ! -e /etc/supervisor/conf.d/devbox.conf ] \
     && echo devbox-dsh-smoke-ok
+
+# CMD：继承 devbox-ssh 形态——entrypoint（PUID/PGID/dev_user 归一→模板首启→执行分流）
+# → supervisord 四服务（make up 同款显式 --entrypoint 调用，见 solutions/devbox-dsh/Makefile）
+CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/conf.d/devbox-dsh.conf"]
