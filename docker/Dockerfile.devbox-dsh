@@ -26,7 +26,12 @@ RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@
 # dsh/pnpm 符号链接至 /usr/local/bin（需求方问题①修复：node 层 bin 仅在镜像 ENV PATH，
 # su -/部分登录 shell 重置 PATH 后不可达——/usr/local/bin 全形态在位）
 
-# 插件清单构建期烘焙（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml dsh.plugins）：
+# 插件清单构建期烘焙（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml dsh.plugins）。
+# pnpm store 同源固化（2026-12-27 机制定案）：构建期预建 profile 骨架并声明 workspace
+# storeDir=/home/dev/.local/share/pnpm/store（=运行期 dev HOME 默认推导字符串）——dsh
+# 插件内部 pnpm 认 workspace storeDir（取证：add/update 均记录同 STRING；dev 侧解析
+# 同 STRING）→ 构建记录=运行解析完全一致；运行期 store 落 HOME 卷（dev 可写）；
+# node_modules 硬链数据随 node_modules 存活，与 store 隐显无关。dev_user 改名需同步。
 # 逐个 for 循环独立安装（需求方问题③）；单插件安装函数三级接线=直接 add → 版本门
 # allow-version 重试 → pnpm 构建脚本审批 approve-builds --all 后重试（pnpm v10+
 # ERR_PNPM_IGNORED_BUILDS 根因，2026-12-27 实测）；两轮 pass+死依赖清理+pnpm install
@@ -35,10 +40,13 @@ COPY solutions/devbox-dsh/devbox-dsh.sample.yaml /tmp/dsh-sample.yaml
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # hadolint ignore=SC2086
 RUN set -eu; \
-    export DSH_HOME=/opt/dsh-appdata HOME=/root; \
+    export DSH_HOME=/opt/dsh-appdata HOME=/home/dev; \
+    PROF=/opt/dsh-appdata/profiles/web; \
+    mkdir -p "$PROF"; \
+    printf 'packages:\n  - .\nstoreDir: %s\n' "'/home/dev/.local/share/pnpm/store'" > "$PROF/pnpm-workspace.yaml"; \
+    printf '{}\n' > "$PROF/package.json"; \
     PLUGINS="$(python3 -c "import re; t=open('/tmp/dsh-sample.yaml',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print(' '.join(re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M)))")"; \
     echo "devbox-dsh 插件清单: $(echo "$PLUGINS" | wc -w) 项"; \
-    PROF=/opt/dsh-appdata/profiles/web; \
     add_plugin() { \
       p="$1"; \
       if out=$(dsh plugin --profile web add "$p" 2>&1); then return 0; fi; \
@@ -69,6 +77,9 @@ RUN set -eu; \
     FAIL=$(echo $PASS2FAIL | wc -w); \
     printf 'installed=%d failed=%d total=%d\nok_list:%s\nfail_list:%s\n' "$OK" "$FAIL" "$(echo "$PLUGINS" | wc -w)" "$OKLIST" "$PASS2FAIL" > /opt/dsh-appdata/plugins-install-report.txt; \
     printf '%b\n' "$CAUSES" >> /opt/dsh-appdata/plugins-install-report.txt; \
+    grep -q "^storeDir:" "$PROF/pnpm-workspace.yaml" 2>/dev/null || printf "storeDir: '/home/dev/.local/share/pnpm/store'\n" >> "$PROF/pnpm-workspace.yaml"; \
+    echo "构建期 pnpm store: $(pnpm store path)"; \
+    pnpm store path | grep -q '^/home/dev/.local/share/pnpm/store'; \
     chmod -R a+rX /opt/dsh-appdata; \
     echo "devbox-dsh 插件烘焙: installed=$OK failed=$FAIL（逐项报告见 plugins-install-report.txt）"
 SHELL ["/bin/sh", "-c"]
