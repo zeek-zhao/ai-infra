@@ -94,8 +94,18 @@ jobs:
           PKG: ai-infra/${{ matrix.name }}   # 与 calc 步一致（脚本内拼 OWNER，勿重复）
         run: |
           OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          ok=0; skipped=0; failed=0
           while read -r tag; do
             [ -n "$tag" ] || continue
-            echo "prune: ghcr.io/$OWNER/$PKG::$tag"
-            crane delete "ghcr.io/$OWNER/$PKG:$tag"
+            if err=$(crane delete "ghcr.io/$OWNER/$PKG:$tag" 2>&1); then
+              ok=$((ok + 1)); echo "prune deleted: $tag"
+            elif echo "$err" | grep -qi 'unsupported'; then
+              # b 方案（需求方拍板）：UNUPPORTED=tag 指向被 stable 滚动引用的共享 manifest，
+              # ghcr 不支持按 tag 删——语义正确记 skip 不记 failure
+              skipped=$((skipped + 1)); echo "prune skip(stable 引用不可删): $tag"
+            else
+              failed=$((failed + 1)); echo "prune FAIL: $tag :: $err"
+            fi
           done < /tmp/delete.txt
+          echo "[prune] deleted=$ok skipped=$skipped failed=$failed（skip=UNUPPORTED 预期语义）"
+          [ "$failed" = "0" ]
