@@ -19,32 +19,59 @@ ARG PNPM_VERSION=12.31.0
 # 基底 node v24.11.0 低于声明——npm 默认 engine-strict=false 安装不阻断（实测），
 # CLI 与 web 服务运行实测正常（probe 2026-12-27）；基底 node 升版后本层零改动消除注记。
 RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@${PNPM_VERSION}" \
-    && dsh --version \
+    && ln -sf "$(command -v dsh)" /usr/local/bin/dsh \
+    && ln -sf "$(command -v pnpm)" /usr/local/bin/pnpm \
+    && /usr/local/bin/dsh --version \
     && pnpm --version
+# dsh/pnpm 符号链接至 /usr/local/bin（需求方问题①修复：node 层 bin 仅在镜像 ENV PATH，
+# su -/部分登录 shell 重置 PATH 后不可达——/usr/local/bin 全形态在位）
 
-# 插件清单构建期烘焙（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml dsh.plugins；逐个
-# dsh plugin add 最新兼容版——版本门拒装按 dsh 引导 allow-version 重试一次；失败逐个记录
-# /opt/dsh-appdata/plugins-install-report.txt 不阻塞其余；失败项自 manifest 死依赖清理+
-# pnpm install 收敛——2026-12-27 探针实测 19 ok / 6 fail（6 包名 npm registry 不在位））
+# 插件清单构建期烘焙（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml dsh.plugins）：
+# 逐个 for 循环独立安装（需求方问题③）；单插件安装函数三级接线=直接 add → 版本门
+# allow-version 重试 → pnpm 构建脚本审批 approve-builds --all 后重试（pnpm v10+
+# ERR_PNPM_IGNORED_BUILDS 根因，2026-12-27 实测）；两轮 pass+死依赖清理+pnpm install
+# 收敛；报告逐项 OK/FAILED+原因（失败不阻塞不自动重试之外不再尝试——需求方手动装）
 COPY solutions/devbox-dsh/devbox-dsh.sample.yaml /tmp/dsh-sample.yaml
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+# hadolint ignore=SC2086
 RUN set -eu; \
     export DSH_HOME=/opt/dsh-appdata HOME=/root; \
     PLUGINS="$(python3 -c "import re; t=open('/tmp/dsh-sample.yaml',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print(' '.join(re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M)))")"; \
-    echo "devbox-dsh 插件清单: $(echo $PLUGINS | wc -w) 项"; \
-    OK=0; GATED=0; FAIL=0; FAILLIST=""; OKLIST=""; \
-    for p in $PLUGINS; do \
-      if out=$(dsh plugin --profile web add "$p" 2>&1); then OK=$((OK+1)); OKLIST="$OKLIST $p"; echo "plugin ok: $p"; \
-      elif echo "$out" | grep -qi allow-version; then \
+    echo "devbox-dsh 插件清单: $(echo "$PLUGINS" | wc -w) 项"; \
+    PROF=/opt/dsh-appdata/profiles/web; \
+    add_plugin() { \
+      p="$1"; \
+      if out=$(dsh plugin --profile web add "$p" 2>&1); then return 0; fi; \
+      if echo "$out" | grep -qi 'allow-version'; then \
         pv=$(echo "$out" | grep -oE 'allow-version [^ ]+ ' | head -1 | awk '{print $2}'); \
         dsh plugin --profile web allow-version "$pv" --dsh-version "$(dsh --version)" --accept-risk >/dev/null 2>&1 || true; \
-        if dsh plugin --profile web add "$p" >/dev/null 2>&1; then GATED=$((GATED+1)); OKLIST="$OKLIST $p"; echo "plugin ok(gated): $p"; else FAIL=$((FAIL+1)); FAILLIST="$FAILLIST $p"; echo "plugin fail(gated): $p"; fi; \
-      else FAIL=$((FAIL+1)); FAILLIST="$FAILLIST $p"; echo "plugin fail: $p"; fi; \
+        dsh plugin --profile web add "$p" >/dev/null 2>&1 && return 0; \
+      fi; \
+      if [ -d "$PROF" ]; then pnpm --dir "$PROF" approve-builds --all >/dev/null 2>&1 || true; fi; \
+      dsh plugin --profile web add "$p" >/dev/null 2>&1 && return 0; \
+      echo "$out" | tail -1 | head -c 160 > /tmp/last-cause.txt; \
+      return 1; \
+    }; \
+    clean_deps() { \
+      python3 -c "import json,sys; pf='/opt/dsh-appdata/profiles/web/package.json'; d=json.load(open(pf)); [d['dependencies'].pop(k,None) for k in sys.argv[1].split()]; json.dump(d,open(pf,'w'),indent=2)" "$1"; \
+      pnpm --dir "$PROF" install --no-frozen-lockfile >/dev/null 2>&1 || true; \
+    }; \
+    OK=0; OKLIST=""; PASS1FAIL=""; CAUSES=""; \
+    for p in $PLUGINS; do \
+      if add_plugin "$p"; then OK=$((OK+1)); OKLIST="$OKLIST $p"; echo "plugin OK: $p"; \
+      else PASS1FAIL="$PASS1FAIL $p"; C=$(cat /tmp/last-cause.txt 2>/dev/null || echo '-'); CAUSES="$CAUSES\nFAILED: $p (pass1) cause: $C"; echo "plugin FAIL(pass1): $p"; clean_deps "$p"; fi; \
     done; \
-    python3 -c "import json; pf='/opt/dsh-appdata/profiles/web/package.json'; d=json.load(open(pf)); [d['dependencies'].pop(k,None) for k in '''$FAILLIST'''.split()]; json.dump(d,open(pf,'w'),indent=2)"; \
-    cd /opt/dsh-appdata/profiles/web && pnpm install --no-frozen-lockfile >/dev/null 2>&1; \
-    printf 'installed=%d failed=%d\nok_list:%s\nfail_list:%s\n' "$(echo $OK $GATED | wc -w)" "$FAIL" "$OKLIST" "$FAILLIST" > /opt/dsh-appdata/plugins-install-report.txt; \
+    PASS2FAIL=""; \
+    for p in $PASS1FAIL; do \
+      if add_plugin "$p"; then OK=$((OK+1)); OKLIST="$OKLIST $p"; echo "plugin OK(pass2): $p"; \
+      else PASS2FAIL="$PASS2FAIL $p"; C=$(cat /tmp/last-cause.txt 2>/dev/null || echo '-'); CAUSES="$CAUSES\nFAILED: $p (pass2) cause: $C"; echo "plugin FAIL(pass2): $p——需求方手动装"; clean_deps "$p"; fi; \
+    done; \
+    FAIL=$(echo $PASS2FAIL | wc -w); \
+    printf 'installed=%d failed=%d total=%d\nok_list:%s\nfail_list:%s\n' "$OK" "$FAIL" "$(echo "$PLUGINS" | wc -w)" "$OKLIST" "$PASS2FAIL" > /opt/dsh-appdata/plugins-install-report.txt; \
+    printf '%b\n' "$CAUSES" >> /opt/dsh-appdata/plugins-install-report.txt; \
     chmod -R a+rX /opt/dsh-appdata; \
-    echo "devbox-dsh 插件烘焙: ok=$((OK+GATED)) gated=$GATED fail=$FAIL"
+    echo "devbox-dsh 插件烘焙: installed=$OK failed=$FAIL（逐项报告见 plugins-install-report.txt）"
+SHELL ["/bin/sh", "-c"]
 
 # DSH Web 启动包装（supervisord [program:dsh] 调用；运行态解析容器主接口 IP 传 --host；
 # 首启自 /opt/dsh-appdata 播种插件 profile——见包装脚本内播种段）
