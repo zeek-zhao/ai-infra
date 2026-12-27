@@ -24,14 +24,27 @@ BACKEND_GET = python3 -c 'import yaml,sys;d=yaml.safe_load(open(sys.argv[1]));b=
 .PHONY: help config up down logs certs check reload
 
 help:
-	@echo "magpie-gw 七目标（官方镜像直跑）:"
-	@echo "  make config - 生成 magpie-gw.yaml 初稿（=样例副本；gitignore 不入库）"
-	@echo "  make up     - 部署启动（读 magpie-gw.yaml；backend_api 全填时自动注册 provider，key 走 stdin）"
-	@echo "  make down   - 停止并移除容器（卷 $(VOLUME) 与网络 $(NETWORK) 保留）"
-	@echo "  make logs   - 容器日志"
-	@echo "  make certs  - 生成自签证书（tls.enabled=true 时由 up 自动挂载）"
-	@echo "  make check  - 预检（配置结构/镜像可达/网关就绪）"
-	@echo "  make reload - 重注册 backend_api provider（不重建容器；端口/镜像变更须 make up）"
+	@echo "magpie-gw —— 官方镜像直跑方案（ghcr.io/yetone/magpie:latest，跟随官方最新稳定版；不自建）"
+	@echo ""
+	@echo "快速开始: make config → 编辑 magpie-gw.yaml 填 backend_api → make up → make check"
+	@echo ""
+	@echo "make config   生成部署态配置初稿（=样例副本 magpie-gw.yaml，0600，gitignore 不入库）"
+	@echo "              用法: make config ｜ 幂等：已存在不覆盖，重复执行安全"
+	@echo "make up       部署/重建容器（读 magpie-gw.yaml 唯一源；backend_api 全填时自动注册 provider，key 走 stdin 零回显）"
+	@echo "              用法: make up ｜ 幂等：先移除旧容器再建（数据卷保留）；provider 播种先 rm 再 add"
+	@echo "              典型输出: 「magpie-gw 已部署（容器 magpie-gw；宿主映射见 docker port magpie-gw…）」"
+	@echo "make down     停止并移除容器（数据卷 $(VOLUME) 与网络 $(NETWORK) 保留——数据不丢，重建=再次 make up）"
+	@echo "              用法: make down"
+	@echo "make logs     跟随容器日志（Ctrl-C 退出，不影响容器运行）"
+	@echo "              用法: make logs"
+	@echo "make certs    生成自签证书到 certs/（仅 tls.enabled: true 时需要；make up 会自动挂载）"
+	@echo "              用法: make certs ｜ 典型输出: 「证书就绪: …/certs/magpie-gw.{crt,key}…」"
+	@echo "make check    只读预检：配置结构 / 镜像可达 / 网关就绪（不改任何状态）"
+	@echo "              用法: make check ｜ 典型输出: 「预检通过: …（ports=N 映射, backend_api=…）」+「网关就绪」"
+	@echo "make reload   热更新 backend_api provider（改配置后不重建容器；端口/镜像/TLS 变更须 make up 重建）"
+	@echo "              用法: make reload ｜ 典型输出: 「reload 完成: provider ai-infra-backend 已重注册…」"
+	@echo ""
+	@echo "测试: bats tests/magpie-gw.bats 六用例（先 make up；说明见 README.md）"
 
 config:
 	@if [ -f "$(CONFIG_YAML)" ]; then \

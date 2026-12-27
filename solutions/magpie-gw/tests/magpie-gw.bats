@@ -19,8 +19,24 @@ PROBE_NAME="magpie-gw-portprobe"
 GW_PORT="3425"
 EXPECTED_VERSION="${MAGPIE_EXPECTED_VERSION:-}"
 
+provider_listed() {  # $1=provider 名 → 在册返回 0（magpie CLI 操作会间歇性静默失败，须验证）
+    docker exec "$NAME" magpie providers 2>/dev/null | grep -q "$1"
+}
+
 # 用例② 临时 provider 注册/注销（key 经 stdin；argv 容器侧只见 -）
-# 返回非零=注册被拒（如同 key 已由配置态 provider 注册——网关已路由该后端，可直呼复验）
+# 全程「操作→验证→重试」：rm/add/key 任一步未确认生效即报非零（防无 key 半残副本劫持路由）
+remove_test_provider() {
+    local i=0
+    while provider_listed "$TEST_PROVIDER" && [ "$i" -lt 3 ]; do
+        docker exec "$NAME" magpie provider rm "$TEST_PROVIDER" >/dev/null 2>&1 || true
+        sleep 1; i=$(( i + 1 ))
+    done
+    if provider_listed "$TEST_PROVIDER"; then
+        echo "# 用例②警告: 临时 provider 清理未确认（${TEST_PROVIDER} 仍在册）" >&2
+        return 1
+    fi
+}
+
 register_test_provider() {
     local endpoint="${MAGPIE_TEST_ENDPOINT:-https://note3-prev-api.askdiandian.com/v1}"
     endpoint="${endpoint%/chat/completions}"
@@ -28,6 +44,7 @@ register_test_provider() {
     printf '%s' "$MAGPIE_TEST_API_KEY" | docker exec -i -e MG_URL="$endpoint" -e MG_MODEL="$model" "$NAME" \
         sh -c 'exec magpie provider add '"$TEST_PROVIDER"' url="$MG_URL" key=- models="$MG_MODEL"' >/dev/null || return 1
     printf '%s' "$MAGPIE_TEST_API_KEY" | docker exec -i "$NAME" magpie provider key '"$TEST_PROVIDER"' - >/dev/null || return 1
+    provider_listed "$TEST_PROVIDER" || return 1
 }
 remove_test_provider() {
     docker exec "$NAME" magpie provider rm "$TEST_PROVIDER" >/dev/null 2>&1 || true
