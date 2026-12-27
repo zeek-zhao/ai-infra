@@ -54,16 +54,33 @@ fi
 #    127.0.0.1:3000；经 caddy home.<域名> 反代——homepage 链路打通本步）
 #    GATEWAY_HOMEPAGE=false 显式关闭；产物缺失仅告警不阻断（caddy/自检仍可用）
 HOMEPAGE_DIR=/opt/homepage
+GW_SITE="${SITE_DOMAIN:-gateway.lan}"
+GW_HP="${GW_HTTPS_PORT:-8000}"
+export HOMEPAGE_ALLOWED_HOSTS="home.${GW_SITE}:${GW_HP},home.${GW_SITE},localhost:${GW_HP},localhost,127.0.0.1:${GW_HP},127.0.0.1"
 if [ "${GATEWAY_HOMEPAGE:-${HOMEPAGE_ENABLED_DEFAULT:-true}}" != "false" ] \
    && [ -f "$HOMEPAGE_DIR/server.js" ]; then
   echo "gateway-entrypoint: 启动 homepage（容器内 3000；caddy home.<域名> 反代）"
-  GW_SITE="${SITE_DOMAIN:-gateway.lan}"
-  GW_HP="${GW_HTTPS_PORT:-8000}"
   PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production \
-    HOMEPAGE_ALLOWED_HOSTS="home.${GW_SITE}:${GW_HP},home.${GW_SITE},localhost:${GW_HP},localhost,127.0.0.1:${GW_HP},127.0.0.1" \
     node "$HOMEPAGE_DIR/server.js" > /var/log/homepage.log 2>&1 &
 else
   echo "gateway-entrypoint: homepage 关闭（GATEWAY_HOMEPAGE=false 或产物缺失）"
+fi
+
+# 3.5) mDNS 广播器（gateway.local → 容器 IP；宿主零配置——nsswitch mdns4_minimal
+#      + avahi 在位即解析。GATEWAY_MDNS=false 关闭；zeroconf 缺失仅提示不阻断
+#      ——镜像 pip 层待 CI 重建生效）
+if [ "${GATEWAY_MDNS:-true}" != "false" ]; then
+  if python3 -c 'import zeroconf' >/dev/null 2>&1; then
+    echo "gateway-entrypoint: 启动 mdns-announce（gateway.local → 容器 IP）"
+    ( while true; do
+        if ! pgrep -f 'mdns-announc[e].py' >/dev/null 2>&1; then
+          python3 /opt/ai-infra/mdns-announce.py >> /var/log/mdns-announce.log 2>&1 &
+        fi
+        sleep 10
+      done ) &
+  else
+    echo "gateway-entrypoint: zeroconf 不可得——mDNS 广播跳过（镜像 pip 层待 CI）"
+  fi
 fi
 
 # 4) selfcheck-daemon + route-sync 后台（统一质检中心 R-A；服务路由动态发现 v2）
@@ -72,7 +89,15 @@ SELFCHECK_PID=$!
 python3 /opt/ai-infra/route-sync.py &
 ROUTE_SYNC_PID=$!
 
-# 5) caddy 前台（PID 1 语义：常驻）
+# 5) supervisor 归一编排优先（镜像 CI 层含 supervisor 后生效——五程序：
+#    caddy/homepage/selfcheck/route-sync/mdns-announce，mdns 失败自动重启）；
+#    现役镜像（只拉不编）回退 bash 兜底链（上方已起各进程 + exec caddy 前台）
+if command -v supervisord >/dev/null 2>&1 && [ -f /opt/ai-infra/supervisord-gw.conf ]; then
+  echo "gateway-entrypoint: supervisor 编排（五程序归一）"
+  exec supervisord -c /opt/ai-infra/supervisord-gw.conf
+fi
+
+# 6) caddy 前台（PID 1 语义：常驻）
 export GW_HTTPS_PORT="${GW_HTTPS_PORT:-8000}"
 echo "gateway-entrypoint: 启动 caddy（$CADDYFILE，HTTPS:$GW_HTTPS_PORT）"
 exec caddy run --config "$CADDYFILE" --adapter caddyfile

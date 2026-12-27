@@ -22,9 +22,13 @@ LABEL org.opencontainers.image.title="ai-infra gateway" \
       ai-infra.solution=gateway
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends curl unzip xz-utils ca-certificates python3 \
+    && apt-get install -y --no-install-recommends curl unzip xz-utils ca-certificates python3 python3-pip supervisor \
     && rm -rf /var/lib/apt/lists/* \
     && mkdir -p /usr/share/man/man1
+
+# mDNS 广播层（zeroconf——mdns-announce.py 依赖；probe 版本 0.154.1
+# requires-python >=3.11 实测登记 2026-12-27；宿主零配置解析依赖镜像内广播器常驻）
+RUN pip3 install --no-cache-dir --break-system-packages 'zeroconf==0.154.1'
 
 ARG CADDY_VERSION=v2.11.9
 ARG TAILSCALE_VERSION=v1.106.6
@@ -99,8 +103,11 @@ COPY --from=homepage-builder /build/public /opt/homepage/public
 # 统一质检中心（R-A）与 certgen（R-C）与入口（批 1 缺陷修复：秒退）入库脚本
 COPY docker/gateway/selfcheck-daemon.py /opt/ai-infra/selfcheck-daemon.py
 COPY docker/gateway/route-sync.py /opt/ai-infra/route-sync.py
+COPY docker/gateway/mdns-announce.py /opt/ai-infra/mdns-announce.py
+COPY docker/gateway/supervisord-gw.conf /opt/ai-infra/supervisord-gw.conf
 COPY docker/gateway/gateway-entrypoint.sh /opt/ai-infra/gateway-entrypoint.sh
-RUN chmod 0755 /opt/ai-infra/selfcheck-daemon.py /opt/ai-infra/route-sync.py /opt/ai-infra/gateway-entrypoint.sh \
+RUN chmod 0755 /opt/ai-infra/selfcheck-daemon.py /opt/ai-infra/route-sync.py \
+    /opt/ai-infra/mdns-announce.py /opt/ai-infra/gateway-entrypoint.sh \
     && mkdir -p /etc/gateway/certs /etc/caddy/dynamic
 
 # homepage 统一质检卡片（指向 /selfcheck 报告页——点击=触发+看报告）

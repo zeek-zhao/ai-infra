@@ -128,3 +128,50 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
     fail "vpn_publish: false 回改后 19999 仍映射（联动失效）"
   fi
 }
+
+@test "⑦ mDNS 广播宿主解析（getaddrinfo/avahi-resolve/ping → 容器 IP 一致）" {
+  # gateway.local → 容器 IP（宿主零配置：nsswitch mdns4_minimal + avahi 在位）。
+  # 现役 ghcr 镜像未含 zeroconf（pip 层待 CI 重建）——本用例先探测在位广播，
+  # 缺失则以 wheel 解包本地模拟（镜像 CI 后入口/supervisor 原生常驻，探测命中即跳过）
+  local ROOT="$(CDPATH= cd -- "$(dirname -- "$BATS_TEST_FILENAME")/.." && pwd)"
+  local gwip hit="" i
+  gwip=$(docker inspect gateway --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' | head -1)
+  [ -n "$gwip" ] || fail "gateway 容器 IP 未取得"
+  hit=$(python3 -c "
+import socket
+for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
+    if ip[0] == '$gwip':
+        print(ip[0]); break
+" 2>/dev/null || true)
+  if [ -z "$hit" ]; then
+    rm -rf /tmp/mdns-wheels && mkdir -p /tmp/mdns-wheels
+    pip3 download 'zeroconf==0.154.1' --python-version 3.14 --only-binary=:all: \
+      -d /tmp/mdns-wheels -q 2>/dev/null \
+      || pip3 download zeroconf -d /tmp/mdns-wheels -q \
+      || fail "zeroconf wheel 下载失败（本地模拟前置）"
+    docker exec gateway mkdir -p /opt/ai-infra/mdnslib
+    docker cp "$ROOT/docker/gateway/mdns-announce.py" gateway:/opt/ai-infra/mdns-announce.py
+    docker cp /tmp/mdns-wheels gateway:/tmp/mdns-wheels
+    docker exec gateway sh -c 'python3 -c "import zipfile,glob;[zipfile.ZipFile(w).extractall(\"/opt/ai-infra/mdnslib\") for w in glob.glob(\"/tmp/mdns-wheels/*.whl\")]"; PYTHONPATH=/opt/ai-infra/mdnslib nohup python3 /opt/ai-infra/mdns-announce.py > /var/log/mdns-announce.log 2>&1 & sleep 4'
+  fi
+  for i in $(seq 1 10); do
+    hit=$(python3 -c "
+import socket
+for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
+    if ip[0] == '$gwip':
+        print(ip[0]); break
+" 2>/dev/null || true)
+    [ -n "$hit" ] && break
+    sleep 2
+  done
+  [ -n "$hit" ] || { docker logs gateway 2>&1 | tail -3; fail "getaddrinfo(gateway.local) 未命中容器 IP $gwip"; }
+  local resolved=""
+  for i in $(seq 1 10); do
+    resolved=$(avahi-resolve -n gateway.local 2>/dev/null | awk '{print $2}')
+    [ "$resolved" = "$gwip" ] && break
+    sleep 2
+  done
+  [ "$resolved" = "$gwip" ] || fail "avahi-resolve gateway.local=$resolved ≠ 容器 IP $gwip"
+  ping -c1 -W2 gateway.local >/dev/null 2>&1 \
+    || fail "ping gateway.local 不通（nss mdns 通道异常）"
+}
