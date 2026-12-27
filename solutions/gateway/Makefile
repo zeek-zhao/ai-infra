@@ -49,6 +49,7 @@ HTTPS_PUBLISH   ?= $(call yml,https_publish,true)
 HTTPS_HOST_PORT ?= $(call yml,https_host_port,$(PORT))
 VPN_PUBLISH     ?= $(call yml,vpn_publish,false)
 VPN_HOST_PORT   ?= $(call yml,vpn_host_port,$(VPN_PORT))
+GATEWAY_MDNS    ?= $(call yml,mdns,true)
 
 .PHONY: up down logs certs check reload config perm-check help
 
@@ -92,8 +93,9 @@ $(DEPLOY_CFG): $(CONFIG_YAML) $(VARS_SCRIPT)
 	@python3 $(VARS_SCRIPT) $(CONFIG_YAML) > $@
 	@if grep -q '<ORG>' $@; then rm -f $@; \
 		echo "gateway.yaml 未填实：<ORG> 占位（image）——填写后重试" >&2; exit 1; fi
-	@printf 'HTTPS_PUBLISH=%s\nHTTPS_HOST_PORT=%s\nVPN_PUBLISH=%s\nVPN_HOST_PORT=%s\n' \
-		'$(HTTPS_PUBLISH)' '$(HTTPS_HOST_PORT)' '$(VPN_PUBLISH)' '$(VPN_HOST_PORT)' >> $@
+	@printf 'HTTPS_PUBLISH=%s\nHTTPS_HOST_PORT=%s\nVPN_PUBLISH=%s\nVPN_HOST_PORT=%s\nGATEWAY_MDNS=%s\n' \
+		'$(HTTPS_PUBLISH)' '$(HTTPS_HOST_PORT)' '$(VPN_PUBLISH)' '$(VPN_HOST_PORT)' \
+		'$(GATEWAY_MDNS)' >> $@
 
 check: certs perm-check $(DEPLOY_CFG)
 	@/bin/sh $(DEPLOY_CLI) deploy_suite_run \
