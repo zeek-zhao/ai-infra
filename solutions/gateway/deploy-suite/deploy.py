@@ -276,7 +276,9 @@ def port_mappings(solution, container_port):
         cp = e.get("port", container_port)
         if not isinstance(cp, int) or not 1 <= cp <= 65535:
             cp = container_port
-        maps.append("127.0.0.1:%d:%s" % (hp, cp))
+        # 端口暴露规则（需求方 2026-12-27 拍板）：一律 1:1 端口对端口，
+        # 禁 127.0.0.1 回环前缀
+        maps.append("%d:%s" % (hp, cp))
     return maps
 
 
@@ -371,6 +373,9 @@ def deploy_suite_run(argv):
     with open(answers_env, "w", encoding="utf-8") as fh:
         for k in sorted(answers):
             fh.write("%s=%s\n" % (k, answers[k]))
+    # 权限 hygiene（需求方 2026-12-27 拍板：answers 0600——站点凭证零入库红线的
+    # 落盘侧配套；answers 可能含 services.* 凭证）
+    os.chmod(answers_env, 0o600)
     answers["ANSWERS_FILE"] = answers_env
     decl, err = do_render(solution, deploy_root, answers)
     if decl is None:
@@ -410,9 +415,11 @@ def deploy_suite_run(argv):
     for mp in maps:
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
-        run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
+        # 端口暴露规则（需求方 2026-12-27 拍板）：1:1 直映射，禁回环前缀
+        run_args += ["-p", "%s:%s" % (declkv["port"], declkv["port"])]
     # 收敛 v2：GW_HTTPS_PORT 手编联动（gateway）——映射宿主端口与 caddy 监听同源
     # （重建 -p 对：移除旧 "-p","宿主:容器" 二元组，替换为 GW_HTTPS_PORT 成对映射）
+    # 端口暴露规则（需求方 2026-12-27 拍板）：1:1 直映射，禁回环前缀
     if solution == "gateway" and (declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")):
         hp = declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT")
         cleaned = []
@@ -425,8 +432,8 @@ def deploy_suite_run(argv):
                 skip_next = True
                 continue
             cleaned.append(a)
-        run_args = cleaned + ["-p", "127.0.0.1:%s:%s" % (hp, hp),
-                              "-p", "127.0.0.1:9999:9999"]
+        run_args = cleaned + ["-p", "%s:%s" % (hp, hp),
+                              "-p", "9999:9999"]
     # G+D 同网互通前置：声明 network 在位 → docker network create（幂等）
     net_name = declkv.get("network")
     if net_name:
