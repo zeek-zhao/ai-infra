@@ -62,12 +62,19 @@ up: certs
 	PGID_RES="$$PGID"; [ "$$PGID_RES" = "auto" ] && PGID_RES="$$(id -g)" || true; \
 	DEV_HOME="/home/$$DEV_USER"; \
 	WORK_ABS="$$(mkdir -p "$$WORK_DIR_RAW" && cd "$$WORK_DIR_RAW" && pwd)"; \
-	case "$$FB_ROOT_RAW" in \
-		home) FB_ROOT="/home/$$DEV_USER" ;; \
-		work) FB_ROOT="$$WORK_ABS" ;; \
-		/*) FB_ROOT="$$FB_ROOT_RAW" ;; \
-		*) echo "ERROR: filebrowser_root 非法: $$FB_ROOT_RAW（home | work | /容器绝对路径）"; exit 2 ;; \
-	esac; \
+	chown "$$PUID_RES:$$PGID_RES" "$$WORK_ABS" 2>/dev/null || true; \
+	case "$$FB_ROOT_RAW" in \[*\]) FB_LIST="$$(printf '%s' "$$FB_ROOT_RAW" | tr -d '[]' | tr ',' ' ')";; *) FB_LIST="$$FB_ROOT_RAW";; esac; \
+	first=1; FB_ROOT=""; FB_EXTRA=""; \
+	for item in $$FB_LIST; do \
+		case "$$item" in \
+			home) tgt="/home/$$DEV_USER" ;; \
+			work) tgt="/work" ;; \
+			/*) tgt="$$item" ;; \
+			*) echo "ERROR: filebrowser_root 非法: $$item（home | work | /容器绝对路径 | 列表）"; exit 2 ;; \
+		esac; \
+		if [ "$$first" = "1" ]; then FB_ROOT="$$tgt"; first=0; else FB_EXTRA="$$FB_EXTRA $${item}:$$tgt"; fi; \
+	done; \
+	[ -n "$$FB_ROOT" ] || { echo "ERROR: filebrowser_root 不能为空"; exit 2; }; \
 	for pair in $$PORTS; do \
 		case "$$pair" in \
 			*:*:*|*[!0-9]*:*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
@@ -82,15 +89,16 @@ up: certs
 	set -- "$$@" --name "$$CONTAINER" --hostname "$$CONTAINER" --network "$$NETWORK" --restart unless-stopped; \
 	set -- "$$@" -e "PUID=$$PUID_RES" -e "PGID=$$PGID_RES" -e "DEV_USER=$$DEV_USER" -e "TZ=$$TZ"; \
 	set -- "$$@" -e "DEVBOX_SSH_PUBKEY=$$(cat $(SSH_KEY).pub)"; \
-	set -- "$$@" -e "DEVBOX_USER_PASSWORD=$$USER_PASSWORD" -e "DEVBOX_FB_ROOT=$$FB_ROOT"; \
+	set -- "$$@" -e "DEVBOX_USER_PASSWORD=$$USER_PASSWORD" -e "DEVBOX_FB_ROOT=$$FB_ROOT" -e "DEVBOX_FB_EXTRA=$$FB_EXTRA"; \
 	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
+	set -- "$$@" -v "$$WORK_ABS:/work"; \
 	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
 	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c $(SUPERVISOR_CONF); \
 	echo "[up] 镜像: $$IMAGE"; \
 	[ -n "$$PORTS" ] && echo "[up] 端口映射(调试暴露): $$PORTS" || echo "[up] 端口: 零暴露（ports 空；容器间经 $$NETWORK 容器名互通）"; \
 	echo "[up] 登录用户: $$DEV_USER (PUID=$$PUID_RES PGID=$$PGID_RES) HOME=$$DEV_HOME"; \
-	echo "[up] filebrowser_root: $$FB_ROOT（YAML filebrowser_root=$$FB_ROOT_RAW）"; \
+	echo "[up] filebrowser_root: $$FB_ROOT（YAML $$FB_ROOT_RAW；多目录附加: $${FB_EXTRA:-无}）"; \
 	echo "[up] 登录密码: 已由 YAML user_password 注入（不回显）"; \
 	docker run -d "$$@" >/dev/null; \
 	i=0; ok=0; \
@@ -152,8 +160,8 @@ check:
 	echo "[check 6/6] 运行态体检（容器在跑时）"; \
 	if docker inspect "$$CONTAINER" >/dev/null 2>&1; then \
 		WORK_ABS="$$(cd "$$WORK_DIR_RAW" && pwd)"; \
-		if docker exec -u "$$DEV_USER" "$$CONTAINER" sh -c "touch '$$WORK_ABS/.devbox-rw-probe' && rm -f '$$WORK_ABS/.devbox-rw-probe'" 2>/dev/null; then \
-			echo "  ok: 挂载目录宿主/容器权限一致（$$WORK_ABS 容器内可创建可删除——硬性检测通过）"; \
+		if docker exec -u "$$DEV_USER" "$$CONTAINER" sh -c "touch '/work/.devbox-rw-probe' && rm -f '/work/.devbox-rw-probe'" 2>/dev/null; then \
+			echo "  ok: 挂载目录宿主/容器权限一致（/work 容器内可创建可删除——硬性检测通过）"; \
 		else \
 			echo "  FAIL: 挂载目录容器内不可写（PUID/PGID 与宿主不一致？）"; exit 1; \
 		fi; \
@@ -174,11 +182,23 @@ reload:
 
 test:
 	@if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))" || true; fi; \
+	case "$$FB_ROOT_RAW" in \[*\]) fl=$$(printf '%s' "$$FB_ROOT_RAW" | tr -d '[]' | tr ',' ' ');; *) fl="$$FB_ROOT_RAW";; esac; \
+	first=1; FB_ROOT=""; FB_EXTRA=""; \
+	for item in $$fl; do \
+		case "$$item" in \
+			home) t="/home/$${DEV_USER:-dev}" ;; \
+			work) t="/work" ;; \
+			/*) t="$$item" ;; \
+			*) continue ;; \
+		esac; \
+		if [ "$$first" = "1" ]; then FB_ROOT="$$t"; first=0; else FB_EXTRA="$$FB_EXTRA $${item}:$$t"; fi; \
+	done; \
 	DEVBOX_CONTAINER="$${CONTAINER:-$(SOLUTION)}" \
 	DEVBOX_DEV_USER="$${DEV_USER:-dev}" \
 	DEVBOX_SSH_KEY="$(SSH_KEY)" \
 	DEVBOX_PORTS="$${PORTS:-}" \
 	DEVBOX_USER_PASSWORD="$${USER_PASSWORD:-123}" \
 	DEVBOX_FB_KIND="$${FB_ROOT_RAW:-home}" \
-	DEVBOX_FB_ROOT="$${FB_ROOT:-/home/$${DEV_USER:-dev}}" \
+	DEVBOX_FB_ROOT="$$FB_ROOT" \
+	DEVBOX_FB_EXTRA="$$FB_EXTRA" \
 	"$(BATS)" "$(SOL_DIR)/tests/devbox-ssh.bats"
