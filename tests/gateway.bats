@@ -115,17 +115,18 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   [ -n "$gone" ] || fail "夹具移除后路由未消失"
 }
 
-@test "⑥ gateway.yaml 手编联动重部署（vpn_publish true→映射出现，false→消失）" {
-  # vpn_host_port 走 19999 异端口（共享宿主 9999 可能被其他方案容器占用）
+@test "⑥ gateway.yaml 手编联动重部署（注释态取消注释→映射出现，回注→消失）" {
+  # 端口映射注释态（需求方拍板）：默认屏蔽不生效；取消注释即启用（9999:9999 vpn
+  # 组网件入口）——共享宿主 9999 可能被其他方案容器占用，宿主端口改 19999 异端口
   # bats 每用例独立进程——setup_file 变量不透传，ROOT 本地重推导
   local SOL="$(CDPATH= cd -- "$(dirname -- "$BATS_TEST_FILENAME")/.." && pwd)/solutions/gateway"
-  sed -i 's/^vpn_publish: false$/vpn_publish: true/; s/^vpn_host_port: 9999$/vpn_host_port: 19999/' "$CFG"
+  sed -i 's|^# vpn_publish: false|vpn_publish: true|; s|^# vpn_host_port: 9999|vpn_host_port: 19999|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-reup1.log 2>&1
-  docker port gateway 2>/dev/null | grep -q ':19999' || { docker port gateway; tail -5 /tmp/gw-bats-reup1.log; fail "vpn_publish: true 后 19999 未映射"; }
-  sed -i 's/^vpn_publish: true$/vpn_publish: false/' "$CFG"
+  docker port gateway 2>/dev/null | grep -q ':19999' || { docker port gateway; tail -5 /tmp/gw-bats-reup1.log; fail "取消注释 vpn_publish 后 19999 未映射"; }
+  sed -i 's|^vpn_publish: true|# vpn_publish: false|; s|^vpn_host_port: 19999|# vpn_host_port: 9999|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-reup2.log 2>&1
   if docker port gateway 2>/dev/null | grep -q ':19999'; then
-    fail "vpn_publish: false 回改后 19999 仍映射（联动失效）"
+    fail "回注释后 19999 仍映射（注释态联动失效）"
   fi
 }
 
@@ -174,4 +175,46 @@ for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 80, socket.AF_INET):
   [ "$resolved" = "$gwip" ] || fail "avahi-resolve gateway.local=$resolved ≠ 容器 IP $gwip"
   ping -c1 -W2 gateway.local >/dev/null 2>&1 \
     || fail "ping gateway.local 不通（nss mdns 通道异常）"
+}
+
+@test "⑧ LAN 视角 homepage 门户（任意 Host 进 UI+静态卡+动态发现卡）" {
+  # 需求方验收口径：LAN IP 直访 https://<宿主>:8000/ 即 homepage UI（不再是
+  # respond 兜底页）；卡片=gateway 自身服务卡+动态发现容器卡（呈现最大化）
+  local lan i hit="" html
+  lan=$(hostname -I | awk '{print $1}')
+  [ -n "$lan" ] || fail "宿主 LAN IP 未取得"
+  for i in $(seq 1 10); do
+    code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/" 2>/dev/null || true)
+    [ "$code" = "200" ] && break
+    sleep 3
+  done
+  [ "$code" = "200" ] || fail "LAN 视角 https://$lan:8000/ 非 200（got=$code）"
+  # 动态发现卡前置：带标签夹具（route-sync 首轮对齐 ≤75s + next-server 重启 ~5s）
+  docker network create ai-infra-net >/dev/null 2>&1 || true
+  docker rm -f gw-bats-card-fx >/dev/null 2>&1 || true
+  docker run -d --name gw-bats-card-fx --network ai-infra-net \
+    -l 'ai-infra.service.port=9999' \
+    -l 'ai-infra.service.path=/gw-card-svc' \
+    -l 'ai-infra.service.name=卡片夹具' \
+    ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable \
+    python3 -c 'from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"card-fx-ok")
+    def log_message(self, *a):
+        pass
+HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
+  for i in $(seq 1 30); do
+    html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
+    if echo "$html" | grep -q '统一质检' && echo "$html" | grep -q '文件浏览' \
+       && echo "$html" | grep -q '卡片夹具'; then
+      hit=1; break
+    fi
+    sleep 3
+  done
+  docker rm -f gw-bats-card-fx >/dev/null 2>&1 || true
+  [ -n "$hit" ] || { echo "$html" | grep -oE '(统一质检|文件浏览|卡片夹具)' | sort -u; fail "homepage 卡片未齐（静态卡+动态发现卡）"; }
+  echo "$html" | grep -q 'Web 终端' || fail "homepage 缺 Web 终端卡"
 }

@@ -582,10 +582,11 @@ def deploy_suite_run(argv):
     if solution == "gateway" and os.path.isfile(caddy_rendered):
         run_args += ["-v", caddy_rendered + ":/etc/caddy/Caddyfile:ro"]
     # homepage 服务卡同源挂载（gw_render_entries --services-out 产物 → homepage
-    # config/services.yaml——homepage 链路接线：UI 卡片=渲染清单同源，零双处维护）
+    # config/services.yaml——homepage 链路接线：UI 卡片=渲染清单同源，零双处维护；
+    # rw 挂载：route-sync 运行时合成静态卡+动态发现卡重写此文件（变化重启 next-server）
     svc_yaml = os.path.join(sol_dir, "render", "homepage-services.yaml")
     if solution == "gateway" and os.path.isfile(svc_yaml):
-        run_args += ["-v", svc_yaml + ":/opt/homepage/config/services.yaml:ro"]
+        run_args += ["-v", svc_yaml + ":/opt/homepage/config/services.yaml"]
     if declkv.get("network"):
         run_args += ["--network", declkv["network"]]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
@@ -643,8 +644,8 @@ def deploy_suite_run(argv):
         return EXIT_VER_FAIL
 
     # homepage in-gateway 启动兜底（D20 homepage 链路接线；临时方案注明：当前
-    # ghcr 镜像烘焙入口尚未含 homepage 启动——镜像只拉取禁本地编译；本步幂等
-    # 重启（镜像入口更新后仍收敛同配置）。HOMEPAGE_ALLOWED_HOSTS=homepage v2.11
+    # ghcr 镜像烘焙入口尚未含 homepage 启动——镜像只拉取禁本地编译；看护循环
+    # 幂等（镜像入口更新后仍收敛同配置）。HOMEPAGE_ALLOWED_HOSTS=homepage v2.11
     # host 校验白名单（宿主映射口+容器内口双形态，站点域名取部署配置）
     if solution == "gateway":
         site = answers.get("SITE_DOMAIN") or "gateway.lan"
@@ -652,19 +653,37 @@ def deploy_suite_run(argv):
         allowed = ("home.%s:%s,home.%s,localhost:%s,localhost,"
                    "127.0.0.1:%s,127.0.0.1" % (site, hpv, site, hpv, hpv))
         hb = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "sh", "-c",
-                  # 存活探测幂等（每次部署=全新容器；pkill -f 会在 exec 语境自伤，
-                  # 弃用——已存活则 noop，未起才拉起）
-                  "curl -s -o /dev/null --max-time 2 http://127.0.0.1:3000/ && exit 0; "
+                  # 看护循环（homepage 进程名 next-server；route-sync 卡片变更
+                  # SIGTERM 后由此拉回——serve[r] 方括号防 pkill -f 自匹配）
+                  "pkill -f 'next-serv[e]r' 2>/dev/null; sleep 1; "
+                  "(while true; do pgrep -f 'next-serv[e]r' >/dev/null 2>&1 || "
                   "PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production "
                   "HOMEPAGE_ALLOWED_HOSTS='%s' "
-                  "nohup node /opt/homepage/server.js >/var/log/homepage.log 2>&1 & "
-                  "sleep 2; exit 0"
+                  "nohup node /opt/homepage/server.js >>/var/log/homepage.log 2>&1 & "
+                  "sleep 10; done) & sleep 3; exit 0"
                   % allowed], capture=True)
         if hb.returncode != 0:
             emit("WARN", "homepage 启动兜底失败: %s" % (hb.stderr or "").strip()[-200:])
         else:
             emit("INFO", "homepage 就绪（容器内 3000；经 https home.%s:%s 反代）"
                  % (site, hpv))
+        # route-sync 新版落位+重启（临时方案注明：现役 ghcr 镜像烘焙 route-sync
+        # 无 homepage 动态卡片能力——镜像只拉不编，CI 重建后容器内自带新版，
+        # docker cp 覆盖幂等收敛；失败仅告警不阻断部署）。
+        # pkill 与启动拆两个 exec：同一 sh -c 内 nohup 命令串含 route-sync.py
+        # 字面量会令 pkill -f 自匹配自杀（实测两连坑）
+        rs_src = os.path.join(ROOT, "docker", "gateway", "route-sync.py")
+        _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "cp", rs_src,
+             declkv["name"] + ":/opt/ai-infra/route-sync.py"], capture=True)
+        _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+             "pkill", "-f", "route-syn[c].py"], capture=True)
+        rs = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", declkv["name"], "sh", "-c",
+                  "nohup python3 /opt/ai-infra/route-sync.py "
+                  ">/var/log/route-sync.log 2>&1 & exit 0"], capture=True)
+        if rs.returncode != 0:
+            emit("WARN", "route-sync 新版落位失败: %s" % (rs.stderr or "").strip()[-200:])
+        else:
+            emit("INFO", "route-sync 已升级（homepage 动态卡片能力）")
 
     # ⑥ 报告三份
     report_write(deploy_root, solution)

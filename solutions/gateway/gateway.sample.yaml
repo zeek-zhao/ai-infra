@@ -13,33 +13,32 @@
 
 # ── 镜像 ──
 # gateway 镜像引用（升级换版本改此 tag；digest 锁定形态亦可；只从 ghcr 拉取禁止本地编译）
-# 填写：将 <ORG> 占位替换为实际组织名
-image: ghcr.io/<ORG>/ai-infra/gateway:stable
+# 注：ORG 实值化经需求方拍板（硬约束 8 例外由需求方指令批准）
+image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
+
+# ── 服务门户入口（8000 常开——不属注释态调试端口）──
+# HTTPS 服务门户（homepage 入口；LAN 直连提供 homepage 服务卡片——网关服务门户
+# 例外语义：常开映射，任何 Host/IP 访问均进 homepage UI）
+# 默认：8000（容器内监听+宿主映射成对）；可取值：1024-65535 内未占用端口
+https_port: 8000
+# 门户宿主映射开关（常开语义=true；false 仅隧道模式 0 映射）
+# 默认：true；可取值：true | false
+https_publish: true
+# 门户宿主端口（与 https_port 成对映射；异端口映射=宿主口≠https_port）
+# 默认：8000；可取值：1024-65535 内未占用端口
+https_host_port: 8000
+
+# ── 端口映射（注释态——默认屏蔽不生效；调试/验收时手动打开）──
+# 行格式=键生效+注释尾注明 宿主:容器 服务名（1:1 映射）；打开注释行即启用该映射
+# vpn_publish: false      # 9999:9999 vpn 组网件入口（打开并置 true 生效）
+# vpn_host_port: 9999     # vpn 宿主端口（异端口映射如 19999:9999 vpn）
 
 # ── 端口·容器内监听类（进程在容器内监听的端口；不经宿主映射即零暴露）──
-# HTTPS 端口（caddy 容器内监听；宿主映射见 https_publish/https_host_port）
-# 默认：8000；可取值：1024-65535 内未占用端口
-https_port: 8000
-# VPN 端口（vpn 组件容器内监听；宿主映射见 vpn_publish/vpn_host_port）
-# 默认：9999；vpn 组件默认关时不生效
+# VPN 端口（vpn 组件容器内监听；宿主映射见上方注释态 vpn 组）
 vpn_port: 9999
 # 自检守护端口（容器内 127.0.0.1 专用；/selfcheck/* 反代目标；恒不对外映射）
 # 默认：9998
 selfcheck_port: 9998
-
-# ── 端口·宿主对外映射类（默认仅 https=服务门户例外；其余零暴露可配）──
-# https 宿主映射开关（服务门户例外——需求方浏览器验收入口，默认映射 LAN 直连）
-# 默认：true；可取值：true | false（false=隧道模式 0 映射）
-https_publish: true
-# https 宿主端口（与 https_port 成对映射；异端口映射=宿主口≠https_port）
-# 默认：8000（与 https_port 同端口）；可取值：1024-65535 内未占用端口
-https_host_port: 8000
-# vpn 宿主映射开关（默认零暴露；vpn 组件启用且需 LAN 直连时改 true）
-# 默认：false；可取值：true | false
-vpn_publish: false
-# vpn 宿主端口（vpn_publish: true 时与 vpn_port 成对映射；异端口映射=宿主口≠vpn_port）
-# 默认：9999（与 vpn_port 同端口）；可取值：1024-65535 内未占用端口
-vpn_host_port: 9999
 
 # ── DNS/mDNS（.local 域名解析）──
 # mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；

@@ -32,7 +32,8 @@ CERTGEN     := $(REPO)/docker/gateway/certgen.sh
 # ── M2 变量区（gateway.yaml 缺失时 up/certs 前置报错引导 make config）──
 GW_VARS := $(shell test -f $(CONFIG_YAML) && python3 $(VARS_SCRIPT) $(CONFIG_YAML) 2>/dev/null)
 var = $(subst $(1)=,,$(filter $(1)=%,$(GW_VARS)))
-yml = $(shell sed -n 's/^$(1):[[:space:]]*//p' $(CONFIG_YAML) 2>/dev/null | head -n1)
+# 需求方格式：值尾随注释（宿主:容器 服务名）——提取剥内联注释（取消注释后值干净）
+yml = $(shell sed -n 's/^$(1):[[:space:]]*//p' $(CONFIG_YAML) 2>/dev/null | sed 's/[[:space:]]*#.*$$//' | head -n1)
 IMAGE       ?= $(call var,IMAGE_REF)
 PORT        ?= $(call var,GW_HTTPS_PORT)
 VPN_PORT    ?= $(call var,VPN_PORT)
