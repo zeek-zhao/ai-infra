@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# solutions/devbox-dsh/tests/ttyd-ws-probe.py —— ttyd WebSocket 功能探针（沿用 devbox-ssh 同款）（stdlib-only）
+# solutions/devbox-ssh/tests/ttyd-ws-probe.py —— ttyd WebSocket 功能探针（stdlib-only）
 # 复刻 ttyd 1.7.7 页面 JS 同款握手序列（取证自 GET / 返回的 index.html）：
 #   1) GET /token → {"token": ...}
 #   2) WS Upgrade /ws，Sec-WebSocket-Protocol: tty（页面 new WebSocket(url, ["tty"])）
@@ -125,11 +125,22 @@ title = b"".join(p[1:] for op, p in first if op == 0x2 and p[:1] == b"1").decode
 out_first = output_text(first)
 print("[probe] window title: %r" % title.strip())
 print("[probe] 初始 OUTPUT 尾部: %r" % out_first[-80:])
-send_frame(sock, 0x2, ("0" + "echo %s\n" % marker).encode())  # BINARY INPUT：类型"0"+命令
-second = recv_frames(sock, 5)
+send_frame(sock, 0x2, ("0" + "echo %s; pwd\n" % marker).encode())  # BINARY INPUT：类型"0"+命令（单帧回显+pwd）
+second = recv_frames(sock, 6)
 out_second = output_text(second)
 hit = marker in out_second
 print("[probe] 实发命令回显: %s（marker=%s）" % ("命中" if hit else "未命中", marker))
 print("[probe] 回显尾部: %r" % out_second[-120:])
+ok = hit
+# 可选：启动目录断言（第 3 参=期望 cwd，如 /work——ttyd 默认目录特性实证；pwd 与
+# marker 同帧下发，取 marker 之后的首个输出行）
+if len(sys.argv) > 3 and sys.argv[3]:
+    cwd_hit = False
+    after = out_second.split(marker, 1)
+    if len(after) == 2:
+        tail = after[1]
+        cwd_hit = sys.argv[3] in tail
+    print("[probe] ttyd 启动目录=%s: %s" % (sys.argv[3], "命中" if cwd_hit else "未命中"))
+    ok = ok and cwd_hit
 sock.close()
-sys.exit(0 if hit else 1)
+sys.exit(0 if ok else 1)
