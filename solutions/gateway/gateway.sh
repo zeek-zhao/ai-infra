@@ -138,6 +138,13 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   for svc_tpl in "$TPL_DIR"/caddy/services/*.caddy.tpl; do
     [ -e "$svc_tpl" ] || continue
     svc_name=$(basename -- "$svc_tpl" .caddy.tpl)
+    # vpn 片段=呈现开关（文件存在性）：仅 vpn 组件启用时渲染 vpn.caddy
+    # （关闭=零呈现/零路由；import 通配按文件在位展开）
+    if [ "$svc_name" = vpn ] && { [ -z "$vpn_mode" ] || [ "$vpn_mode" = none ]; } \
+       && [ "$en_tailscale" != true ] && [ "$en_easytier" != true ] \
+       && [ "$en_cloudflared" != true ]; then
+      continue
+    fi
     rnd_render "$svc_tpl" "$varsf" "$svc_dir/$svc_name.caddy" >/dev/null
   done
   # 组件启动清单（凭据零明文：token_get:<凭据名> 引用）

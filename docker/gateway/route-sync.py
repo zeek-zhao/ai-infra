@@ -101,10 +101,13 @@ def render_snippet(services):
 
 
 def render_homepage(services):
-    """homepage 卡片合成：gateway 自身服务卡片 + 动态发现容器卡片（呈现最大化）。
+    """homepage 卡片合成：gateway 自身服务卡（统一质检/Homepage）+ 动态发现容器卡。
 
-    href 一律走 gateway 反代路径（/selfcheck/ /ttyd/ /files/ /<发现路径>/）——
-    不新增直连暴露；相对路径使 LAN IP 与域名视角皆可达。
+    v3-C 动态呈现：devbox 三卡（Web 终端/文件浏览/文件系统）静态卡移除——devbox
+    容器带 ai-infra.service.* 标签在场时经动态组自动出卡（服务存在才呈现；
+    缺席=零呈现，无 502 死卡）。href 一律走 gateway 反代路径，不新增直连暴露。
+    VPN 管理卡：vpn 组件启用（GATEWAY_VPN!=none）才呈现（/vpn/ 管理页，
+    vpn-reporter 生成；关闭=零呈现）。
     """
     lines = [
         "- Gateway:",
@@ -115,20 +118,19 @@ def render_homepage(services):
         "    - 统一质检:",
         "        icon: mdi-check-decagram",
         "        href: /selfcheck/",
-        "        description: 统一质检中心（触发全量自检并查看报告）",
-        "    - Web 终端:",
-        "        icon: mdi-console",
-        "        href: /ttyd/",
-        "        description: devbox Web 终端（经 gateway 反代）",
-        "    - 文件浏览:",
-        "        icon: mdi-folder",
-        "        href: /files/",
-        "        description: FileBrowser 数据视图（经 gateway 反代）",
-        "    - 文件系统:",
-        "        icon: mdi-folder-lock",
-        "        href: /files-sys/",
-        "        description: FileBrowser 系统视图只读（经 gateway 反代）",
+        "        description: 统一质检中心（周期质检报告直出）",
     ]
+    vpn_mode = os.environ.get("GATEWAY_VPN", "none").strip()
+    vpn_on = (vpn_mode not in ("", "none")
+              or any(os.environ.get(k, "").strip().lower() == "true"
+                     for k in ("GATEWAY_TAILSCALE", "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED")))
+    if vpn_on:
+        lines += [
+            "    - VPN 管理:",
+            "        icon: mdi-shield-vpn",
+            "        href: /vpn/",
+            "        description: VPN 状态/认证与连接二维码（组网件启用）",
+        ]
     if services:
         lines.append("- 动态发现服务:")
         for svc in services:

@@ -101,6 +101,17 @@ SELFCHECK_PID=$!
 python3 /opt/ai-infra/route-sync.py >> /var/log/route-sync.log 2>&1 &
 ROUTE_SYNC_PID=$!
 
+# 4.6) vpn-reporter（VPN 管理页生成；vpn 组件启用集非空才启动——关闭=零呈现/
+#      零进程；qrcode 缺失仅提示——镜像 pip 层待 CI；PYTHONPATH=兜底解包目录）
+if [ "${GATEWAY_VPN:-none}" != "none" ] || [ "${GATEWAY_TAILSCALE:-false}" = true ]    || [ "${GATEWAY_EASYTIER:-false}" = true ] || [ "${GATEWAY_CLOUDFLARED:-false}" = true ]; then
+  if python3 -c 'import qrcode' >/dev/null 2>&1; then
+    echo "gateway-entrypoint: 启动 vpn-reporter（/vpn/ 管理页生成）"
+    PYTHONPATH=/opt/ai-infra/pylibs python3 /opt/ai-infra/vpn-reporter.py       >> /var/log/vpn-reporter.log 2>&1 &
+  else
+    echo "gateway-entrypoint: qrcode 缺失——vpn-reporter 跳过（镜像 pip 层待 CI）"
+  fi
+fi
+
 # 5) supervisor 归一编排优先（镜像 CI 层含 supervisor 后生效——五程序：
 #    caddy/homepage/selfcheck-reporter/route-sync/mdns-announce，失败自动重启）；
 #    现役镜像（只拉不编）回退 bash 兜底链（上方已起各进程 + exec caddy 前台）
