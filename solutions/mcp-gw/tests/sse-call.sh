@@ -17,7 +17,7 @@ LOG="$(mktemp /tmp/ssecall-XXXXXX.log)"
 RJSON="$(mktemp /tmp/ssecall-r-XXXXXX.json)"
 trap 'rm -f "$LOG" "$RJSON"' EXIT
 
-curl -skN --max-time 40 "$BASE/sse" > "$LOG" 2>/dev/null &
+curl -gskN --max-time 40 "$BASE/sse" > "$LOG" 2>/dev/null &
 CPID=$!
 sleep 2
 EP=$(grep -o 'data: .*' "$LOG" | head -1 | cut -d' ' -f2)
@@ -26,7 +26,7 @@ SID=$(printf '%s' "$EP" | grep -o 'sessionId=[^& ]*' | head -1)
 MURL="$BASE/message${SID:+?$SID}"
 post() {
   printf '%s' "$1" > "$RJSON"
-  curl -sk -X POST -H 'Content-Type: application/json' --data-binary @"$RJSON" "$MURL" -o /dev/null
+  curl -gsk -X POST -H 'Content-Type: application/json' --data-binary @"$RJSON" "$MURL" -o /dev/null
 }
 post '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"sse-probe","version":"0"}}}'
 post '{"jsonrpc":"2.0","method":"notifications/initialized"}'

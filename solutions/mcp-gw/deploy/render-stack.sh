@@ -160,10 +160,10 @@ for station, user, _, env in instances:
     if station == "gerrit":
         import json
         gc = {
-            "default_gerrit_base_url": env.get("GERRIT_BASE_URL", ""),
+            "default_gerrit_base_url": env.get("GERRIT_URL", ""),
             "gerrit_hosts": [
                 {
-                    "external_url": env.get("GERRIT_BASE_URL", ""),
+                    "external_url": env.get("GERRIT_URL", ""),
                     "authentication": {
                         "type": "http_basic",
                         "username": user,
@@ -177,7 +177,6 @@ for station, user, _, env in instances:
         os.chmod(gp, 0o644)
         env = dict(env)
         env["GERRIT_CONFIG_PATH"] = "/etc/mcp-gw/render/gerrit/%s.json" % user
-        env["GERRIT_BASE_URL"] = env.get("GERRIT_BASE_URL", "")
     el = []
     for k in sorted(env):
         v = str(env[k]).replace("'", "'\\''")
@@ -190,10 +189,10 @@ for station, user, _, env in instances:
     if station == "gerrit":
         import json
         gc = {
-            "default_gerrit_base_url": env.get("GERRIT_BASE_URL", ""),
+            "default_gerrit_base_url": env.get("GERRIT_URL", ""),
             "gerrit_hosts": [
                 {
-                    "external_url": env.get("GERRIT_BASE_URL", ""),
+                    "external_url": env.get("GERRIT_URL", ""),
                     "authentication": {
                         "type": "http_basic",
                         "username": user,
