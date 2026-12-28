@@ -33,72 +33,69 @@ mcp-gw = MCP 聚合网关：一个容器聚合四站 MCP server，对客户端�
 > 实名口径：gerrit 无 list_projects（用 get_most_recent_cl）；jenkins 工具为 camelCase
 > （getJobs 非 get_jobs）；atlassian 0.25.x 为 confluence_* 前缀体系（无 get_confluence_spaces）。
 
-### 访问形态（两种+四站 sse 端点）
+### 访问形态（两种+单端口 HTTPS 路径路由）
 
 | 形态 | 路径 | 状态 |
 |---|---|---|
-| ① gateway 反代（默认） | gateway 按 label 动态发现本容器，反代 `/mcp/*` → 容器 8888（同网容器名解析） | 部署即生效（label 已内置） |
-| ② ports 直连（可选） | sample 取消注释 `# ports: ["8888:8888", "8890:8890", "8891:8891", "8892:8892"]` → 四站 sse 端点 1:1 直映射（局域网直接用——直连编排已支持，实测宿主 8888 SSE 可达） | 取消注释 + make up 即生效；默认注释态=零暴露 |
+| ① gateway 反代（默认） | gateway 按 label 动态发现本容器，反代 `/mcp/*` → 容器 443 TLS（同网容器名解析） | 部署即生效（label 已内置） |
+| ② ports 直连（可选） | sample 取消注释 `ports: ["8888": 443]` → 宿主 8888 → 容器 443 TLS 入口（1:1 规则特例：宿主 8888=容器 443） | **直连编排已支持**——取消注释 + make up 即生效（实测 https://127.0.0.1:8888/... 全链可达）；默认注释态=零暴露 |
 
-### 四站 sse 端点表（supervisor 四程序编排——每站一个 sse 端点；需求方 2026-12-28 拍板）
+### URL 形态（v3 单端口 HTTPS——每用户实例一个接入路径，需求方 2026-12-28 确认）
 
-| 端点 | 站 | 容器内 URL（同网容器名形态） | tools/list 实测 |
-|---|---|---|---|
-| 8888 | github | http://mcp-gw:8888/sse | 48 工具 |
-| 8890 | gerrit | http://mcp-gw:8890/sse | 7 工具 |
-| 8891 | atlassian | http://mcp-gw:8891/sse | 96 工具 |
-| 8892 | jenkins | http://mcp-gw:8892/sse | 12 工具 |
+```
+https://<宿主IP>:<宿主口>/<station>/<user>/sse
+```
 
-> 宿主直连=ports 取消注释后 `http://<宿主IP>:<端口>/sse`；经 gateway 反代=/mcp/* 前缀
-> 形态（路径以 gateway 渲染为准）。选型记录：supergateway 单 --stdio 限制下，多端口比
-> 单端口多路径直观稳定（需求方确认）。
+| <station>/<user> 路径段 | 站 | tools/list 实测（render-stack 渲染实例） |
+|---|---|---|
+| /github/default | github | 48 工具 |
+| /jenkins/<user> | jenkins | 12 工具（每用户一实例） |
+| /gerrit/<user> | gerrit | 7 工具（每用户一实例） |
+| /atlassian/<user> | atlassian | 96 工具（每用户一实例） |
 
-## ② URL 接入（任意 MCP 客户端通用形态）
+> 架构（需求方拍板 v3）：services 矩阵渲染 → supervisord（caddy + supergateway 实例×N，
+> 实例失败自动重启）+ caddy 443 TLS 终止（certgen 自签证书挂载）+ 路径路由 + SSE 透传
+> （flush_interval -1）。多用户=多实例并存（每实例注入该用户凭证——凭证零出容器）。
 
-### 2.1 URL 形态两分支
+## ② URL 接入（任意 MCP 客户端通用形态——单端口 HTTPS 路径路由）
+
+### 2.1 接入 URL 两分支
 
 | 分支 | URL | 适用场景 | 实测状态 |
 |---|---|---|---|
-| a) ports 映射直连 | `http://<宿主IP>:8888/sse` | 局域网临时直连调试（1:1，内外端口一致） | **直连编排已支持**——sample 取消注释 `ports` 行 → make up 即监听宿主 8888（实测 SSE 事件流可达）；同网容器名 `http://mcp-gw:8888/sse` 亦可 |
-| b) gateway 反代 | `https://<宿主IP>:8000/mcp/sse` | 零暴露默认形态（统一入口；TLS 由 gateway 终止） | gateway 8000 实测=**HTTPS**（需求方原文 http 按实测修正）；`/mcp/sse` 当前实测返回 HTML=**gateway route-sync 尚未渲染 mcp 路由段**——渲染就绪后形态即此（SSE 流形态已容器内实测，见 2.3） |
+| a) ports 映射直连 | `https://<宿主IP>:8888/<station>/<user>/sse` | 局域网直接接入（1:1 规则特例：宿主 8888=容器 443 TLS） | **直连编排已支持**——sample 取消注释 ports 行 → make up → 宿主 8888 即 TLS 入口（实测全链） |
+| b) gateway 反代 | `https://<gateway>:<口>/<station>/<user>/sse`（路径以 gateway 渲染为准） | 零暴露统一入口形态 | gateway route-sync 就绪后形态即此（当前渲染未含 mcp 路由段——如实标注） |
 
-> 聚合范围（round-12 实测更新）：**四站 sse 端点各自聚合本站工具**——8888=github 48、
-> 8890=gerrit 7、8891=atlassian 96、8892=jenkins 12（supervisor 四程序编排，每站
-> supergateway 独立 stdio 子进程）。round-8 前形态（仅 8888 聚合 github）已由本轮
-> 修复取代；DSH/Magpie 接入 = 每站一条 mcpServers sse 条目（见 2.2）。
+> 当前立即可用替代：同网客户端 `https://mcp-gw:443/<station>/<user>/sse`（容器名+自签）；
+> 宿主上经 docker exec 包裹形态见 2.3。
 
-### 2.2 通用接入配置（可直接复制——四站 sse 条目形态）
+### 2.2 通用接入配置（可直接复制——每用户一条 sse 条目）
 
-任意支持 SSE transport 的 MCP 客户端（DSH/Magpie/Cursor 等）——**每站一条 mcpServers
-条目，凭证零出容器**（部署侧已接线）：
+任意支持 SSE transport 的 MCP 客户端（DSH/Magpie/Cursor 等）——**每站每用户一条
+mcpServers 条目，凭证零出容器**（部署侧已按用户注入实例）：
 
 ```json
 {
   "mcpServers": {
-    "mcp-gw-github":     { "url": "http://<宿主IP>:8888/sse", "transport": "sse" },
-    "mcp-gw-gerrit":     { "url": "http://<宿主IP>:8890/sse", "transport": "sse" },
-    "mcp-gw-atlassian":  { "url": "http://<宿主IP>:8891/sse", "transport": "sse" },
-    "mcp-gw-jenkins":    { "url": "http://<宿主IP>:8892/sse", "transport": "sse" }
+    "mcp-gw-github":    { "url": "https://<宿主IP>:8888/github/default/sse", "transport": "sse" },
+    "mcp-gw-jenkins":   { "url": "https://<宿主IP>:8888/jenkins/alice/sse", "transport": "sse" },
+    "mcp-gw-gerrit":    { "url": "https://<宿主IP>:8888/gerrit/alice/sse", "transport": "sse" },
+    "mcp-gw-atlassian": { "url": "https://<宿主IP>:8888/atlassian/alice/sse", "transport": "sse" }
   }
 }
 ```
 
-- 宿主直连：ports 取消注释（四端口）后如上；**零暴露默认形态**=同网客户端用容器名
-  `http://mcp-gw:<端口>/sse`（DSH 宿主场景经 docker exec stdio 形态见 §③——立即可用）；
-- gateway 反代就绪后 `<宿主IP>:<端口>` 可换 `https://<gateway>/mcp/*` 前缀形态；
-- DSH 配置落点指引见 [§③](#③-接入-dsh-步骤stdio-形态)；Magpie 落点见 [§④](#④-接入-magpie-等-agent-步骤stdio-形态)；
-- stdio 形态（docker exec 逐站条目）保留为 §③④——两种形态互补（URL 需端口暴露，
-  stdio 零暴露立即可用）。
+- 自签信任：客户端配置内信任 mcp-gw.crt（output/certs/ 导出）或临时 curl -k 形态；
+- 同网容器名形态：`https://mcp-gw:443/<station>/<user>/sse`；
+- DSH 配置落点见 [§③](#③-接入-dsh-步骤stdio-形态)；Magpie 见 [§④](#④-接入-magpie-等-agent-步骤stdio-形态)；
+- stdio 形态（docker exec 逐站条目）保留 §③④——两种形态互补。
 
 ### 2.3 命令行验证（可直接复制，逐条含预期输出）
 
-> 命令经 `docker exec` 包裹（宿主直接可复制执行——ports/route-sync 未生效前的可用形态；
-> 同网客户端/宿主直连视角按 2.1 分支替换 URL，命令形内一致）。
-
-**a) curl SSE 端点连通（起始事件实测形态）**
+**a) curl SSE 端点连通（-k 自签；起始事件实测形态）**
 
 ```bash
-timeout 15 docker exec mcp-gw curl -sN --max-time 8 http://127.0.0.1:8888/sse
+curl -skN --max-time 8 https://127.0.0.1:8888/github/default/sse
 ```
 
 预期输出（实测原文）：
@@ -110,68 +107,35 @@ data: /message?sessionId=<uuid>
 
 **PASS 标准**：出现 `event: endpoint` 行且 data 含 `/message?sessionId=`。
 
-**b+c+d) initialize → tools/list → 站点级只读调用（一次会话三步，JSON 走文件免转义）**
+**b/c/d) initialize → tools/list → 真实检索（sse-call.sh 一条龙）**
 
 ```bash
-docker exec -i mcp-gw sh -s <<'EOF'
-curl -sN --max-time 30 http://127.0.0.1:8888/sse > /tmp/sse.log 2>/dev/null &
-sleep 3
-EP=$(grep -o 'data: .*' /tmp/sse.log | head -1 | cut -d' ' -f2)
-post() { printf '%s' "$2" > /tmp/r.json; curl -s -X POST -H 'Content-Type: application/json' --data-binary @/tmp/r.json "http://127.0.0.1:8888$EP" -o /dev/null -w "POST $1 %{http_code}\n"; }
-post initialize '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"probe","version":"0"}}}'
-post tools_list '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-post search '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_repositories","arguments":{"query":"ai-infra mcp","perPage":1}}}'
-sleep 10
-echo '--- b) initialize：serverInfo ---'
-grep -o '"serverInfo":{"name":"[^"]*"' /tmp/sse.log | head -1
-echo '--- c) tools/list：工具数 ---'
-python3 -c "import json
-for l in open('/tmp/sse.log'):
-    if l.startswith('data:') and '\"id\":2' in l:
-        print(len(json.loads(l[5:])['result']['tools']), 'tools'); break"
-echo '--- d) search：真实数据（截 200 字符）---'
-python3 -c "import json
-for l in open('/tmp/sse.log'):
-    if l.startswith('data:') and '\"id\":3' in l:
-        d = json.loads(l[5:])
-        t = d['result']['content'][0]['text']
-        print('isError:', d['result'].get('isError', False))
-        print(t[:200]); break"
-EOF
+cd solutions/mcp-gw/tests
+sh sse-call.sh https://127.0.0.1:8888/github/default tools/list
+sh sse-call.sh https://127.0.0.1:8888/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'
 ```
 
-预期输出（实测原文）：
+预期输出（实测形态）：`{"jsonrpc":"2.0","id":2,"result":{"tools":[…]}}`（48 工具）+
+检索真实仓库文本；**PASS 标准**：`.result.tools | length == 48` / isError≠true 且文本
+不含 login/device 引导。
 
-```
-POST initialize 202
-POST tools_list 202
-POST search 202
---- b) initialize：serverInfo ---
-"serverInfo":{"name":"github-mcp-server"
---- c) tools/list：工具数 ---
-48 tools
---- d) search：真实数据（截 200 字符）---
-isError: False
-<真实仓库检索文本（json 列表/仓库名）>
+**e) 逐站路径核验（gerrit/jenkins/atlassian 同形）**
+
+```bash
+sh sse-call.sh https://127.0.0.1:8888/gerrit/alice tools/list
+sh sse-call.sh https://127.0.0.1:8888/jenkins/alice getJobs '{}'
+sh sse-call.sh https://127.0.0.1:8888/atlassian/alice confluence_search '{"query":"type=space","limit":3}'
 ```
 
-**PASS 标准**：三条 POST 均 **202**（supergateway 异步语义：202=已受理，响应走 SSE 流）；
-serverInfo=github-mcp-server；工具数 ≥1（实测 48）；search isError=False 且文本不含
-login/device 引导（=真实数据；容器 env 无有效 token 时为设备流引导——协议通、数据需
-token，见 §⑥）。
-
-> ⚠️ 健壮性注记（实测）：向 `/message` POST **畸形 JSON** 会使 supergateway 2.7.0
-> 崩溃退出（body-parser 未捕获异常）→ 容器重启（`make reload` 恢复）。本节命令已用
-> 文件形态规避 shell 转义损坏；自研客户端务必发送合法 JSON。
+（`<user>` 段=部署配置 services 对应用户名；401=该用户凭证无效——§⑦ 轮换。）
 
 ### 2.4 验证核对表
 
 | 命令 | PASS 标准 | 失败排查 |
 |---|---|---|
-| a) curl SSE | `event: endpoint` + sessionId | 连接拒绝=地址/端口形态错（2.1 表）；宿主 8888 无监听=ports 未生效属预期（用 docker exec 包裹形态） |
-| b) initialize | POST **202** + 流中 serverInfo.name | 404=sessionId 失效（重开 SSE 会话）；流空=等待加长 |
-| c) tools/list | 202 + 工具数 ≥1（实测 48） | 空=聚合子进程未起（docker logs mcp-gw 查 github-mcp-server） |
-| d) search | isError=False + 真实文本 | 设备流引导=无 token；401/403=token 失效（§⑦ 轮换） |
+| a) curl SSE | `event: endpoint` + sessionId | 连接拒绝=ports 未打开（注释态属预期）；证书告警=加 -k 或导入信任 |
+| b/c) sse-call initialize/tools/list | 202 + 流中 serverInfo/48 工具 | 空=实例未起（docker logs mcp-gw 查 caddy/supergateway 日志） |
+| d) search 真实数据 | isError=False + 真实文本 | 设备流引导=github 无 token；401=对应用户凭证失效（§⑦ 轮换） |
 
 ## ③ 接入 DSH 步骤（stdio 形态）
 

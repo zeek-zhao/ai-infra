@@ -71,6 +71,14 @@ if [ -n "${GERRIT_URL:-}" ]; then
   fi
 fi
 
+# v3 单端口 HTTPS：部署侧渲染产物在位（Makefile 挂载 /etc/mcp-gw/render 只读）→
+# supervisord 按渲染编排（caddy + supergateway 实例×N——配置驱动，零静态 conf）
+if [ -f /etc/mcp-gw/render/supervisord.conf ]; then
+  mkdir -p /tmp/mcp-gw-logs && chmod 0777 /tmp/mcp-gw-logs 2>/dev/null || true
+  echo "[entrypoint] 渲染编排启动（/etc/mcp-gw/render/supervisord.conf——caddy+supergateway 实例×N）"
+  exec gosu "${PUID}:${PGID}" /usr/bin/supervisord -n -c /etc/mcp-gw/render/supervisord.conf
+fi
+
 # 执行分流（四站 sse 编排为缺省：supervisord 四程序——8888 github/8890 gerrit/
 # 8891 atlassian/8892 jenkins；显式传参=自定义单进程 gosu 直跑形态）
 if [ "$#" -eq 0 ]; then
