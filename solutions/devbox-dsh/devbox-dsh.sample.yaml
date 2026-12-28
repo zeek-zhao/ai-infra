@@ -109,6 +109,11 @@ dsh:
   # 默认：/home/<dev_user>/.dsh（持久 HOME 卷内，跨 down/up 保留）；
   # 可取值：容器内绝对路径（改 dev_user 时此处必须同步）
   home: /home/dev/.dsh
+  # DSH 数据目录宿主挂载源（需求方 2026-12-28 补充拍板）：make up bind 至容器
+  # /home/dev/.dsh——插件清单/配置持久化于宿主本地目录，git 备份自然适用（node_modules
+  # 由 dsh-home/.gitignore 排除）；Makefile up 自动预创建+PUID:PGID chown+权限一致硬检测
+  # 默认：dsh-home（=本方案目录下 dsh-home/）；可取值：相对（方案目录下）或宿主绝对路径
+  dsh_home: dsh-home
   # Web 访问信任 token（声明式预留）。实测口径（2026-12-27，dsh 0.3.0-rc.5）：dsh web
   # 无 token 注入通道——无 --token 旗标（web --help 全量核对）/DSH_WEB_TOKEN、DSH_TOKEN
   # 环境变量被忽略（容器实测）/profile 配置与 dump-config-schema 均无 token 键/
@@ -116,9 +121,11 @@ dsh:
   #   留空（推荐）→ dsh 启动自动生成，make up 末尾打印带 token 登录链接（一键进入）
   #   填写 → 暂不生效（make up 提示以启动生成为准；dsh 升级支持注入后接线——拍板项）
   token: ""
-  # 插件清单（需求方提供 2026-12-27；构建期逐个 `dsh plugin add` 最新兼容版烘焙进镜像
-  # ——/opt/dsh-appdata 首启播种进 DSH_HOME，随后随 HOME 卷持久；安装失败的逐个记录在
-  # 镜像 /opt/dsh-appdata/plugins-install-report.txt，不阻塞其余）。逐项用途可后补：
+  # 插件清单（需求方提供 2026-12-27）——镜像瘦身拍板后语义=运行期批量安装清单：
+  # 镜像默认仅烘焙 dshmarket（插件市场）一个核心插件，本清单由容器内 dsh-plugins
+  # 脚本逐个/批量安装（docker exec devbox-dsh dsh-plugins install <插件名>... 或
+  # make plugins ARGS="install <插件名>..."；幂等、失败清单不阻塞、pending 场景
+  # 如实提示依赖服务）。逐项用途可后补：
   plugins:
     - "@liustack/modlens"                       # （用途后补）
     - "@liustack/modsearch"                     # （用途后补）
