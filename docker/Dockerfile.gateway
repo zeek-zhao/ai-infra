@@ -1,12 +1,14 @@
-# docker/Dockerfile.gateway —— 组件化网关（阶段 D 修订：xray 默认+sing-box 可选双装 D21；
+# docker/Dockerfile.gateway —— 组件化网关（v4.1.1 纯环境层：应用脚本/入口/编排
+# conf/模板 = solutions/gateway/services/ 运行态挂载（make up bind×4），应用迭代
+# 零镜像重建；镜像仅保留运行环境：caddy/supervisor/python 库/zeroconf/qrcode/
+# node/homepage 产物/二进制组件）
 # homepage in-gateway 默认启用 D20——多阶段 node:24-slim 构建 gethomepage 源码，
-# final 携 node 运行时（重量代价如实记录：镜像体积增加 ~300MB））
+# final 携 node 运行时（重量代价如实记录：镜像体积增加 ~300MB）
 # 版本全部 probe 实测（阶段 B 留档）；安装源官方上游直连禁 mirror
-# M11：homepage 版本锁定（全局 ARG——首个 FROM 前声明方为全局；probe 探测登记 v0.11.0）
+# M11：homepage 版本锁定（全局 ARG——首个 FROM 前声明方为全局）
 ARG HOMEPAGE_VERSION=v2.11.0
 FROM ghcr.io/zeek-zhao/ai-infra/base:stable AS runtime-base
 
-# ── homepage builder（gethomepage 源码构建）────────────────────────
 # ── homepage builder（gethomepage 源码构建；M11 版本锁定=probe 探测登记）──
 FROM node:24-slim AS homepage-builder
 ARG HOMEPAGE_VERSION
@@ -28,7 +30,7 @@ RUN apt-get update \
 
 # mDNS 广播层（zeroconf——mdns-announce.py 依赖；probe 版本 0.154.1
 # requires-python >=3.11 实测登记 2026-12-27；宿主零配置解析依赖镜像内广播器常驻）
-RUN pip3 install --no-cache-dir --break-system-packages 'zeroconf==0.154.1'
+RUN pip3 install --no-cache-dir --break-system-packages 'zeroconf==0.154.1' 'qrcode==8.2'
 
 ARG CADDY_VERSION=v2.11.9
 ARG TAILSCALE_VERSION=v1.106.6
@@ -58,8 +60,9 @@ RUN curl -fsSL "https://pkgs.tailscale.com/stable/tailscale_${TAILSCALE_VERSION#
     && mv /tmp/tailscale_${TAILSCALE_VERSION#v}_amd64/tailscale /tmp/tailscale_${TAILSCALE_VERSION#v}_amd64/tailscaled /usr/local/bin/ \
     && tailscale --version | head -1 && rm -f /tmp/ts.tgz
 
-# xray（默认启用，D21）；发行 zip 由构建脚本预下载到 docker/gateway/（buildkit 大文件
-# 直连间歇 SSL 失败——宿主/CI workflow 下载后 COPY；文件 .gitignore 不入库）
+# xray（默认启用，D21）；发行 zip 由 CI preload.py 预下载进构建上下文
+# （buildkit 大文件直连间歇 SSL 失败——.github/ci/preload.py 下载后 COPY；
+#  文件 .gitignore 不入库）
 COPY docker/gateway/Xray-linux-64.zip /tmp/xray.zip
 RUN curl -fsSL "https://github.com/XTLS/Xray-core/releases/download/${XRAY_VERSION}/Xray-linux-64.zip.dgst" | awk '/^SHA2-256=/{printf "%s  /tmp/xray.zip\n", $2}' | sha256sum -c -
 RUN python3 -c "import zipfile; zipfile.ZipFile('/tmp/xray.zip').extract('xray', '/usr/local/bin/tmpx')" \
@@ -101,14 +104,9 @@ COPY --from=homepage-builder /build/.next/static /opt/homepage/.next/static
 COPY --from=homepage-builder /build/public /opt/homepage/public
 
 # 统一质检中心（R-A）与 certgen（R-C）与入口（批 1 缺陷修复：秒退）入库脚本
-COPY docker/gateway/selfcheck-reporter.py /opt/ai-infra/selfcheck-reporter.py
-COPY docker/gateway/route-sync.py /opt/ai-infra/route-sync.py
-COPY docker/gateway/mdns-announce.py /opt/ai-infra/mdns-announce.py
-COPY docker/gateway/supervisord-gw.conf /opt/ai-infra/supervisord-gw.conf
-COPY docker/gateway/gateway-entrypoint.sh /opt/ai-infra/gateway-entrypoint.sh
-RUN chmod 0755 /opt/ai-infra/selfcheck-reporter.py /opt/ai-infra/route-sync.py \
-    /opt/ai-infra/mdns-announce.py /opt/ai-infra/gateway-entrypoint.sh \
-    && mkdir -p /etc/gateway/certs /etc/caddy/services /etc/caddy/dynamic
+# v4.1.1 目录迁移：应用脚本/入口/编排 conf 全量运行态挂载（solutions/gateway/
+# services/ → /opt/ai-infra/，make up bind×4；镜像=纯环境层，应用迭代零镜像重建）
+RUN mkdir -p /etc/gateway/certs /etc/caddy/services /etc/caddy/dynamic /opt/ai-infra/scripts
 
 # homepage config 目录（卡片=route-sync 合成 services.yaml——v3 清理镜像烘焙
 # custom-services.yaml：homepage 仅读固定文件名，该文件从不被读取（源码实证））
@@ -117,8 +115,7 @@ RUN mkdir -p /opt/homepage/config
 ENV NODE_ENV=production \
     HOMEPAGE_ENABLED_DEFAULT=true
 
-# 渲染模板与入口（D28：模板唯一真源=docker/gateway/templates，镜像内含默认基线）
-COPY docker/gateway/templates /usr/lib/ai-infra/gateway/templates
+# v4.1.1：渲染模板=运行态挂载（services/caddy → /etc/caddy/templates）
 
 # 冒烟自检（caddy validate 语义由部署配置校验承担；此处组件二进制在位 + homepage 产物在位）
 RUN caddy version \
@@ -127,10 +124,10 @@ RUN caddy version \
     && cloudflared --version \
     && tailscale --version | head -1 \
     && test -f /opt/homepage/.next/BUILD_ID \
-    && test -f /usr/lib/ai-infra/gateway/templates/caddy/baseline.caddy.tpl \
     && echo gateway-smoke-ok
 
 EXPOSE 443 80
 
-# 容器入口（批 1 缺陷修复：秒退四项——certgen→Caddyfile→daemon→exec caddy 前台）
+# 容器入口（v4.1.1：脚本运行态挂载覆盖 /opt/ai-infra/entrypoint.sh——镜像内不再
+# 烘焙应用脚本；运行必须经 make up bind 挂载——纯环境层镜像）
 ENTRYPOINT ["/opt/ai-infra/gateway-entrypoint.sh"]
