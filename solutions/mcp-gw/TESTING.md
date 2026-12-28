@@ -61,7 +61,19 @@ cd solutions/mcp-gw && bats tests/mcp-gw.bats
 # 新版 bats（可选）：BATS_BIN=$HOME/.local/bin/bats bats --tap tests/mcp-gw.bats
 ```
 
-**逐站可复制冒烟命令**（REQUEST 行见 TESTING.md 附注；stdin 保持 8 秒收响应）：
+**逐站可复制冒烟命令**（sse-call.sh 两阶段调用器——四站 sse 端点 8888 github/8890 gerrit/8891 atlassian/8892 jenkins）：
+
+```bash
+cd solutions/mcp-gw/tests
+CONTAINER=mcp-gw sh sse-call.sh 8888 tools/list                                # github 工具清单（48）
+CONTAINER=mcp-gw sh sse-call.sh 8888 search_repositories '{"query":"ai-infra mcp","perPage":1}'   # github 真实检索
+CONTAINER=mcp-gw sh sse-call.sh 8892 tools/list                                # jenkins 工具清单（12）
+CONTAINER=mcp-gw sh sse-call.sh 8892 getJobs '{}'                              # jenkins 真实任务
+CONTAINER=mcp-gw sh sse-call.sh 8890 get_most_recent_cl '{"user":"你的gerrit用户名"}'   # gerrit 真实变更
+CONTAINER=mcp-gw sh sse-call.sh 8891 confluence_search '{"query":"type=space","limit":3}'   # confluence 真实空间（token 须有效）
+```
+
+**stdio 形态（互补；无需端口暴露立即可用）**：
 
 ```bash
 # github（真实公开仓检索）

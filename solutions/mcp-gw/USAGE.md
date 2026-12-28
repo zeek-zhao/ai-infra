@@ -33,12 +33,25 @@ mcp-gw = MCP 聚合网关：一个容器聚合四站 MCP server，对客户端�
 > 实名口径：gerrit 无 list_projects（用 get_most_recent_cl）；jenkins 工具为 camelCase
 > （getJobs 非 get_jobs）；atlassian 0.25.x 为 confluence_* 前缀体系（无 get_confluence_spaces）。
 
-### 访问形态（两种）
+### 访问形态（两种+四站 sse 端点）
 
 | 形态 | 路径 | 状态 |
 |---|---|---|
 | ① gateway 反代（默认） | gateway 按 label 动态发现本容器，反代 `/mcp/*` → 容器 8888（同网容器名解析） | 部署即生效（label 已内置） |
-| ② ports 直连（可选） | sample 取消注释 `# ports: ["8888:8888"]` → 1:1 直映射（内外端口一致，局域网直接用——直连编排已支持，实测宿主 8888 SSE 可达） | 取消注释 + make up 即生效；默认注释态=零暴露 |
+| ② ports 直连（可选） | sample 取消注释 `# ports: ["8888:8888", "8890:8890", "8891:8891", "8892:8892"]` → 四站 sse 端点 1:1 直映射（局域网直接用——直连编排已支持，实测宿主 8888 SSE 可达） | 取消注释 + make up 即生效；默认注释态=零暴露 |
+
+### 四站 sse 端点表（supervisor 四程序编排——每站一个 sse 端点；需求方 2026-12-28 拍板）
+
+| 端点 | 站 | 容器内 URL（同网容器名形态） | tools/list 实测 |
+|---|---|---|---|
+| 8888 | github | http://mcp-gw:8888/sse | 48 工具 |
+| 8890 | gerrit | http://mcp-gw:8890/sse | 7 工具 |
+| 8891 | atlassian | http://mcp-gw:8891/sse | 96 工具 |
+| 8892 | jenkins | http://mcp-gw:8892/sse | 12 工具 |
+
+> 宿主直连=ports 取消注释后 `http://<宿主IP>:<端口>/sse`；经 gateway 反代=/mcp/* 前缀
+> 形态（路径以 gateway 渲染为准）。选型记录：supergateway 单 --stdio 限制下，多端口比
+> 单端口多路径直观稳定（需求方确认）。
 
 ## ② URL 接入（任意 MCP 客户端通用形态）
 
@@ -49,29 +62,33 @@ mcp-gw = MCP 聚合网关：一个容器聚合四站 MCP server，对客户端�
 | a) ports 映射直连 | `http://<宿主IP>:8888/sse` | 局域网临时直连调试（1:1，内外端口一致） | **直连编排已支持**——sample 取消注释 `ports` 行 → make up 即监听宿主 8888（实测 SSE 事件流可达）；同网容器名 `http://mcp-gw:8888/sse` 亦可 |
 | b) gateway 反代 | `https://<宿主IP>:8000/mcp/sse` | 零暴露默认形态（统一入口；TLS 由 gateway 终止） | gateway 8000 实测=**HTTPS**（需求方原文 http 按实测修正）；`/mcp/sse` 当前实测返回 HTML=**gateway route-sync 尚未渲染 mcp 路由段**——渲染就绪后形态即此（SSE 流形态已容器内实测，见 2.3） |
 
-> 聚合范围（重要实测口径）：URL/sse 暴露的工具=**github 站 48 个**（supergateway 以
-> github-mcp-server 为聚合子进程——CMD 固定）；jenkins/gerrit/atlassian 三站当前走
-> §③④ 的 stdio 形态（四站全聚合经 URL=后续扩展，拍板在案）。
+> 聚合范围（round-12 实测更新）：**四站 sse 端点各自聚合本站工具**——8888=github 48、
+> 8890=gerrit 7、8891=atlassian 96、8892=jenkins 12（supervisor 四程序编排，每站
+> supergateway 独立 stdio 子进程）。round-8 前形态（仅 8888 聚合 github）已由本轮
+> 修复取代；DSH/Magpie 接入 = 每站一条 mcpServers sse 条目（见 2.2）。
 
-### 2.2 通用接入配置（可直接复制）
+### 2.2 通用接入配置（可直接复制——四站 sse 条目形态）
 
-任意支持 SSE transport 的 MCP 客户端（DSH/Magpie/Cursor 等）：
+任意支持 SSE transport 的 MCP 客户端（DSH/Magpie/Cursor 等）——**每站一条 mcpServers
+条目，凭证零出容器**（部署侧已接线）：
 
 ```json
 {
   "mcpServers": {
-    "mcp-gw": {
-      "url": "https://<宿主IP>:8000/mcp/sse",
-      "transport": "sse"
-    }
+    "mcp-gw-github":     { "url": "http://<宿主IP>:8888/sse", "transport": "sse" },
+    "mcp-gw-gerrit":     { "url": "http://<宿主IP>:8890/sse", "transport": "sse" },
+    "mcp-gw-atlassian":  { "url": "http://<宿主IP>:8891/sse", "transport": "sse" },
+    "mcp-gw-jenkins":    { "url": "http://<宿主IP>:8892/sse", "transport": "sse" }
   }
 }
 ```
 
-- gateway 反代就绪后用上式（零暴露默认形态）；
-- ports 直连生效后改为：`"url": "http://<宿主IP>:8888/sse"`；
-- 同网客户端（如宿主上的 DSH）立即可用：`"url": "http://mcp-gw:8888/sse"`（容器名解析）；
-- DSH 配置落点指引见 [§③](#③-接入-dsh-步骤stdio-形态)；Magpie 落点指引见 [§④](#④-接入-magpie-等-agent-步骤stdio-形态)。
+- 宿主直连：ports 取消注释（四端口）后如上；**零暴露默认形态**=同网客户端用容器名
+  `http://mcp-gw:<端口>/sse`（DSH 宿主场景经 docker exec stdio 形态见 §③——立即可用）；
+- gateway 反代就绪后 `<宿主IP>:<端口>` 可换 `https://<gateway>/mcp/*` 前缀形态；
+- DSH 配置落点指引见 [§③](#③-接入-dsh-步骤stdio-形态)；Magpie 落点见 [§④](#④-接入-magpie-等-agent-步骤stdio-形态)；
+- stdio 形态（docker exec 逐站条目）保留为 §③④——两种形态互补（URL 需端口暴露，
+  stdio 零暴露立即可用）。
 
 ### 2.3 命令行验证（可直接复制，逐条含预期输出）
 

@@ -111,6 +111,7 @@ up:
 	done; \
 	[ "$$ok" = "1" ] || { echo "ERROR: 90s 未就绪（make logs 排查）"; docker logs --tail 50 mcp-gw || true; exit 1; }; \
 	echo "[up] mcp-gw 就绪（supergateway sse :$$CPORT 监听）"; \
+	echo "[up] 四站 sse 端点: 8888 github | 8890 gerrit | 8891 atlassian | 8892 jenkins（接入配置见 USAGE §②）"; \
 	echo "[up] 逐站测试: bats tests/mcp-gw.bats（13 用例含 L3 ⑩-⑬）——分站可复制命令见 TESTING.md §4"
 
 reload:
