@@ -1,38 +1,53 @@
-# docker/Dockerfile.devbox-dsh —— DSH 差量层（D19：FROM devbox-ssh；D27：无 VPN 端口）
-# builder：node:24-slim 解析 @deepseek-ai/dsh + playwright chromium 烘焙
-# 如实注记：@deepseek-ai/dsh 为 npm 探测安装（包不可得时落骨架占位——DSH 差量细节留方案里程碑）
-# BUILD_BASE_REF：CI 传上游 registry digest ref（全局 ARG，作用于 final FROM）
+# docker/Dockerfile.devbox-dsh —— DSH 应用差量层（D19：FROM devbox-ssh 精简版；D27：无 VPN 端口）
+# v4 瘦身架构（需求方拍板）：镜像=干净基座+仅 dsh 应用本体烘焙（node 全局 dsh+pnpm+符号
+# 链接）；conf/entrypoint/服务编排/插件管理脚本全部运行态挂载不入镜像——镜像内零
+# devbox-dsh 专属烘焙（冒烟断言：/opt/dsh-appdata、devbox-dsh.conf、wrapper、dsh-plugins
+# 均不存在于镜像本体）。运行期由 make up bind ×N 装配：
+#   services/entrypoint.sh     → /usr/local/bin/entrypoint.sh（串行就绪链，覆盖基座入口）
+#   services/supervisord-main.conf → /etc/supervisor/supervisord-dsh.conf（主配 include conf.d）
+#   services/{sshd,ttyd,filebrowser,dsh}.conf → /etc/supervisor/conf.d/（每服务一文件）
+#   dsh-plugins                → /usr/local/bin/dsh-plugins（容器内插件管理 CLI）
+#   dsh_home（YAML）           → /home/dev/.dsh（DSH 数据目录宿主挂载，权限一致硬检测）
+# 版本口径：npm registry 最新稳定版（dist-tag latest，2026-12-27 实测=0.3.0-rc.5；
+# 宿主桌面端对齐版=0.3.0-rc.4，升 ARG 一行走 CI 重建）。
 ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
 
-FROM node:24-slim AS dsh-builder
-
-RUN rm -rf /build/node_modules /build/package-lock.json \
-    && mkdir -p /opt/dsh /build/node_modules/@deepseek-ai \
-    && export PLAYWRIGHT_BROWSERS_PATH=/opt/dsh/ms-playwright \
-    && npm exec --yes --package playwright@1.49.0 -- playwright install --with-deps chromium
-
-RUN mkdir -p /opt/dsh/node_modules /opt/dsh/ms-playwright \
-    && { npm view @deepseek-ai/dsh version >/dev/null 2>&1 \
-         && npm install @deepseek-ai/dsh --no-audit --no-fund \
-         && cp -R node_modules/@deepseek-ai /opt/dsh/node_modules/ \
-         || echo "npm: @deepseek-ai/dsh 不可得（骨架占位）"; }
-
-# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
 FROM ${BUILD_BASE_REF}
 
-# DSH 差量（npm 运行时继承 devbox-ssh node ✓；chromium 烘焙在 /opt/dsh/ms-playwright）
-COPY --from=dsh-builder /opt/dsh /opt/dsh
-ENV PLAYWRIGHT_BROWSERS_PATH=/opt/dsh/ms-playwright
+# DSH CLI + pnpm 版本（ARG 定版可复现；基底 node 层 v24.11.0 + npm 11.6.1 容器内实测）
+ARG DSH_VERSION=0.3.0-rc.5
+ARG PNPM_VERSION=12.31.0
 
-# settings.yaml / entrypoint.d / versions.json 骨架（方案里程碑细化）
-COPY docker/devbox-dsh/ /opt/dsh/etc/
-RUN printf 'dsh: skeleton\n' > /opt/dsh/versions.json
+# DSH 应用本体全局安装（仅此一层 dsh 专属烘焙；conf/entrypoint/服务编排零烘焙）+
+# dsh/pnpm 符号链接至 /usr/local/bin（需求方问题①修复：node 层 bin 仅在镜像 ENV PATH，
+# su -/部分登录 shell 重置 PATH 后不可达——/usr/local/bin 全形态在位）
+# 如实注记（engines）：@deepseek-ai/dsh@0.3.0-rc.5 声明 node ^24.22.3 || >=26.13.1，
+# 基底 node v24.11.0 低于声明——npm 默认 engine-strict=false 安装不阻断（实测），
+# CLI 与 web 服务运行实测正常（probe 2026-12-27）；基底 node 升版后本层零改动消除注记。
+RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@${PNPM_VERSION}" \
+    && ln -sf "$(command -v dsh)" /usr/local/bin/dsh \
+    && ln -sf "$(command -v pnpm)" /usr/local/bin/pnpm \
+    && /usr/local/bin/dsh --version \
+    && pnpm --version
 
+# 镜像内零 devbox-dsh 专属烘焙断言（v4 瘦身架构硬校验——运行态挂载形态的镜像侧镜像契约）：
+# 无 appdata/无管理脚本/无 wrapper/无 devbox-dsh conf；conf.d 仅基底内容（devbox.conf）；
+# entrypoint=基座版（无 devbox-dsh 串行链标记）
+RUN test ! -e /opt/dsh-appdata \
+    && test ! -e /usr/local/bin/devbox-dsh-web.sh \
+    && test ! -e /usr/local/bin/dsh-plugins \
+    && test ! -e /etc/supervisor/conf.d/devbox-dsh.conf \
+    && test ! -e /etc/supervisor/conf.d/sshd.conf \
+    && ! grep -q "entrypoint-dsh" /usr/local/bin/entrypoint.sh 2>/dev/null \
+    && echo devbox-dsh-slim-smoke-ok
+
+# 端口声明（config/ports.yaml dsh-web=8080；默认零暴露——ports 映射/经 gateway 反代）
+# ENV 兜底：make up 未注入时 supervisord conf %(ENV_*)s 展开仍有值
+ENV DSH_WEB_PORT=8080
+ENV DSH_PROFILE=web
 EXPOSE 8080
 
-# 冒烟自检（dsh 差量在位；chromium headless 执行冒烟降级为产物在位——执行闭环留方案里程碑）
-RUN test -d /opt/dsh/node_modules \
-    && CHROMIUM=$(find /opt/dsh/ms-playwright -name chrome -o -name headless_shell 2>/dev/null | head -1) \
-    && { [ -n "$CHROMIUM" ] && "$CHROMIUM" --headless --no-sandbox --disable-gpu --dump-dom about:blank >/dev/null 2>&1 \
-         || echo "WARN: chromium 执行冒烟未闭环（产物在位检查通过）"; } \
-    && echo devbox-dsh-smoke-ok
+# CMD：继承基座形态（supervisord -c 基座 conf）——本镜像永独立运行形态不可用
+# （conf/entrypoint 均运行态挂载）；实际运行由 make up 显式覆盖：
+# --entrypoint /usr/local/bin/entrypoint.sh <镜像> supervisord -n -c /etc/supervisor/supervisord-dsh.conf
+CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/conf.d/devbox.conf"]

@@ -5,7 +5,8 @@
 #   1) make config（或 cp gateway.sample.yaml gateway.yaml）
 #   2) 填写各项（语义/默认/可取值见逐项注释）
 #   3) make certs → make up（读 gateway.yaml 唯一源部署；手编后重部署生效）
-# 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓。
+# 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓；
+#       恢复=从备份仓拉回放回本目录原位（solutions/gateway/gateway.yaml）。
 # 注释纪律：逐项注释只放键上一行；端口映射注释态例外=值尾随 1:1 服务名标注。
 # 凭据纪律：组件凭据=文件路径引用（编排读取文件内容+0600 校验；零入库零回显——
 # 部署编排宿主读文件后经 env 传导容器；sample 占位路径由部署者填写实际路径）。
@@ -74,6 +75,7 @@ filebrowser_root: /work
 # ── 证书路径（容器内路径）──
 # 部署侧 certgen 产物 output/certs/ 经 ro 挂载至容器内路径
 tls_cert: /etc/gateway/certs/gateway.crt
+# 与 tls_cert 成对
 tls_key: /etc/gateway/certs/gateway.key
 
 # ── 网络 ──

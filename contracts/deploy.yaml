@@ -14,6 +14,7 @@
 #      非交互默认值：deploy_root=~/ai-infra、solution=devbox-ssh、image=
 #      ghcr.io/zeek-zhao/devbox-ssh:stable、port=2222（config/ports.yaml 真源）、
 #      published=false、probe=bash TCP 探测。
+# [STATUS: deferred] gateway minimal viable scope: this contract is deferred from active maintenance (deploy-kit era artifact or non-gateway consumption). Will resume when the corresponding solution enters development.
 
 contract: deploy
 version: 1.0.0

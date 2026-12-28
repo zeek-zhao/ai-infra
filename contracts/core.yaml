@@ -10,6 +10,7 @@
 #   5. 新增函数须有 ≥2 个真实消费者（见 consumers 字段），否则不进核心层。
 #   6. 变更函数签名或返回语义必须升 version 并写 migrate 说明。
 #   7. 每个函数带 status: declared|implemented 与 step（开工顺序步骤号）；状态单向流动，转 implemented 时该函数全部 returns 当次补齐用例（规则见 docs/global/02-开发工作流.md）。
+# [STATUS: deferred] gateway minimal viable scope: this contract is deferred from active maintenance (deploy-kit era artifact or non-gateway consumption). Will resume when the corresponding solution enters development.
 
 contract: core
 version: 1.0.0

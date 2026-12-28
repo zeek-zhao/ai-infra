@@ -4,7 +4,8 @@
 # 职责（单制品一次调用完成）：预下载（gateway/mcp-gw 特例，版本单源=Dockerfile ARG）
 # → skip-check（M2：input hash 基线 cache + registry manifest digest 比对）
 # → buildx build --load（BUILD_BASE_REF=上游 registry digest ref，D4 不重编）
-# → 探活冒烟 → push（stable + stable-<当日>；PR 语境只测不推，D23）
+# → 探活冒烟 → push（stable + stable-<当日>；devbox-dsh 特例=stable-dsh-<DSH_VERSION>
+#   无日期 tag——需求方 2026-12-27 批准；PR 语境只测不推，D23）
 # → digest 输出（outputs.digest → 下游 --build-base-ref）
 #
 # 调用：uses: ./.github/workflows/build-reusable.yml

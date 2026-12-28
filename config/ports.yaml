@@ -62,23 +62,9 @@ ports:
     published: false
     loopback: false
     note: FileBrowser 数据视图（可写，经 gateway 反代）
-  - solution: devbox-ssh
-    service: filebrowser-system
-    port: 8082
-    host_port: null
-    protocol: tcp
-    published: false
-    loopback: false
-    note: FileBrowser 系统视图（只读）；单源定死 8082，消除「Caddy ask」双源歧义（修缺陷 #1）
-  - solution: devbox-ssh
-    service: dev
-    port: 3000
-    host_port: null
-    protocol: tcp
-    published: false
-    loopback: false
-    note: dev 服务端口预留（devbox-ssh 内；经 gateway 反代）
   # ── devbox-ssh-plus（= 精简 + debug，无新增端口）───────
+  # 3000（dev 预留）/8082（filebrowser-system 只读视图）已按需求方 2026-12-27 拍板移除
+  # （盘点取证：容器内无监听、无消费进程；实现域 EXPOSE 收敛随 fix/devbox-ssh-ports-prune）
   # ── devbox-dsh（D27：无 VPN 条目）──────────────────────
   - solution: devbox-dsh
     service: dsh-web

@@ -1,0 +1,6 @@
+# 正式配置不入公开仓（规范 docs/global/11 §4 Y2）：devbox-ssh.yaml = 部署态唯一源，
+# 备份走私有备份仓（恢复=拉回放回本目录原位）
+/devbox-ssh.yaml
+
+# 部署密钥与运行产物不入库（AGENTS.md 硬约束 1：密钥零入库）
+/.run/

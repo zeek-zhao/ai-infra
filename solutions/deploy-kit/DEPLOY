@@ -1,7 +1,0 @@
-#!/bin/sh
-# DEPLOY —— deploy-kit 部署套件入口（非交互：参数透传 deploy_suite_run）
-# 用法: DEPLOY [deploy_suite_run] [--config F] [--deploy-root D] [--image I]
-#            [--solution S] [--port N] [--skip-preflight]
-set -u
-export PYTHONPATH=/usr/lib/ai-infra/common/deploy
-exec python3 /usr/lib/ai-infra/common/deploy/deploy.py deploy_suite_run "$@"

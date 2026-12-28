@@ -11,6 +11,7 @@
 #   4. 坏快照（sha256 校验失败/缺清单/目录不可得）拒绝落位，复用 DEPLOY-BAK-001
 #      （errors.yaml exit 3），不新增码。
 #   5. compose 级 L1/L2 原位还原归 deploy 里程碑（03 §4.2 deploy 行），不在本契约。
+# [STATUS: deferred] gateway minimal viable scope: this contract is deferred from active maintenance (deploy-kit era artifact or non-gateway consumption). Will resume when the corresponding solution enters development.
 
 contract: backup
 version: 1.0.0

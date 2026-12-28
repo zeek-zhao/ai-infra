@@ -1,0 +1,11 @@
+# 正式版配置不入公开仓（需求方确认；备份=私有备份仓）
+mcp-gw.yaml
+config.yaml
+# 部署态产物（直连形态主要产出=deploy 日志；历史形态残留模式一并防御）
+output/
+certs/
+render/
+state/
+backups/
+preflight-reports/
+deploy.log

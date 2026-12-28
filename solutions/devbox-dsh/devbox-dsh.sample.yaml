@@ -1,0 +1,154 @@
+# =====================================================================
+# devbox-dsh.sample.yaml —— devbox-dsh 正式配置样例（最全配置项版本）
+# =====================================================================
+# 用法：
+#   1) make config   （= cp 本文件 → devbox-dsh.yaml，已存在则不覆盖）
+#   2) 按逐项注释填写（语义/默认/可取值）
+#   3) make up       （读 devbox-dsh.yaml 唯一源部署；手编后重新 make up 生效）
+# 备份：正式 devbox-dsh.yaml 已 gitignore（规范 Y2，不入公开仓）——推送到私有备份仓；
+#       恢复=从备份仓拉回放回本目录原位（solutions/devbox-dsh/devbox-dsh.yaml）。
+# 占位形式：与 devbox-ssh 样例同构维护——ORG 实值形态（需求方 2026-12-27 拍板先例）。
+# 方案定位：devbox-dsh = devbox-ssh 全量继承（sshd/ttyd/filebrowser 三服务 + 工具链 +
+#   omz + vim/LazyVim + UID/GID auto + dev_user 可配 + 密码 + 端口默认零暴露）
+#   + DSH 组件第四服务（@deepseek-ai/dsh 运行时；网页可访问；插件可装可更）。
+#   单容器四服务 supervisord 编排（docker/devbox-dsh/devbox-dsh-supervisor.conf）。
+# =====================================================================
+
+# ── 容器与镜像 ──────────────────────────────────────────────────────
+# 容器名（docker run --name / 容器间网络互连主机名；make down 按 此名 过滤清理）
+# 默认：devbox-dsh；可取值：小写字母数字连字符
+container_name: devbox-dsh
+
+# 镜像引用（规范 §2：只从 ghcr 拉取 CI 构建产物，禁止本地编译）
+# 默认：ghcr.io/zeek-zhao/ai-infra/devbox-dsh:stable
+# 可取值=stable（滚动最新）/ stable-dsh-<dsh版本>（版本锁定回退用）
+# tag 特例（需求方 2026-12-27 批准）：本制品无 stable-<yyyymmdd> 日期 tag——
+# 版本/配置不变不重建，重建由 Dockerfile/配置/dsh 版本变动驱动（skip-check hash）
+image: ghcr.io/zeek-zhao/ai-infra/devbox-dsh:stable
+
+# Docker 网络（容器间容器名互通通道；同网其他方案容器可直接 <container_name> 访问）
+# 默认：ai-infra-net；可取值：已存在或将自动创建的 bridge 网络名
+network: ai-infra-net
+
+# 时区（容器 TZ）
+# 默认：Asia/Shanghai
+tz: Asia/Shanghai
+
+# ── 登录用户归一（entrypoint 参数化，继承 devbox-ssh）──────────────
+# 登录用户名（entrypoint 归一命名：UID 被烘焙用户占用→usermod 继承式改名；
+# 空闲→useradd 新建；HOME=/home/<dev_user>；SSH/ttyd/filebrowser/DSH 服务均以此用户）
+# 默认：dev；可取值：任意 Linux 用户名（禁止 root）
+dev_user: dev
+
+# uid/gid 归一目标（挂载目录宿主/容器权限一致的基础：与宿主用户对齐即可互写）
+# 默认：auto（=部署时宿主 id -u / id -g 动态探测，消硬编码）；可取值：auto | 数字
+puid: auto
+pgid: auto
+
+# ── 登录密码 ────────────────────────────────────────────────────────
+# dev_user 的 SSH 密码登录密码（entrypoint chpasswd 设置；sshd PasswordAuthentication
+# 由 entrypoint drop-in 开启）。缺省 123（需求方拍板）——弱密码仅供开发调试，
+# 部署态请修改为强密码；正式值不入公开仓（本文件=样例）。
+user_password: "123"
+
+# ── 端口（默认零暴露；映射规则需求方拍板）───────────────────────────
+# 容器内服务监听端口（容器内 ss -tlnp 实测 2026-12-27，镜像端口真源 config/ports.yaml）：
+#   sshd=22（LISTEN 0.0.0.0:22 + [::]:22，sshd 进程）
+#   ttyd=7681（LISTEN 0.0.0.0:7681）
+#   filebrowser=8081（LISTEN *:8081）
+#   dsh web=8080（LISTEN <容器主接口IP>:8080——dsh web 仅收具体接口字面量，wildcard 拒收）
+#   （容器内 127.0.0.11:37473 为 docker 内嵌 DNS，非服务端口）
+# 主机映射规则（需求方拍板）：sshd 22→宿主 2222；其余端口与容器内 1:1 映射
+#   （7681:7681 / 8081:8081 / 8080:8080）
+# 宿主端口映射表（host: container；空 {} = 零 -p 映射）
+# 默认生效形态=零暴露（{}）——一切访问走容器间网络（docker network + 容器名直达）
+# 调试暴露形态（用时取消下行注释即可；1:1 规则已按拍板预写好）：
+# ports: {"2222": 22, "7681": 7681, "8081": 8081, "8080": 8080}
+ports: {}
+
+# ── 卷挂载 ──────────────────────────────────────────────────────────
+volumes:
+  # 用户数据 bind mount（D25：宿主↔容器同路径挂载 + 容器内固定 /work 工作区双映射，
+  # 权限一致可创建可删除——entrypoint 启动归一 + make up 预创建兜底）
+  # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（同路径可见 + 容器内 /work 可见）
+  work: .
+  # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件、authorized_keys
+  # 与 DSH 数据目录 ~/.dsh——profiles/已装插件随卷持久，升级镜像不丢插件）
+  # 默认：devbox-dsh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
+  home: devbox-dsh-home
+
+# ── FileBrowser 挂载根（配置化；支持多目录）─────────────────────────
+# filebrowser 数据视图根（容器内路径）。形态一=单根（字符串）：
+#   home               → /home/<dev_user>（缺省；用户数据视图）
+#   work               → /work（工作区视图；与默认工作区口径天然一致）
+#   /abs/container/path → 任意容器内绝对路径（字面量）
+# 形态二=多目录（列表，symlink 农场）：第 1 项=scope 根，其余以符号链接并入根内
+#   filebrowser_root: [home, work]   # 根=home，home 内出现 work→/work 链接
+# 注：filebrowser 原生 -r 单根限制——多目录经 symlink 农场实现（选型记录见交付报告）
+filebrowser_root: /work
+
+# ── DSH 组件（devbox-dsh 新增第四服务）─────────────────────────────
+dsh:
+  # DSH 版本口径（npm registry 最新稳定版 = dist-tag latest，@deepseek-ai/dsh 实测）。
+  # 权威源=Dockerfile ARG DSH_VERSION（构建期单一事实源——镜像 tag stable-dsh-<该值>
+  # 与镜像内容一致）；本值为部署口径注记：make up VER 探针回显 + make check 一致性
+  # 比对（不一致 WARN）。**dsh 版本变动 → CI 重建 → stable 滚动更新 + 生成
+  # stable-dsh-<新版本> tag**（skip-check hash 同时编入 ARG 与本值；无
+  # stable-<yyyymmdd> 日期 tag——需求方 2026-12-27 批准特例）。改版=ARG 与本值同步改。
+  # 默认：0.3.0-rc.5（npm registry latest 实测 2026-12-27）；宿主桌面端对齐版=0.3.0-rc.4
+  # 可取值：npm registry 上存在的任意 @deepseek-ai/dsh 版本号
+  version: "0.3.0-rc.5"
+  # DSH Web 面板容器内端口（config/ports.yaml dsh-web 唯一真源=8080；默认零暴露，
+  # 经 gateway 反代访问；宿主/局域网调试访问用上面 ports 映射）
+  # 默认：8080；可取值：1-65535（改此值=改容器内监听端口，偏离 ports.yaml 标准口径需网关侧配合）
+  web_port: 8080
+  # 启动的 DSH profile（$DSH_HOME/profiles/<profile>；web profile 首启自动从发行模板初始化）
+  # 默认：web（浏览器 UI 面）；可取值：web | tui | headless | rescue | 自建 profile 名
+  profile: web
+  # DSH 数据目录（容器内绝对路径；profiles/插件/pnpm 工作区均在此，随 volumes.home 卷持久）
+  # 默认：/home/<dev_user>/.dsh（持久 HOME 卷内，跨 down/up 保留）；
+  # 可取值：容器内绝对路径（改 dev_user 时此处必须同步）
+  home: /home/dev/.dsh
+  # DSH 数据目录宿主挂载源（需求方 2026-12-28 补充拍板）：make up bind 至容器
+  # /home/dev/.dsh——插件清单/配置持久化于宿主本地目录，git 备份自然适用（node_modules
+  # 由 dsh-home/.gitignore 排除）；Makefile up 自动预创建+PUID:PGID chown+权限一致硬检测
+  # 默认：dsh-home（=本方案目录下 dsh-home/）；可取值：相对（方案目录下）或宿主绝对路径
+  dsh_home: dsh-home
+  # Web 访问信任 token（声明式预留）。实测口径（2026-12-27，dsh 0.3.0-rc.5）：dsh web
+  # 无 token 注入通道——无 --token 旗标（web --help 全量核对）/DSH_WEB_TOKEN、DSH_TOKEN
+  # 环境变量被忽略（容器实测）/profile 配置与 dump-config-schema 均无 token 键/
+  # token 每启动随机生成不落盘（43 位字母数字，重启即换）。故当前语义：
+  #   留空（推荐）→ dsh 启动自动生成，make up 末尾打印带 token 登录链接（一键进入）
+  #   填写 → 暂不生效（make up 提示以启动生成为准；dsh 升级支持注入后接线——拍板项）
+  token: ""
+  # 插件清单（需求方提供 2026-12-27）——镜像瘦身拍板后语义=运行期批量安装清单：
+  # 镜像默认仅烘焙 dshmarket（插件市场）一个核心插件，本清单由容器内 dsh-plugins
+  # 脚本逐个/批量安装（docker exec devbox-dsh dsh-plugins install <插件名>... 或
+  # make plugins ARGS="install <插件名>..."；幂等、失败清单不阻塞、pending 场景
+  # 如实提示依赖服务）。逐项用途可后补：
+  plugins:
+    - "@liustack/modlens"                       # （用途后补）
+    - "@liustack/modsearch"                     # （用途后补）
+    - "@michengai/dsh-agency-agents"            # （用途后补）
+    - "@michengai/dsh-automation"               # （用途后补）
+    - "@michengai/dsh-skills-manager"           # （用途后补）
+    - "@y1x1n/dsh-prompt-optimizer"             # （用途后补）
+    - "billion-context"                         # （用途后补）
+    - "ds-harness-remote"                       # （用途后补）
+    - "dsh-better-sidebar"                      # （用途后补）
+    - "dsh-cnb"                                 # CNB 账号/仓库/云环境工具组
+    - "dsh-config-sync-plugin"                  # （用途后补）
+    - "dsh-context"                             # （用途后补）
+    - "dsh-github-flow"                         # GitHub PR/Issue 协作流程
+    - "dsh-image-gen"                           # （用途后补）
+    - "dsh-mermaid"                             # （用途后补）
+    - "dsh-mnemon"                              # 记忆中心（runtime/project 记忆）
+    - "dsh-notify-me"                           # （用途后补）
+    - "dsh-remote"                              # （用途后补）
+    - "dsh-rtk-workbench"                       # （用途后补）
+    - "dsh-search-index"                        # （用途后补）
+    - "dsh-session-manager"                     # （用途后补）
+    - "dsh-subagent-workspace-ui"               # （用途后补）
+    - "dsh-tool-manager"                        # （用途后补）
+    - "dsh-voice-mode"                          # （用途后补）
+    - "dshmarket"                               # （用途后补；社区插件市场）

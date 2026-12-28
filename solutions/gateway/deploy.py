@@ -32,7 +32,8 @@ except ImportError:
     yaml = None
 
 BASE = os.path.dirname(os.path.abspath(__file__))
-# v3 目录规整：本文件平铺方案根 solutions/gateway/（两层深）——ROOT=仓根 2×dirname
+# v4.1.1 目录迁移后本文件平铺方案根 solutions/gateway/（两层深）——ROOT=仓根
+# 2×dirname（origin/main 侧 3×dirname=旧 deploy-suite 路径修复，迁移后随位置收敛）
 ROOT = os.path.dirname(os.path.dirname(BASE))
 
 CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
@@ -320,7 +321,9 @@ def port_mappings(solution, container_port):
         cp = e.get("port", container_port)
         if not isinstance(cp, int) or not 1 <= cp <= 65535:
             cp = container_port
-        maps.append("127.0.0.1:%d:%s" % (hp, cp))
+        # 端口暴露规则（需求方 2026-12-27 拍板）：一律 1:1 端口对端口，
+        # 禁 127.0.0.1 回环前缀
+        maps.append("%d:%s" % (hp, cp))
     return maps
 
 
@@ -452,7 +455,9 @@ def deploy_suite_run(argv):
     with open(answers_env, "w", encoding="utf-8") as fh:
         for k in sorted(answers):
             fh.write("%s=%s\n" % (k, answers[k]))
-    os.chmod(answers_env, 0o600)  # 凭据态文件收 state/ 0600（v3 密钥归一）
+    # 权限 hygiene（需求方拍板：answers 0600——站点凭证零入库红线的落盘侧配套；
+    # answers 可能含 services.* 凭证；凭据文件同口径 0600 校验归一）
+    os.chmod(answers_env, 0o600)
     answers["ANSWERS_FILE"] = answers_env
     decl, err = do_render(solution, deploy_root, answers)
     if decl is None:
@@ -473,9 +478,9 @@ def deploy_suite_run(argv):
     for mp in maps:
         run_args += ["-p", mp]
     if not maps and declkv.get("published") == "true":
-        run_args += ["-p", "127.0.0.1:%s:%s" % (declkv["port"], declkv["port"])]
-    # 收敛 v2：GW_HTTPS_PORT 手编联动（gateway）——映射宿主端口与 caddy 监听同源。
-    # 端口决策（需求拍板）落位：两类拆分=容器内端口（GW_HTTPS_PORT/VPN_PORT）与
+        # 端口暴露规则（需求方拍板）：1:1 直映射，禁回环前缀
+        run_args += ["-p", "%s:%s" % (declkv["port"], declkv["port"])]
+    # 端口决策（需求方拍板）落位：两类拆分=容器内端口（GW_HTTPS_PORT/VPN_PORT）与
     # 宿主对外映射（HTTPS_HOST_PORT/VPN_HOST_PORT）；https 默认映射=服务门户例外
     # （需求方浏览器验收入口，LAN 直连对齐 ports.yaml loopback:false）；其余端口
     # （vpn 等）默认零暴露，VPN_PUBLISH=true 显式开启；HTTPS_PUBLISH=false=隧道
@@ -647,9 +652,15 @@ def deploy_suite_run(argv):
                          "-e", "EASYTIER_TOML=/etc/easytier/config.toml"]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
+    # env 传导键集=双方共存：gateway 多门全集（v4.1.1）+ mcp-gw 站点凭证集
+    # （services 配置→容器 env→各站进程消费；answers 在场才 -e）
     for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "SITE_DOMAIN", "GATEWAY_MDNS",
-                    "GATEWAY_TAILSCALE",
-                    "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED", "GATEWAY_VPN"):
+                    "GATEWAY_TAILSCALE", "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED",
+                    "GATEWAY_VPN", "GITHUB_MCP_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN",
+                    "JENKINS_URL", "JENKINS_USERNAME", "JENKINS_API_TOKEN",
+                    "GERRIT_URL", "GERRIT_USERNAME", "GERRIT_HTTP_PASSWORD",
+                    "CONFLUENCE_URL", "CONFLUENCE_PERSONAL_TOKEN", "JIRA_URL",
+                    "JIRA_PERSONAL_TOKEN"):
         val = declkv.get(env_key) or answers.get(env_key)
         if val:
             run_args += ["-e", f"{env_key}={val}"]
@@ -662,7 +673,25 @@ def deploy_suite_run(argv):
                 if lbl:
                     run_args += ["-l", lbl]
     run_args.append(declkv["image"])
-    emit("INFO", "拉起参数: %s" % " ".join(run_args))
+    # 拉起参数日志脱敏（需求方 2026-12-27 拍板 3）：-e 凭证 key 保留、值打码——
+    # 敏感键=TOKEN/PASSWORD/SECRET 模式；实际 docker 运行参数不脱敏（仅日志）
+    display_args = []
+    skip_next = False
+    for a in run_args:
+        if skip_next:
+            key, _, _ = a.partition("=")
+            if "TOKEN" in key or "PASSWORD" in key or "SECRET" in key:
+                display_args.append("%s=***" % key)
+            else:
+                display_args.append(a)
+            skip_next = False
+            continue
+        if a == "-e":
+            display_args.append(a)
+            skip_next = True
+            continue
+        display_args.append(a)
+    emit("INFO", "拉起参数(凭证已掩码): %s" % " ".join(display_args))
     r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + run_args, capture=True)
     if r.returncode != 0:
         report_add("RUN", "拉起容器", "FAIL", fix="检查镜像与参数（dk_cli 事件流）")

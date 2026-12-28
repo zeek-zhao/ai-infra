@@ -53,7 +53,7 @@ artifacts:
   - name: devbox-ssh            # 精简版（D28）
     from: [devbox-base, node, python, go, cli, monitor]   # 组合叠加（多阶段 COPY --from 合并）
     def: docker/Dockerfile.devbox-ssh
-    ports: {ssh: {container: 22, host: 8888, published: true, note: 常驻直映射✅}, ttyd: {container: 7681, host: null, via: gateway}, filebrowser: {container: [8081, 8082], host: null, via: gateway}, dev: {container: 3000, host: null, note: dev 服务预留}}
+    ports: {ssh: {container: 22, host: 8888, published: true, note: 常驻直映射✅}, ttyd: {container: 7681, host: null, via: gateway}, filebrowser: {container: 8081, host: null, via: gateway}}   # 3000/8082 已按需求方 2026-12-27 拍板移除（容器内无监听无消费方；盘点见交付记录）
     volumes: {home_dev: /home/dev, work: {mount: /work, type: bind, host_default: pwd, host_configurable: true, note: D25 用户数据 bind mount 宿主↔容器同路径权限一致}}
   - name: devbox-ssh-plus       # 大而全版（D28：= 精简 + debug）
     from: devbox-ssh
@@ -78,19 +78,18 @@ artifacts:
     ports: {mcp: {container: 8888, host: null, via: gateway}}
     software: {supergateway: "2.7.0", gerrit_mcp_server: "1.0.8（venv；PyPI 200 实测可得）", mcp_atlassian: "0.23.1（venv；PyPI 200 实测可得）", github_mcp_server: "v2.4.2（release+SHA256；v2.1.0 Linux_x86_64 资产 404 缺失升级——待核定）", jenkins_mcp_server: "1.0.3（npm 200 实测可得）", caddy: "v2.11.9", user: 10001}
   - name: magpie-gw
-    from: base                  # 自建候选：官方镜像保不住数据才启用（W9 实测）
+    from: magpie-upstream        # 2026-12-27 自建转正（需求方批准全套）：官方基底 digest 锁定
     def: docker/Dockerfile.magpie-gw
     ports: {api: {container: 3425, host: null, via: gateway, note: D29 需求方指定}, panel: {container: 3430, host: null, via: gateway}}
+    software: {bun: 最新兼容版（bun.sh 预置 /usr/local/bin）, plugins: "@magpie-community/{opencode-zen-free-auth,opencode-zcode-auth,opencode-workbuddy-auth,opencode-trae-auth,opencode-zed-auth,page-usage} 最新兼容", ofm: "magpie-our-free-model（mu-zi-lee）commit pin a069721（v0.9.11）", magpie: 继承官方基底（digest 锁定，跟随官方最新稳定版）}
+    tags: stable / stable-<yyyymmdd>（重建才有新日期） / stable-magpie-v<官方版本>（build-step.py magpie 特例锚点）
+    nightly: magpie-upstream-detect.yml 探测官方 latest digest 变化 → build.yml workflow_dispatch 注入重建（红不入库）
+    prune: scripts/prune-magpie-list.py（日期 retain-3 + 锚点保留最新 1）
     # 批 5（B2 关闭落位 §7.6）：官方 release 二进制 + SHA256SUMS 校验（sha256sum -c 防源头替换）。
     # version-probe 兼容性：GitHub latest release 类已支持（scripts/version-probe github=<repo> 探测类现成；
     # magpie 暂未纳入组件清单，升级登记按 probe 回写流程）。asset 选型=CLI 无头件（lead 2026-12-24 拍板：
     # 服务容器零 GUI 依赖；GUI 件需 webkit2gtk 221 包，W9 实测确需 GUI 时 ARG MAGPIE_ASSET 一行切换）
     software: {magpie: "v0.1.7425（ARG MAGPIE_VERSION；probe 最新稳定 2026-12-24 实测；B2 落档值 v0.1.7220，钉版改 ARG）", asset: "magpie-cli-linux-amd64", install: github-release-binary, sha256: "afee8f8f533c9a38bb0e61f35cfb004ec56f66667402c8707857a20e16c5cebd", user: 10002, volume: /data（升级换镜像不换卷；volume-init 首启播种）}
-  - name: deploy-kit
-    from: base                  # D19：base + docker CLI（官方 apt 仓）
-    def: docker/Dockerfile.deploy-kit
-    software: {docker_cli: "官方 apt 仓（26.04 ubuntu 仓无 docker-ce-cli 实测；登记于 bases.alternatives）", compose_v2: ubuntu 仓}
-    ports: {note: 交互式无端口}
 
 # ── mirror ×18（stub Dockerfile FROM+LABEL；nightly 02:20 UTC；只放仓不开发使用侧 D10/D31）──
 mirrors:
@@ -122,10 +121,10 @@ prune:
   rule: 每tag通道保留最新3个stable-<yyyymmdd>，stable滚动（D3）
   job: 发布成功后按名称/标签过滤删除（清理红线：禁无过滤全量删；本地/手动推送禁止 D23）
 
-# visibility 按消费角色（v2.1.0 §7.5；撤销 public blanket）
+# visibility 按消费角色（v2.1.0 §7.5；撤销 public blanket；v2.2.0 §8.1：magpie-gw 自建转正随交付公开）
 visibility:
-  artifacts_public: [gateway, mcp-gw, deploy-kit, devbox-ssh, devbox-ssh-plus, devbox-dsh]
-  candidates_private_pending_w9: [magpie-gw, magpie]
+  artifacts_public: [gateway, mcp-gw, devbox-ssh, devbox-ssh-plus, devbox-dsh, magpie-gw]
+  candidates_private_pending_w9: [magpie]
   layers_private: all-13
   mirrors_private_release_when_consumed: all-18
   private_disposal: delete-then-ci-rebuild-public

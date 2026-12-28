@@ -1,0 +1,76 @@
+# =====================================================================
+# mcp-gw.sample.yaml —— mcp-gw 单端口 HTTPS v3 配置样例（需求方 2026-12-28 确认）
+# =====================================================================
+# 架构：caddy 443 TLS 终止 + services 矩阵路径路由（/<station>/<user>/sse）+
+#       supergateway 实例×N（内网端口自动分配，supervisord 编排自动重启）
+# 用法：
+#   1) make config（= cp mcp-gw.sample.yaml mcp-gw.yaml）
+#   2) 填写 services 矩阵（每站多用户多凭证——列表形态，每条=一个独立实例+接入 URL）
+#   3) make up（渲染 supervisord+Caddyfile → 直连部署 caddy 443 TLS）
+# 接入：https://<宿主IP>:<宿主口>/<station>/<user>/sse（自签 curl -k；详见 USAGE §②）
+# =====================================================================
+# 说明：
+#   a) 值行禁加行内注释——注释一律写在键的上一行。
+#   b) 443 TLS 为镜像内置（caddy+certgen 证书自动挂载）——无需任何配置项；
+#      宿主入口由 ports 映射（默认注释态=零暴露，验收手动打开）。
+#   c) services 每站列表形态：每条=一个用户（user 字段=接入 URL 的 <user> 段 +
+#      该站凭证属主）；多条目=多用户多实例并存。
+# =====================================================================
+
+# ── 基础 ──
+# mcp-gw 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
+image: ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable
+# 宿主入口端口映射（1:1 规则特例：宿主 8888 → 容器 443 TLS——单端口 HTTPS 入口）
+# 默认注释态=零暴露（验收手动打开：取消注释 → make up → https://<宿主IP>:8888/...）
+# 可取值：["8888": 443]（推荐形态）| 列表多映射
+# ports: ["8888": 443]
+# 容器内进程运行身份（entrypoint 继承式归一——与宿主挂载权限一致）
+# 默认：auto（=宿主 id -u/id -g）；可取值：auto | 数值
+puid: auto
+pgid: auto
+# 容器网络（与 gateway 同网=容器名解析互通；不经 gateway 亦可独立服务）
+# 默认：ai-infra-net；可取值：已存在或可自动创建的 docker 网络
+network: ai-infra-net
+
+# ── services 矩阵（每站列表形态：每条=一个用户实例+独立 sse 端点）──
+# 接入 URL：https://<宿主IP>:<宿主口>/<station>/<user>/sse
+# 键名=各站官方 env 键名（直读零翻译注入实例）；逐项注释：语义/来源站/必填性
+
+# github 站（单实例聚合；token 可选——空=公共只读子集，真实检索数据需有效 token）
+# 来源：GitHub → Developer settings → Personal access tokens（repo 读权限）
+services:
+  github:
+    - user: default
+      GITHUB_PERSONAL_ACCESS_TOKEN: ""
+
+  # jenkins 站（多用户示例——每条=一个用户实例，URL /jenkins/<user>/sse）
+  # 必填性：三键齐=站实例启用；缺任一键=该实例不渲染
+  # 降级行为：凭证无效=该实例工具调用 401（握手仍通）
+  jenkins:
+    - user: alice
+      JENKINS_URL: https://jenkins.example.com
+      JENKINS_USER: alice
+      JENKINS_API_TOKEN: <TOKEN>
+    # 多用户并存示例（取消注释即第二实例——URL /jenkins/bob/sse）
+    # - user: bob
+    #   JENKINS_URL: https://jenkins.example.com
+    #   JENKINS_USER: bob
+    #   JENKINS_API_TOKEN: <TOKEN_BOB>
+
+  # gerrit 站（AUTH_TOKEN=官方 http_basic auth_token 字段；USER=属主与 URL 段）
+  # 必填性：url+auth_token+user 三键齐；降级行为：凭证无效=工具调用 401
+  gerrit:
+    - user: alice
+      GERRIT_URL: https://gerrit.example.com
+      GERRIT_AUTH_TOKEN: <TOKEN>
+      GERRIT_USERNAME: alice
+
+  # atlassian 站（Confluence/Jira 同实例双站能力——URL /atlassian/<user>/sse）
+  # 必填性：confluence/jira 各自 url+token 齐=对应站能力启用（可只配其一）
+  # 降级行为：token 无效=对应站工具调用 401
+  atlassian:
+    - user: alice
+      CONFLUENCE_URL: https://confluence.example.com
+      CONFLUENCE_PERSONAL_TOKEN: <TOKEN>
+      JIRA_URL: https://jira.example.com
+      JIRA_PERSONAL_TOKEN: <TOKEN>
