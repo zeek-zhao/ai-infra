@@ -23,7 +23,7 @@ SAMPLE_YAML     := $(SOL_DIR)/devbox-dsh.sample.yaml
 YAML_VARS       := $(SOL_DIR)/deploy/yaml-vars.sh
 RUN_DIR         := $(SOL_DIR)/.run
 SSH_KEY         := $(RUN_DIR)/id_ed25519
-SUPERVISOR_CONF := /etc/supervisor/conf.d/devbox-dsh.conf
+SUPERVISOR_CONF := /etc/supervisor/supervisord-dsh.conf
 BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
 
 .PHONY: up down logs certs check reload config plugins test help
@@ -103,8 +103,12 @@ up: certs
 	set -- "$$@" -v "$$WORK_ABS:/work"; \
 	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
 	set -- "$$@" -v "$$DSH_HOME_HOST:/home/dev/.dsh"; \
+	set -- "$$@" -v "$(SOL_DIR)/services:/etc/supervisor/conf.d-dsh:ro"; \
+	set -- "$$@" -v "$(SOL_DIR)/services/supervisord-main.conf:/etc/supervisor/supervisord-dsh.conf:ro"; \
+	set -- "$$@" -v "$(SOL_DIR)/services/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
+	set -- "$$@" -v "$(SOL_DIR)/dsh-plugins:/usr/local/bin/dsh-plugins:ro"; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
-	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c $(SUPERVISOR_CONF); \
+	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c /etc/supervisor/supervisord-dsh.conf; \
 	echo "[up] 镜像: $$IMAGE"; \
 	[ -n "$$PORTS" ] && echo "[up] 端口映射(调试暴露): $$PORTS" || echo "[up] 端口: 零暴露（ports 空；容器间经 $$NETWORK 容器名互通）"; \
 	echo "[up] 登录用户: $$DEV_USER (PUID=$$PUID_RES PGID=$$PGID_RES) HOME=$$DEV_HOME"; \
@@ -115,7 +119,7 @@ up: certs
 	docker run -d "$$@" >/dev/null; \
 	i=0; ok=0; \
 	while [ $$i -lt 1200 ]; do \
-		n=$$(docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
+		n=$$(docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
 		[ -z "$$n" ] && n=0 || true; \
 		[ "$$n" -ge 4 ] && { ok=1; break; } || true; \
 		i=$$((i + 1)); sleep 1; \
@@ -141,7 +145,7 @@ up: certs
 	MAP_REAL="$$(docker port "$$CONTAINER" 2>/dev/null | tr '\n' ' ' | sed 's/ *$$//')"; \
 	echo "[devbox] 容器 IP: $$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)  登录用户: $$DEV_USER@$$CONTAINER  工作区: /work（~/work 入口）"; \
 	[ -n "$$MAP_REAL" ] && echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: $$MAP_REAL" || echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: 零暴露（容器名直连）"; \
-	echo "[devbox] dsh 插件: 构建期烘焙（清单=sample dsh.plugins；结果报告=容器内 /opt/dsh-appdata/plugins-install-report.txt）；运行期追加=dsh plugin --profile $$DSH_PROFILE add <pkg>"; \
+	echo "[devbox] dsh 插件: 干净基座（运行期装载——make plugins ARGS=\"install <插件名>\" 或容器内 dsh-plugins；参考清单 dsh-plugins available）"; \
 	DSH_TOKEN_REAL="$$(docker exec "$$CONTAINER" sh -c "grep -oE 'token=[A-Za-z0-9._-]+' /tmp/devbox-logs/devbox-dsh.log 2>/dev/null | head -1 | cut -d= -f2")"; \
 	DSH_IP="$$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)"; \
 	if [ -n "$$DSH_TOKEN_CFG" ]; then echo "[devbox] dsh token: 已配置（注意：dsh 0.3.0-rc.5 实测无注入通道——实际信任 token 以启动生成为准，见下方登录链接）"; fi; \
@@ -200,7 +204,7 @@ check:
 		else \
 			echo "  FAIL: 挂载目录容器内不可写（PUID/PGID 与宿主不一致？）"; exit 1; \
 		fi; \
-		docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status; \
+		docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf status; \
 	else \
 		echo "  skip: 容器未运行（make up 后重跑本目标可看运行态检测）"; \
 	fi; \
@@ -228,9 +232,9 @@ reload:
 	@set -eu; \
 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
 	echo "[reload] supervisor reread+update 热加载: $$CONTAINER"; \
-	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) reread; \
-	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) update; \
-	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status; \
+	docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf reread; \
+	docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf update; \
+	docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf status; \
 	echo "[reload] 完成（结构性变更 dev_user/PUID/PGID/ports/卷挂载/image/DSH 端口需 make down && make up 重建）"
 
 # 容器内插件管理脚本透传（镜像=干净基座；用法见容器内 dsh-plugins 无参输出）

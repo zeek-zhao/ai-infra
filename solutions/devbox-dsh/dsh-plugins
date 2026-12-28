@@ -18,7 +18,8 @@ PROFILE="${DSH_PROFILE:-web}"
 DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 PROF="$DSH_HOME/profiles/$PROFILE"
 PKG="$PROF/package.json"
-REF=/opt/dsh-appdata/plugins-reference.txt
+# 可装参考清单（需求方清单 25 项内嵌——镜像零专属烘焙，脚本运行态挂载自足）
+REF_LIST=" @liustack/modlens @liustack/modsearch @michengai/dsh-agency-agents @michengai/dsh-automation @michengai/dsh-skills-manager @y1x1n/dsh-prompt-optimizer billion-context ds-harness-remote dsh-better-sidebar dsh-cnb dsh-config-sync-plugin dsh-context dsh-github-flow dsh-image-gen dsh-mermaid dsh-mnemon dsh-notify-me dsh-remote dsh-rtk-workbench dsh-search-index dsh-session-manager dsh-subagent-workspace-ui dsh-tool-manager dsh-voice-mode dshmarket"
 LOG=/tmp/devbox-logs/devbox-dsh.log
 
 dep_keys() {
@@ -71,10 +72,9 @@ cmd_installed() {
 }
 
 cmd_available() {
-  [ -f "$REF" ] || { echo "参考清单缺失: $REF"; exit 1; }
-  echo "可装参考清单（镜像内置，逐个安装: dsh-plugins install <插件名>）:"
-  sed 's/^/  /' "$REF"
-  echo "可装总数: $(grep -c . "$REF")"
+  echo "可装参考清单（逐个安装: dsh-plugins install <插件名>）:"
+  for p in $REF_LIST; do echo "  $p"; done
+  echo "可装总数: $(echo $REF_LIST | wc -w)"
 }
 
 cmd_pending() {

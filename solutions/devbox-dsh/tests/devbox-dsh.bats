@@ -357,59 +357,36 @@ echo "401gate=$C1 title=$TI invalid=$C2 valid303=$C3 cookie200=$C4 html=$HT"'
     [[ "$output" == *"dsh-skill-badge@0.3.0-rc.5"* ]]   # why → profile 依赖登记可见（功能可用）
 }
 
-@test "⑯d DSH 插件清单: 构建期烘焙在位（report 对照/失败项零残留）+ 加载冒烟" {
-    # 烘焙报告（构建期逐个结果；失败项如实记录不阻塞——2026-12-27 探针 19 ok/6 fail）
-    run docker exec "$CONTAINER" sh -c 'cat /opt/dsh-appdata/plugins-install-report.txt 2>/dev/null || echo no-report'
-    [ "$status" -eq 0 ]
-    if [ "$output" = "no-report" ]; then
-        skip "镜像未含插件烘焙层（CI 重建后生效）"
+@test "⑯d 干净基座: 镜像零专属烘焙断言 + dsh-plugins install dshmarket 运行期装载" {
+    # v4 瘦身架构：镜像仅 dsh 应用本体（零 conf/脚本/插件烘焙）——运行期 CLI 装载
+    if [ -d /opt/dsh-appdata ]; then
+        skip "当前镜像为 25 插件全烘焙 era（CI slim 镜像重建后全量对齐）"
     fi
-    echo "$output" | sed 's/^/  /' >&3
-    installed=$(echo "$output" | grep -oE 'installed=[0-9]+' | cut -d= -f2)
-    failed=$(echo "$output" | grep -oE 'failed=[0-9]+' | cut -d= -f2)
-    fail_list=$(echo "$output" | sed -n 's/^fail_list://p' | xargs)
-    [ -n "$installed" ] && [ "$installed" -ge 1 ]
-    # 在位断言：装上的插件全数在 profile 依赖（scope 外计数==installed）；失败项零残留
-    run docker exec "$CONTAINER" python3 -c "import json; deps=json.load(open('$DSH_HOME_C/profiles/$DSH_PROFILE/package.json')).get('dependencies',{}); ext=[k for k in deps if not k.startswith('@deepseek-ai/')]; fails='''$fail_list'''.split(); leak=[f for f in fails if f in deps]; print(len(ext), len(leak))"
+    run docker exec "$CONTAINER" sh -c 'test ! -e /opt/dsh-appdata && test ! -e /usr/local/bin/devbox-dsh-web.sh && echo 零专属烘焙 ✓'
     [ "$status" -eq 0 ]
-    ext_count=$(echo "$output" | awk '{print $1}')
-    leak_count=$(echo "$output" | awk '{print $2}')
-    echo "  插件依赖: $ext_count（installed=$installed failed=$failed 失败残留=$leak_count）" >&3
-    [ "$ext_count" = "$installed" ]
-    [ "$leak_count" = "0" ]
-    # 加载冒烟：profile 组合配置含插件标记（≥1 插件进入加载层）
+    echo "  $output" >&3
     run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
-        sh -c "dsh --profile $DSH_PROFILE --dump-config 2>/dev/null | grep -ciE 'modlens|dsh-cnb|mnemon|mermaid|github-flow|prompt-optimizer|better-sidebar|agency-agents|image-gen'"
+        sh -c "dsh-plugins install dshmarket 2>&1 | tail -1"
     [ "$status" -eq 0 ]
-    echo "  dump-config 插件标记命中行: $output" >&3
+    echo "  $output" >&3
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
+        sh -c "dsh-plugins installed | grep -c dshmarket"
+    [ "$status" -eq 0 ]
     [ "$output" -ge 1 ]
+    echo "  dshmarket 运行期装载 ✓（已装含 dshmarket）" >&3
 }
 
-@test "⑯e pnpm store 同源固化: 构建记录=运行解析同 STRING（/home/dev/.local/share/pnpm/store）+ 装卸写通" {
-    # 构建期记录（node_modules/.modules.yaml storeDir——需求方错位三元组口径之一）
-    run docker exec "$CONTAINER" sh -c 'grep -oE "\"storeDir\": \"[^\"]+\"" /opt/dsh-appdata/profiles/web/node_modules/.modules.yaml 2>/dev/null'
-    [ "$status" -eq 0 ]
-    [[ "$output" == *'"/home/dev/.local/share/pnpm/store/v11"'* ]]
-    echo "  modules.yaml 记录: $output（=运行期 dev 推导字符串）" >&3
-    # 运行解析（dev 用户、profile 目录内——与构建期/声明完全一致）
+@test "⑯e pnpm store 同源: 运行解析同 STRING + dshmarket 装卸写通" {
     run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
         sh -c "cd $DSH_HOME_C/profiles/$DSH_PROFILE && pnpm store path"
     [ "$status" -eq 0 ]
+    echo "  运行 pnpm store path: $output" >&3
     [[ "$output" == "/home/dev/.local/share/pnpm/store/v11" ]]
-    echo "  运行 pnpm store path: $output（三元一致）" >&3
-    # dev 对 store 可写（装卸写前提）
     run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
-        sh -c "cd $DSH_HOME_C/profiles/$DSH_PROFILE && pnpm store path >/dev/null && test -w node_modules && echo store-rw-ok"
-    [[ "$output" == *store-rw-ok* ]]
-    echo "  运行期 store/node_modules 可写（dev，HOME 卷内）: $output" >&3
-    # 装卸写冒烟：update + remove/add（主树插件，同线兼容）
-    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
-        sh -c "dsh plugin --profile $DSH_PROFILE update dsh-cnb >/dev/null 2>&1 && echo update-ok && dsh plugin --profile $DSH_PROFILE remove dsh-mnemon >/dev/null 2>&1 && echo remove-ok && dsh plugin --profile $DSH_PROFILE add dsh-mnemon >/dev/null 2>&1 && echo add-ok"
+        sh -c "dsh plugin --profile $DSH_PROFILE remove dshmarket >/dev/null 2>&1; dsh plugin --profile $DSH_PROFILE add dshmarket >/dev/null 2>&1 && echo 装卸写-ok"
     [ "$status" -eq 0 ]
-    [[ "$output" == *update-ok* ]]
-    [[ "$output" == *remove-ok* ]]
-    [[ "$output" == *add-ok* ]]
-    echo "  装卸写: update/remove/add 全通" >&3
+    [[ "$output" == *装卸写-ok* ]]
+    echo "  $output" >&3
 }
 
 @test "⑯f DSH_HOME 宿主挂载: /home/dev/.dsh dev 可写（权限一致）+ profiles 在 bind 内（插件持久化于宿主本地目录）" {
