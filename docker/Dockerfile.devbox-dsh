@@ -1,10 +1,15 @@
 # docker/Dockerfile.devbox-dsh —— DSH 应用差量层（D19：FROM devbox-ssh 精简版；D27：无 VPN 端口）
-# devbox-dsh = devbox-ssh 全量继承 + DSH 组件：@deepseek-ai/dsh node 全局安装 + pnpm
-# 插件管理链 + supervisord 第四服务 dsh-web（8080，默认零暴露）。方案实况
-# （Makefile/sample/bats）见 solutions/devbox-dsh/。
+# v4 瘦身架构（需求方拍板）：镜像=干净基座+仅 dsh 应用本体烘焙（node 全局 dsh+pnpm+符号
+# 链接）；conf/entrypoint/服务编排/插件管理脚本全部运行态挂载不入镜像——镜像内零
+# devbox-dsh 专属烘焙（冒烟断言：/opt/dsh-appdata、devbox-dsh.conf、wrapper、dsh-plugins
+# 均不存在于镜像本体）。运行期由 make up bind ×N 装配：
+#   services/entrypoint.sh     → /usr/local/bin/entrypoint.sh（串行就绪链，覆盖基座入口）
+#   services/supervisord-main.conf → /etc/supervisor/supervisord-dsh.conf（主配 include conf.d）
+#   services/{sshd,ttyd,filebrowser,dsh}.conf → /etc/supervisor/conf.d/（每服务一文件）
+#   dsh-plugins                → /usr/local/bin/dsh-plugins（容器内插件管理 CLI）
+#   dsh_home（YAML）           → /home/dev/.dsh（DSH 数据目录宿主挂载，权限一致硬检测）
 # 版本口径：npm registry 最新稳定版（dist-tag latest，2026-12-27 实测=0.3.0-rc.5；
 # 宿主桌面端对齐版=0.3.0-rc.4，升 ARG 一行走 CI 重建）。
-# BUILD_BASE_REF：CI 传上游 registry digest ref（D4 不重编；D23 ci-only）；本地缺省=登记制品 tag
 ARG BUILD_BASE_REF=ghcr.io/zeek-zhao/ai-infra/devbox-ssh:stable
 
 FROM ${BUILD_BASE_REF}
@@ -13,8 +18,9 @@ FROM ${BUILD_BASE_REF}
 ARG DSH_VERSION=0.3.0-rc.5
 ARG PNPM_VERSION=12.31.0
 
-# DSH 运行时全局安装 + pnpm（dsh plugin 按 pnpm 转发实现插件装/更——缺 pnpm 实测
-# spawn ENOENT 插件链全断，故与 dsh 同一 RUN 装定）
+# DSH 应用本体全局安装（仅此一层 dsh 专属烘焙；conf/entrypoint/服务编排零烘焙）+
+# dsh/pnpm 符号链接至 /usr/local/bin（需求方问题①修复：node 层 bin 仅在镜像 ENV PATH，
+# su -/部分登录 shell 重置 PATH 后不可达——/usr/local/bin 全形态在位）
 # 如实注记（engines）：@deepseek-ai/dsh@0.3.0-rc.5 声明 node ^24.22.3 || >=26.13.1，
 # 基底 node v24.11.0 低于声明——npm 默认 engine-strict=false 安装不阻断（实测），
 # CLI 与 web 服务运行实测正常（probe 2026-12-27）；基底 node 升版后本层零改动消除注记。
@@ -23,103 +29,25 @@ RUN npm install -g --no-audit --no-fund "@deepseek-ai/dsh@${DSH_VERSION}" "pnpm@
     && ln -sf "$(command -v pnpm)" /usr/local/bin/pnpm \
     && /usr/local/bin/dsh --version \
     && pnpm --version
-# dsh/pnpm 符号链接至 /usr/local/bin（需求方问题①修复：node 层 bin 仅在镜像 ENV PATH，
-# su -/部分登录 shell 重置 PATH 后不可达——/usr/local/bin 全形态在位）
 
-# 插件策略（需求方 2026-12-28 拍板——镜像瘦身）：镜像=干净基座+默认仅烘焙 dshmarket
-# （插件市场核心插件）一个；25 项参考清单随镜像内置（/opt/dsh-appdata/plugins-reference.txt），
-# 运行期经容器内 dsh-plugins 脚本逐个/批量安装（幂等、pending 场景如实提示依赖服务、
-# 失败 OK/FAILED 清单不阻塞——需求方手动装路径保留）。
-# pnpm store 同源固化（2026-12-27 机制定案，构建/运行同源根除 store 错位）：构建期预建
-# profile 骨架并声明 workspace storeDir=/home/dev/.local/share/pnpm/store（=运行期 dev
-# HOME 默认推导字符串）——dsh 插件内部 pnpm 认 workspace storeDir（取证：add/update
-# 均记录同 STRING；dev 侧解析同 STRING）→ 构建记录=运行解析完全一致；运行期 store 落
-# HOME 卷（dev 可写）；node_modules 硬链数据随 node_modules 存活，与 store 隐显无关。
-# dev_user 改名需同步。dshmarket 安装三级接线=直接 add → 版本门 allow-version 重试 →
-# pnpm 构建脚本审批 approve-builds --all 后重试（pnpm v10+ ERR_PNPM_IGNORED_BUILDS
-# 根因，2026-12-27 实测）；失败如实记录不阻塞（镜像=干净基座，运行期 dsh-plugins 可补装）
-COPY solutions/devbox-dsh/devbox-dsh.sample.yaml /tmp/dsh-sample.yaml
-SHELL ["/bin/bash", "-o", "pipefail", "-c"]
-# hadolint ignore=SC2086,SC2043
-RUN set -eu; \
-    export DSH_HOME=/opt/dsh-appdata HOME=/home/dev; \
-    PROF=/opt/dsh-appdata/profiles/web; \
-    mkdir -p "$PROF"; \
-    printf 'packages:\n  - .\nstoreDir: %s\n' "'/home/dev/.local/share/pnpm/store'" > "$PROF/pnpm-workspace.yaml"; \
-    printf '{}\n' > "$PROF/package.json"; \
-    PLUGINS="$(python3 -c "import re; t=open('/tmp/dsh-sample.yaml',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print(' '.join(re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M)))")"; \
-    printf '%s\n' $PLUGINS > /opt/dsh-appdata/plugins-reference.txt; \
-    echo "devbox-dsh 参考插件清单: $(echo "$PLUGINS" | wc -w) 项（运行期 dsh-plugins available/add 装——镜像默认仅烘焙 dshmarket）"; \
-    add_plugin() { \
-      p="$1"; \
-      if out=$(dsh plugin --profile web add "$p" 2>&1); then return 0; fi; \
-      if echo "$out" | grep -qi 'allow-version'; then \
-        pv=$(echo "$out" | grep -oE 'allow-version [^ ]+ ' | head -1 | awk '{print $2}'); \
-        dsh plugin --profile web allow-version "$pv" --dsh-version "$(dsh --version)" --accept-risk >/dev/null 2>&1 || true; \
-        dsh plugin --profile web add "$p" >/dev/null 2>&1 && return 0; \
-      fi; \
-      if [ -d "$PROF" ]; then pnpm --dir "$PROF" approve-builds --all >/dev/null 2>&1 || true; fi; \
-      dsh plugin --profile web add "$p" >/dev/null 2>&1 && return 0; \
-      echo "$out" | tail -1 | head -c 160 > /tmp/last-cause.txt; \
-      return 1; \
-    }; \
-    clean_deps() { \
-      python3 -c "import json,sys; pf='/opt/dsh-appdata/profiles/web/package.json'; d=json.load(open(pf)); [d['dependencies'].pop(k,None) for k in sys.argv[1].split()]; json.dump(d,open(pf,'w'),indent=2)" "$1"; \
-      pnpm --dir "$PROF" install --no-frozen-lockfile >/dev/null 2>&1 || true; \
-    }; \
-    OK=0; FAIL=0; FAILCAUSE=""; \
-    for p in dshmarket; do \
-      if add_plugin "$p"; then OK=$((OK+1)); echo "plugin OK: $p（默认核心插件=插件市场）"; \
-      else FAIL=$((FAIL+1)); C=$(cat /tmp/last-cause.txt 2>/dev/null || echo '-'); FAILCAUSE="$FAILCAUSE\nFAILED: $p cause: $C"; echo "plugin FAIL: $p——镜像=干净基座（运行期 dsh-plugins 可补装）"; clean_deps "$p"; fi; \
-    done; \
-    printf 'installed=%d failed=%d total=1\nok_list:dshmarket\nfail_list:%s\n' "$OK" "$FAIL" "$FAILCAUSE" > /opt/dsh-appdata/plugins-install-report.txt; \
-    printf '%b\n' "$FAILCAUSE" >> /opt/dsh-appdata/plugins-install-report.txt; \
-    grep -q "^storeDir:" "$PROF/pnpm-workspace.yaml" 2>/dev/null || printf "storeDir: '/home/dev/.local/share/pnpm/store'\n" >> "$PROF/pnpm-workspace.yaml"; \
-    echo "构建期 pnpm store: $(pnpm store path)"; \
-    pnpm store path | grep -q '^/home/dev/.local/share/pnpm/store'; \
-    chmod -R a+rX /opt/dsh-appdata; \
-    echo "devbox-dsh 干净基座烘焙: dshmarket=$OK failed=$FAIL（运行期 dsh-plugins 可补装清单外插件）"
-SHELL ["/bin/sh", "-c"]
+# 镜像内零 devbox-dsh 专属烘焙断言（v4 瘦身架构硬校验——运行态挂载形态的镜像侧镜像契约）：
+# 无 appdata/无管理脚本/无 wrapper/无 devbox-dsh conf；conf.d 仅基底内容（devbox.conf）；
+# entrypoint=基座版（无 devbox-dsh 串行链标记）
+RUN test ! -e /opt/dsh-appdata \
+    && test ! -e /usr/local/bin/devbox-dsh-web.sh \
+    && test ! -e /usr/local/bin/dsh-plugins \
+    && test ! -e /etc/supervisor/conf.d/devbox-dsh.conf \
+    && test ! -e /etc/supervisor/conf.d/sshd.conf \
+    && ! grep -q "entrypoint-dsh" /usr/local/bin/entrypoint.sh 2>/dev/null \
+    && echo devbox-dsh-slim-smoke-ok
 
-# DSH Web 启动包装（supervisord [program:dsh] 调用；运行态解析容器主接口 IP 传 --host；
-# 首启自 /opt/dsh-appdata 播种插件 profile——见包装脚本内播种段）
-COPY docker/devbox-dsh/devbox-dsh-web.sh /usr/local/bin/devbox-dsh-web.sh
-# 容器内插件管理脚本（需求方拍板：运行期逐个/批量安装/清单/备份恢复——镜像=干净基座）
-COPY docker/devbox-dsh/dsh-plugins /usr/local/bin/dsh-plugins
-# 四服务编排 conf（sshd/ttyd/filebrowser 继承 + dsh 第四程序；与 CMD/make up 的
-# -c /etc/supervisor/conf.d/devbox-dsh.conf 路径严格对齐——需求方崩溃循环根因修复：
-# 旧脚手架期 CI 构建的镜像缺本 COPY，make up 显式注入 conf 路径即「could not find
-# config file」崩溃循环）
-COPY docker/devbox-dsh/devbox-dsh-supervisor.conf /etc/supervisor/conf.d/devbox-dsh.conf
-# 基底旧 conf 清除（防双 conf 混淆——CMD 仅指向 devbox-dsh.conf）：ghcr 新版基底实测携
-# /etc/supervisor/conf.d/devbox-ssh.conf（硬编码 dev/1000、无 dsh 程序），本地旧基底为
-# devbox.conf——两名一并 rm -f（幂等，不存在的名字无害）
-RUN rm -f /etc/supervisor/conf.d/devbox-ssh.conf /etc/supervisor/conf.d/devbox.conf
-RUN chmod 0755 /usr/local/bin/devbox-dsh-web.sh /usr/local/bin/dsh-plugins \
-    && sh -n /usr/local/bin/devbox-dsh-web.sh \
-    && bash -n /usr/local/bin/dsh-plugins
-
-# DSH Web 面板（config/ports.yaml dsh-web=8080；默认零暴露——ports 映射/经 gateway 反代）
+# 端口声明（config/ports.yaml dsh-web=8080；默认零暴露——ports 映射/经 gateway 反代）
 # ENV 兜底：make up 未注入时 supervisord conf %(ENV_*)s 展开仍有值
 ENV DSH_WEB_PORT=8080
 ENV DSH_PROFILE=web
 EXPOSE 8080
 
-# 冒烟自检（DSH 全局在位+版本输出 + pnpm 在位 + 四程序 conf 齐 + 旧 conf 已清除 +
-# 包装脚本可执行；npm root -g 目录断言替代管道 grep——hadolint DL4006 规避）
-RUN test -d "$(npm root -g)/@deepseek-ai/dsh" \
-    && dsh --version \
-    && pnpm --version >/dev/null \
-    && test -f /etc/supervisor/conf.d/devbox-dsh.conf \
-    && [ "$(grep -c '^\[program:' /etc/supervisor/conf.d/devbox-dsh.conf)" = "4" ] \
-    && grep -q '^\[program:dsh\]' /etc/supervisor/conf.d/devbox-dsh.conf \
-    && [ ! -e /etc/supervisor/conf.d/devbox-ssh.conf ] \
-    && [ ! -e /etc/supervisor/conf.d/devbox-ssh.conf ] \
-    && [ ! -e /etc/supervisor/conf.d/devbox.conf ] \
-    && grep -q '"dshmarket"' /opt/dsh-appdata/profiles/web/package.json \
-    && test -f /opt/dsh-appdata/plugins-reference.txt \
-    && echo devbox-dsh-smoke-ok
-
-# CMD：继承 devbox-ssh 形态——entrypoint（PUID/PGID/dev_user 归一→模板首启→执行分流）
-# → supervisord 四服务（make up 同款显式 --entrypoint 调用，见 solutions/devbox-dsh/Makefile）
-CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/conf.d/devbox-dsh.conf"]
+# CMD：继承基座形态（supervisord -c 基座 conf）——本镜像永独立运行形态不可用
+# （conf/entrypoint 均运行态挂载）；实际运行由 make up 显式覆盖：
+# --entrypoint /usr/local/bin/entrypoint.sh <镜像> supervisord -n -c /etc/supervisor/supervisord-dsh.conf
+CMD ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/conf.d/devbox.conf"]
