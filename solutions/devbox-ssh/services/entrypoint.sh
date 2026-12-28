@@ -1,5 +1,5 @@
 #!/bin/sh
-# docker/devbox-ssh/entrypoint.sh —— devbox-ssh 容器入口（PUID/PGID/dev_user 参数化归一）
+# solutions/devbox-ssh/services/entrypoint.sh —— devbox-ssh 容器入口（PUID/PGID/dev_user 参数化归一）
 # 继承 docker/devbox-base/entrypoint.sh 归一模式（usermod 改名 + UID 归一 + 模板首启），
 # 本副本按三参数展开：
 #   DEV_USER（默认 dev）   —— 登录用户名（YAML dev_user → Makefile -e 注入），HOME=/home/$DEV_USER

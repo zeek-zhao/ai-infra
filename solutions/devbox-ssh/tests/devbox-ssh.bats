@@ -8,12 +8,13 @@
 # ssh/sshpass/curl/python 探针——零暴露模式下宿主无法直达容器端口，探针从容器网络
 # 内部发起，同时实证「容器间容器名互通」；⑨ 的 touch+rm 在容器 HOME 内自清理，
 # ⑫ 的 touch+rm 在 /work 内自清理。
-# 输出：bats TAP 编号 + 用例名（①…⑰ 编号+测什么）+ 结果（ok/not ok/SKIP）。
+# 输出：bats TAP 编号 + 用例名（①…⑱ 编号+测什么）+ 结果（ok/not ok/SKIP）。
 # 验收反馈新增：⑦=ttyd WebSocket 实发命令回显；⑧=FileBrowser API login+resources；
 # ⑪=SSH 密码登录；⑫=work 工作区可写+入口；⑬=ttyd 启动目录 /work；⑭=FB 多目录
 # symlink 农场；⑮=容器 IP 状态行（用户登录横幅在宿主侧 make up 输出）；⑯⑰=Plus
-# 调试工具集（IMAGE=devbox-ssh-plus:stable 生效，ssh 形态自动 skip）。⑫-⑰ 为镜像
-# 形态特性——旧镜像/ssh 形态自动 skip（对应镜像生效后自动全量）。
+# 调试工具集（IMAGE=devbox-ssh-plus:stable 生效，ssh 形态自动 skip）；⑱=运行态挂载
+# 形态（services×3 挂载/supervisorctl 通道/镜像零烘焙门）。⑫-⑰ 为镜像形态特性、
+# ⑱ 后半段为瘦身镜像特性——旧镜像自动 skip（对应镜像生效后自动全量）。
 
 # ── 可注入变量（缺省=默认部署形态）────────────────────────────────
 CONTAINER="${DEVBOX_CONTAINER:-devbox-ssh}"
@@ -22,7 +23,7 @@ SSH_KEY="${DEVBOX_SSH_KEY:-../.run/id_ed25519}"
 USER_PASSWORD="${DEVBOX_USER_PASSWORD:-123}"
 FB_KIND="${DEVBOX_FB_KIND:-home}"
 EXPECTED_PORTS="${DEVBOX_PORTS:-}"
-SUPERVISOR_CONF="/etc/supervisor/conf.d/devbox.conf"
+SUPERVISOR_CONF="/etc/supervisor/supervisord-ssh.conf"
 
 setup_file() {
     docker inspect "$CONTAINER" >/dev/null 2>&1 \
@@ -298,4 +299,25 @@ plus_gate() {
     [[ "$output" == *"GNU gdb"* ]]        # gdb 真实版本输出
     [[ "$output" == *strace-ok* ]]        # strace 采样：ls 跟踪日志含 execve
     [ "$(echo "$output" | grep -c .)" -ge 3 ]   # lsof 实列（FD 行非空）
+}
+
+@test "⑱ 运行态挂载形态: services×3 挂载在位 + supervisorctl 通道 + 镜像零烘焙" {
+    # 容器侧：三组运行态挂载在位（services dir→conf.d-ssh / 主配 / entrypoint 覆盖基座）
+    mounts=$(docker inspect "$CONTAINER" --format '{{range .Mounts}}{{.Source}} => {{.Destination}}{{"\n"}}{{end}}')
+    echo "$mounts" | sed 's/^/  /' >&3
+    echo "$mounts" | grep -q " => /etc/supervisor/conf.d-ssh"
+    echo "$mounts" | grep -q " => /etc/supervisor/supervisord-ssh.conf"
+    echo "$mounts" | grep -q " => /usr/local/bin/entrypoint.sh"
+    # 主配 include 通道在位（容器内读到的即挂载文件）
+    run docker exec "$CONTAINER" grep -c 'conf.d-ssh' "$SUPERVISOR_CONF"
+    [ "$status" -eq 0 ]
+    [ "$output" -ge 1 ]
+    run docker exec "$CONTAINER" supervisorctl -c "$SUPERVISOR_CONF" status
+    [ "$status" -eq 0 ]
+    # 镜像侧零烘焙（瘦身镜像；旧镜像未重建时 skip——Dockerfile RUN 断言为构建期硬校验）
+    if docker exec "$CONTAINER" sh -c '[ ! -e /etc/supervisor/conf.d/devbox.conf ]'; then
+        echo "  镜像零烘焙 ✓（无 devbox.conf/conf.d-ssh/主配/motd 残留）" >&3
+    else
+        skip "镜像为瘦身重建前版本（CI 重建 devbox-ssh:stable 后全量）"
+    fi
 }

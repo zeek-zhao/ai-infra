@@ -24,7 +24,8 @@ SAMPLE_YAML     := $(SOL_DIR)/devbox-ssh.sample.yaml
 YAML_VARS       := $(SOL_DIR)/deploy/yaml-vars.sh
 RUN_DIR         := $(SOL_DIR)/.run
 SSH_KEY         := $(RUN_DIR)/id_ed25519
-SUPERVISOR_CONF := /etc/supervisor/conf.d/devbox.conf
+SERVICES_DIR    := $(SOL_DIR)/services
+SUPERVISOR_CONF := /etc/supervisor/supervisord-ssh.conf
 BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
 
 .PHONY: up down logs certs check reload config test help
@@ -98,6 +99,12 @@ up: certs
 	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
 	set -- "$$@" -v "$$WORK_ABS:/work"; \
 	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
+	chmod 0755 "$(SERVICES_DIR)/entrypoint.sh"; \
+	chmod 0644 "$(SERVICES_DIR)/supervisord-main.conf" "$(SERVICES_DIR)/sshd.conf" "$(SERVICES_DIR)/ttyd.conf" "$(SERVICES_DIR)/filebrowser.conf"; \
+	[ -x "$(SERVICES_DIR)/entrypoint.sh" ] && [ -r "$(SERVICES_DIR)/supervisord-main.conf" ] || { echo "ERROR: services 文件权限就绪失败（挂载纪律）"; exit 2; }; \
+	set -- "$$@" -v "$(SERVICES_DIR):/etc/supervisor/conf.d-ssh:ro"; \
+	set -- "$$@" -v "$(SERVICES_DIR)/supervisord-main.conf:$(SUPERVISOR_CONF):ro"; \
+	set -- "$$@" -v "$(SERVICES_DIR)/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
 	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c $(SUPERVISOR_CONF); \
 	echo "[up] 镜像: $$IMAGE"; \
