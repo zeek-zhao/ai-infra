@@ -30,7 +30,7 @@ EXPECTED_PORTS="${DEVBOX_PORTS:-}"
 DSH_PROFILE="${DEVBOX_DSH_PROFILE:-web}"
 DSH_WEB_PORT="${DEVBOX_DSH_WEB_PORT:-8080}"
 DSH_VERSION_EXPECTED="${DEVBOX_DSH_VERSION:-}"
-SUPERVISOR_CONF="/etc/supervisor/conf.d/devbox-dsh.conf"
+SUPERVISOR_CONF="/etc/supervisor/supervisord-dsh.conf"
 
 setup_file() {
     docker inspect "$CONTAINER" >/dev/null 2>&1 \
@@ -229,7 +229,7 @@ feature_ready() {
 }
 
 @test "⑬ ttyd 启动目录=/work（登录即工作区——非仅回显）" {
-    docker exec "$CONTAINER" grep -q 'cd /work' "$SUPERVISOR_CONF" \
+    docker exec "$CONTAINER" grep -q 'cd /work' /etc/supervisor/conf.d-dsh/ttyd.conf \
         || skip "镜像未含 ttyd cwd 特性（CI 重建后生效）"
     probe="$(dirname "$BATS_TEST_FILENAME")/ttyd-ws-probe.py"
     run docker run --rm --network "$NET" \
@@ -376,12 +376,21 @@ echo "401gate=$C1 title=$TI invalid=$C2 valid303=$C3 cookie200=$C4 html=$HT"'
     echo "  dshmarket 运行期装载 ✓（已装含 dshmarket）" >&3
 }
 
-@test "⑯e pnpm store 同源: 运行解析同 STRING + dshmarket 装卸写通" {
+@test "⑯e pnpm store 同源: 运行解析==modules 记录同 STRING（dsh 自管 store 在 DSH_HOME bind 内）+ dshmarket 装卸写通" {
+    # v4 干净基座：dsh 自管 store=$DSH_HOME/.pnpm-store（dsh 内部 pnpm 默认推导）——
+    # dsh_home bind ⇒ store 持久化于宿主本地目录（dev 可写）；运行解析与 modules 记录
+    # 同 STRING 即一致（无外部 store 可错位——2026-12-28 实测三元口径）
     run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
         sh -c "cd $DSH_HOME_C/profiles/$DSH_PROFILE && pnpm store path"
     [ "$status" -eq 0 ]
-    echo "  运行 pnpm store path: $output" >&3
-    [[ "$output" == "/home/dev/.local/share/pnpm/store/v11" ]]
+    SP="$output"
+    echo "  运行 pnpm store path: $SP" >&3
+    [[ "$SP" == "$DSH_HOME_C/.pnpm-store/"* ]]
+    run docker exec "$CONTAINER" grep -oE '"storeDir": "[^"]+"' "$DSH_HOME_C/profiles/$DSH_PROFILE/node_modules/.modules.yaml"
+    [ "$status" -eq 0 ]
+    MOD=$(echo "$output" | cut -d'"' -f4)
+    echo "  modules.yaml 记录: $MOD（与运行解析同 STRING=一致）" >&3
+    [ "$SP" = "$MOD" ]
     run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \
         sh -c "dsh plugin --profile $DSH_PROFILE remove dshmarket >/dev/null 2>&1; dsh plugin --profile $DSH_PROFILE add dshmarket >/dev/null 2>&1 && echo 装卸写-ok"
     [ "$status" -eq 0 ]

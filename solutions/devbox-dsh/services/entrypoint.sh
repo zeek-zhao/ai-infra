@@ -118,14 +118,11 @@ if [ -f "$DSH_HOME/profiles/web/package.json" ]; then
 else
   echo "[entrypoint-dsh] ③ 全新 DSH_HOME（首次启动由 dsh web 自愈初始化 profile）"
 fi
-# pnpm store 同源（同 STRING 方案——构建/运行 store 一致性，见 Dockerfile 注释）
-export npm_config_store_dir=/home/dev/.local/share/pnpm/store
-if [ -d "$DSH_HOME/profiles" ]; then
-  for ws in "$DSH_HOME"/profiles/*/pnpm-workspace.yaml; do
-    [ -f "$ws" ] || continue
-    grep -q "^storeDir:" "$ws" || printf "storeDir: '/home/dev/.local/share/pnpm/store'\n" >> "$ws"
-  done
-fi
+# pnpm store：dsh 自管（$DSH_HOME/.pnpm-store——dsh 内部 pnpm 的默认推导）。
+# v4 干净基座下零预装 ⇒ 首装即落在 DSH_HOME（dsh_home bind 内=持久+dev 可写）——
+# 构建/运行 store 错位问题随「零预装」自然消解（无外部 store 可错位）。不注入外部
+# storeDir 声明：dsh 自管 store 与 workspace 外来声明混用会触发 UNEXPECTED_STORE
+# （2026-12-28 运行态实测 /home/dev/.dsh/.pnpm-store/v11 三元一致）。
 echo "[entrypoint-dsh] ③④ 串行就绪链 OK → 拉起 supervisord"
 
 # ── ④ 最后拉起 supervisord（串行链终点——消 racing/FATAL）────────────────────
