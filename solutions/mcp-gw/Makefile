@@ -18,6 +18,7 @@ OUTPUT_DIR   := $(SOL_DIR)/output
 RENDER_DIR   := $(OUTPUT_DIR)/render
 CERTS_DIR    := $(OUTPUT_DIR)/certs
 RENDER       := $(SOL_DIR)/deploy/render-stack.sh
+SERVICES_DIR := $(SOL_DIR)/services
 TLS_CERTGEN  := $(SOL_DIR)/deploy/tls-certgen.sh
 IMAGE_DFLT   := ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable
 
@@ -46,6 +47,8 @@ config:
 
 certs:
 	@bash $(TLS_CERTGEN) $(CERTS_DIR) mcp-gw.ai-infra.lan
+	@cp $(SERVICES_DIR)/gerrit-chain.pem $(CERTS_DIR)/gerrit-chain.pem
+	@echo "[certs] gerrit TLS 链已同步 output/certs/（随 /etc/mcp-gw/tls ro 挂载进入容器）"
 
 render:
 	@python3 $(RENDER) $(CONFIG_YAML) $(RENDER_DIR)
@@ -61,6 +64,7 @@ up: render certs
 	set -- "$$@" --name mcp-gw --hostname mcp-gw --network "$$NETWORK" --restart unless-stopped; \
 	set -- "$$@" --sysctl net.ipv4.ip_unprivileged_port_start=0; \
 	set -- "$$@" -v "$(RENDER_DIR):/etc/mcp-gw/render:ro" -v "$(CERTS_DIR):/etc/mcp-gw/tls:ro"; \
+	set -- "$$@" -v "$(SERVICES_DIR)/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro" -v "$(RENDER_DIR)/supervisord.conf:/etc/supervisor/conf.d-mcp/supervisord.conf:ro"; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
 	set -- "$$@" -l "ai-infra.solution=mcp-gw" -l "ai-infra.service.name=mcp-gw"; \
 	docker run -d "$$@" "$${IMAGE:-$(IMAGE_DFLT)}" >/dev/null; \
@@ -81,13 +85,13 @@ check:
 	@set -eu; \
 	echo "[check 1/6] docker daemon 可达"; \
 	docker info --format '  ok: server {{index .ServerVersion}}' >/dev/null; \
-	echo "[check 2/6] mcp-gw.yaml 存在"; \
+	echo "[check 2/7] mcp-gw.yaml 存在"; \
 	[ -f "$(CONFIG_YAML)" ] || { echo "  缺少 $(CONFIG_YAML)——make config 生成后填写"; exit 2; }; \
 	echo "  ok: $(CONFIG_YAML)"; \
-	echo "[check 3/6] services 矩阵渲染"; \
+	echo "[check 3/7] services 矩阵渲染"; \
 	python3 $(RENDER) $(CONFIG_YAML) $(OUTPUT_DIR)/render >/dev/null; \
 	echo "  ok: $(RENDER_DIR)"; \
-	echo "[check 4/6] ports 形态"; \
+	echo "[check 4/7] ports 形态"; \
 	for pair in $$(cat $(RENDER_DIR)/host-ports.txt 2>/dev/null || true); do \
 		case "$$pair" in \
 			*:*:*|*[!0-9]*:*) echo "  ERROR: ports 形态非法: $$pair（应为 host:container 数字对，1:1 禁回环前缀）"; exit 2 ;; \
@@ -96,10 +100,14 @@ check:
 		esac; \
 	done; \
 	echo "  ok: $$(cat $(RENDER_DIR)/host-ports.txt 2>/dev/null || echo 零暴露注释态)"; \
-	echo "[check 5/6] TLS 证书"; \
+	echo "[check 5/7] TLS 证书"; \
 	[ -s "$(CERTS_DIR)/mcp-gw.crt" ] || bash $(TLS_CERTGEN) $(CERTS_DIR) mcp-gw.ai-infra.lan >/dev/null; \
 	openssl x509 -in "$(CERTS_DIR)/mcp-gw.crt" -noout -subject >/dev/null && echo "  ok: $(CERTS_DIR)/mcp-gw.crt"; \
-	echo "[check 6/6] network: $${NETWORK:-ai-infra-net}"; \
+	echo "[check 6/7] 运行态挂载文件权限一致（entrypoint 可执行/链与渲染可读）"; \
+	test -r "$(SERVICES_DIR)/entrypoint.sh" && test -x "$(SERVICES_DIR)/entrypoint.sh" && echo "  ok: entrypoint.sh r+x"; \
+	test -r "$(SERVICES_DIR)/gerrit-chain.pem" && echo "  ok: gerrit-chain.pem r"; \
+	test -r "$(RENDER_DIR)/supervisord.conf" && echo "  ok: 渲染 conf r"; \
+	echo "[check 7/7] network: $${NETWORK:-ai-infra-net}"; \
 	docker network inspect "$${NETWORK:-ai-infra-net}" >/dev/null 2>&1 && echo "  ok: 已存在" || echo "  （不存在——make up 自动创建）"; \
 	echo "[check] 全部通过"
 

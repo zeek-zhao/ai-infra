@@ -71,12 +71,21 @@ if [ -n "${GERRIT_URL:-}" ]; then
   fi
 fi
 
+# gerrit TLS 证书链注入（运行态挂载 services/gerrit-chain.pem → 系统 CA 库——
+# gerrit 站 HTTPS 出站校验依赖；root 阶段执行，gosu 降权前完成）
+CHAIN_SRC="/etc/mcp-gw/tls/gerrit-chain.pem"
+if [ -r "$CHAIN_SRC" ]; then
+  cp "$CHAIN_SRC" /usr/local/share/ca-certificates/gerrit-chain.crt 2>/dev/null || true
+  update-ca-certificates >/dev/null 2>&1 || true
+  echo "[entrypoint] gerrit CA 链已注入系统信任库"
+fi
+
 # v3 单端口 HTTPS：部署侧渲染产物在位（Makefile 挂载 /etc/mcp-gw/render 只读）→
 # supervisord 按渲染编排（caddy + supergateway 实例×N——配置驱动，零静态 conf）
-if [ -f /etc/mcp-gw/render/supervisord.conf ]; then
+if [ -f /etc/supervisor/conf.d-mcp/supervisord.conf ]; then
   mkdir -p /tmp/mcp-gw-logs && chmod 0777 /tmp/mcp-gw-logs 2>/dev/null || true
-  echo "[entrypoint] 渲染编排启动（/etc/mcp-gw/render/supervisord.conf——caddy+supergateway 实例×N）"
-  exec gosu "${PUID}:${PGID}" /usr/bin/supervisord -n -c /etc/mcp-gw/render/supervisord.conf
+  echo "[entrypoint] 渲染编排启动（/etc/supervisor/conf.d-mcp/supervisord.conf——caddy+supergateway 实例×N）"
+  exec gosu "${PUID}:${PGID}" /usr/bin/supervisord -n -c /etc/supervisor/conf.d-mcp/supervisord.conf
 fi
 
 # 执行分流（四站 sse 编排为缺省：supervisord 四程序——8888 github/8890 gerrit/
