@@ -26,7 +26,7 @@ SSH_KEY         := $(RUN_DIR)/id_ed25519
 SUPERVISOR_CONF := /etc/supervisor/conf.d/devbox-dsh.conf
 BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
 
-.PHONY: up down logs certs check reload config test help
+.PHONY: up down logs certs check reload config plugins test help
 
 help:
 	@echo "devbox-dsh 一键启动目标集:"
@@ -37,6 +37,7 @@ help:
 	@echo "  make check   - 预检（docker/yaml/镜像/端口冲突/dsh 版本一致性/挂载权限一致硬检测/运行态体检）"
 	@echo "  make reload  - supervisor reread+update 热加载（结构性变更仍需 down+up 重建）"
 	@echo "  make config  - 从 sample 生成 devbox-dsh.yaml（已存在则不覆盖）"
+	@echo "  make plugins - 容器内 dsh-plugins 脚本透传（ARGS=\"installed|available|pending|install <插件名>...|backup|restore\"）"
 	@echo "  make test    - bats 功能测试（tests/devbox-dsh.bats，20 测试块：①-⑮ 继承 devbox-ssh + ⑯a-e DSH 专属：安装/服务+token/插件装更/烘焙对照/store 同源）"
 
 config:
@@ -78,6 +79,10 @@ up: certs
 		if [ "$$first" = "1" ]; then FB_ROOT="$$tgt"; first=0; else FB_EXTRA="$$FB_EXTRA $${item}:$$tgt"; fi; \
 	done; \
 	[ -n "$$FB_ROOT" ] || { echo "ERROR: filebrowser_root 不能为空"; exit 2; }; \
+	DSH_HOME_HOST="$$DSH_HOME_HOST_RAW"; \
+	case "$$DSH_HOME_HOST_RAW" in /*) ;; *) DSH_HOME_HOST="$(SOL_DIR)/$$DSH_HOME_HOST_RAW";; esac; \
+	mkdir -p "$$DSH_HOME_HOST"; \
+	chown -R "$$PUID_RES:$$PGID_RES" "$$DSH_HOME_HOST"; \
 	for pair in $$PORTS; do \
 		case "$$pair" in \
 			*:*:*|*[!0-9]*:*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
@@ -97,6 +102,7 @@ up: certs
 	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
 	set -- "$$@" -v "$$WORK_ABS:/work"; \
 	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
+	set -- "$$@" -v "$$DSH_HOME_HOST:/home/dev/.dsh"; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
 	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c $(SUPERVISOR_CONF); \
 	echo "[up] 镜像: $$IMAGE"; \
@@ -104,25 +110,31 @@ up: certs
 	echo "[up] 登录用户: $$DEV_USER (PUID=$$PUID_RES PGID=$$PGID_RES) HOME=$$DEV_HOME"; \
 	echo "[up] filebrowser_root: $$FB_ROOT（YAML $$FB_ROOT_RAW；多目录附加: $${FB_EXTRA:-无}）"; \
 	echo "[up] dsh: profile=$$DSH_PROFILE web_port=$$DSH_WEB_PORT home=$$DSH_HOME_DIR"; \
+	echo "[up] dsh_home 宿主挂载: $$DSH_HOME_HOST → /home/dev/.dsh（权限一致已 chown $$PUID_RES:$$PGID_RES）"; \
 	echo "[up] 登录密码: 已由 YAML user_password 注入（不回显）"; \
 	docker run -d "$$@" >/dev/null; \
 	i=0; ok=0; \
-	while [ $$i -lt 600 ]; do \
+	while [ $$i -lt 1200 ]; do \
 		n=$$(docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
 		[ -z "$$n" ] && n=0 || true; \
 		[ "$$n" -ge 4 ] && { ok=1; break; } || true; \
 		i=$$((i + 1)); sleep 1; \
 	done; \
-	[ "$$ok" = "1" ] || { echo "ERROR: 四服务 600s 未全部 RUNNING（首启播种 25 插件大 profile 数分钟属正常；make logs 排查）"; docker logs --tail 50 "$$CONTAINER" || true; exit 1; }; \
+	[ "$$ok" = "1" ] || { echo "ERROR: 四服务 1200s 未全部 RUNNING（首启播种 25 插件大 profile 需 10-20 分钟属正常；make logs 排查）"; docker logs --tail 50 "$$CONTAINER" || true; exit 1; }; \
 	echo "[up] 四服务 supervisor 全 RUNNING（sshd/ttyd/filebrowser/dsh）"; \
 	i=0; http_ok=0; \
-	while [ $$i -lt 150 ]; do \
+	while [ $$i -lt 300 ]; do \
 		code=$$(docker exec "$$CONTAINER" sh -c "IP=\$$(hostname -i 2>/dev/null | awk '{print \$$1}' | head -1); curl -s -o /dev/null -w '%{http_code}' --max-time 3 \"http://\$$IP:$$DSH_WEB_PORT/\"" 2>/dev/null || echo 000); \
 		case "$$code" in 200|401) http_ok=1; break ;; esac; \
 		i=$$((i + 1)); sleep 2; \
 	done; \
-	[ "$$http_ok" = "1" ] || { echo "ERROR: DSH Web $$DSH_WEB_PORT 300s 未探活（make logs 排查）"; docker logs --tail 30 "$$CONTAINER" || true; docker exec "$$CONTAINER" tail -30 /tmp/devbox-logs/devbox-dsh.log 2>/dev/null || true; exit 1; }; \
+	[ "$$http_ok" = "1" ] || { echo "ERROR: DSH Web $$DSH_WEB_PORT 600s 未探活（make logs 排查）"; docker logs --tail 30 "$$CONTAINER" || true; docker exec "$$CONTAINER" tail -30 /tmp/devbox-logs/devbox-dsh.log 2>/dev/null || true; exit 1; }; \
 	echo "[up] DSH Web 探活通过（容器内 $$DSH_WEB_PORT；无 token=信任门页 401，带 token 进应用）"; \
+	if docker exec -u "$$DEV_USER" "$$CONTAINER" sh -c "touch '/home/dev/.dsh/.dsh-home-probe' && rm -f '/home/dev/.dsh/.dsh-home-probe'" 2>/dev/null; then \
+		echo "[up] dsh_home 挂载权限一致（dev 容器内可创建可删除——硬性检测通过）"; \
+	else \
+		echo "WARN: dsh_home 挂载容器内不可写（PUID/PGID 与宿主不一致？）——插件持久化受影响"; \
+	fi; \
 	echo "[up] devbox-dsh 就绪"; \
 	echo "[up] VER 探针:"; \
 	docker exec "$$CONTAINER" sh -c 'printf "  %s\n" "zsh=$$(zsh --version 2>/dev/null | head -1)" "vim=$$(vim --version 2>/dev/null | head -1)" "node=$$(node --version 2>/dev/null)" "python3=$$(python3 --version 2>&1 | head -1)" "go=$$(go version 2>/dev/null | cut -d" " -f3)" "ttyd=$$(ttyd --version 2>&1 | head -1)" "filebrowser=$$(filebrowser version 2>&1 | head -1)" "sshd=$$(sshd -V 2>&1 | head -1)" "dsh=$$(dsh --version 2>/dev/null)" "pnpm=$$(pnpm --version 2>/dev/null)"'; \
@@ -154,22 +166,22 @@ logs:
 
 check:
 	@set -eu; \
-	echo "[check 1/7] docker daemon 可达"; \
+	echo "[check 1/8] docker daemon 可达"; \
 	docker info --format '  ok: server {{index .ServerVersion}}' >/dev/null; \
-	echo "[check 2/7] devbox-dsh.yaml 存在"; \
+	echo "[check 2/8] devbox-dsh.yaml 存在"; \
 	[ -f "$(CONFIG_YAML)" ] || { echo "  缺少 $(CONFIG_YAML)——make config 生成后填写"; exit 2; }; \
 	echo "  ok: $(CONFIG_YAML)"; \
 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
 	PUID_RES="$$PUID"; [ "$$PUID_RES" = "auto" ] && PUID_RES="$$(id -u)" || true; \
 	PGID_RES="$$PGID"; [ "$$PGID_RES" = "auto" ] && PGID_RES="$$(id -g)" || true; \
-	echo "[check 3/7] 镜像可获取: $$IMAGE"; \
+	echo "[check 3/8] 镜像可获取: $$IMAGE"; \
 	if docker image inspect "$$IMAGE" >/dev/null 2>&1; then echo "  ok: 本地已有"; \
 	elif docker manifest inspect "$$IMAGE" >/dev/null 2>&1; then echo "  ok: ghcr 可拉取"; \
 	else echo "  FAIL: 镜像不可获取"; exit 1; fi; \
-	echo "[check 4/7] 归一参数（值唯一源=YAML，零硬编码）"; \
+	echo "[check 4/8] 归一参数（值唯一源=YAML，零硬编码）"; \
 	echo "  ok: dev_user=$$DEV_USER PUID=$$PUID_RES PGID=$$PGID_RES work=$$WORK_DIR_RAW home_vol=$$HOME_VOL network=$$NETWORK"; \
 	echo "  ok: dsh profile=$$DSH_PROFILE web_port=$$DSH_WEB_PORT home=$$DSH_HOME_DIR version口径=$${DSH_VERSION:-未填=仅镜像烘焙版}"; \
-	echo "[check 5/7] 宿主端口冲突"; \
+	echo "[check 5/8] 宿主端口冲突"; \
 	if [ -z "$$PORTS" ]; then echo "  ok: 零暴露（ports 空，无宿主映射）"; else \
 		if command -v ss >/dev/null 2>&1; then \
 			conflict=0; \
@@ -181,7 +193,7 @@ check:
 			[ "$$conflict" = "0" ] && echo "  ok: 所选宿主端口空闲（本容器已发布端口除外）" || exit 1; \
 		else echo "  skip: ss 不可用，跳过冲突检测"; fi; \
 	fi; \
-	echo "[check 6/7] 运行态体检（容器在跑时）"; \
+	echo "[check 6/8] 运行态体检（容器在跑时）"; \
 	if docker inspect "$$CONTAINER" >/dev/null 2>&1; then \
 		if docker exec -u "$$DEV_USER" "$$CONTAINER" sh -c "touch '/work/.devbox-rw-probe' && rm -f '/work/.devbox-rw-probe'" 2>/dev/null; then \
 			echo "  ok: 挂载目录宿主/容器权限一致（/work 容器内可创建可删除——硬性检测通过）"; \
@@ -192,13 +204,23 @@ check:
 	else \
 		echo "  skip: 容器未运行（make up 后重跑本目标可看运行态检测）"; \
 	fi; \
-	echo "[check 7/7] DSH 版本一致性（YAML dsh.version 口径 vs 镜像烘焙版；容器在跑且口径已填时）"; \
+	echo "[check 7/8] DSH 版本一致性（YAML dsh.version 口径 vs 镜像烘焙版；容器在跑且口径已填时）"; \
 	if docker inspect "$$CONTAINER" >/dev/null 2>&1 && [ -n "$$DSH_VERSION" ]; then \
 		BAKED=$$(docker exec "$$CONTAINER" dsh --version 2>/dev/null || echo unknown); \
 		if [ "$$BAKED" = "$$DSH_VERSION" ]; then echo "  ok: dsh $$BAKED（YAML 口径=镜像一致）"; \
 		else echo "  WARN: YAML dsh.version=$$DSH_VERSION ≠ 镜像烘焙版 $$BAKED（CI 调 ARG 重建镜像或同步 YAML 口径）"; fi; \
 	else \
 		echo "  skip: 容器未运行或 YAML dsh.version 未填"; \
+	fi; \
+	echo "[check 8/8] dsh_home 宿主挂载权限一致（容器在跑时）"; \
+	if docker inspect "$$CONTAINER" >/dev/null 2>&1; then \
+		if docker exec -u "$$DEV_USER" "$$CONTAINER" sh -c "touch '/home/dev/.dsh/.dsh-home-probe' && rm -f '/home/dev/.dsh/.dsh-home-probe'" 2>/dev/null; then \
+			echo "  ok: dsh_home 宿主/容器权限一致（dev 容器内可创建可删除——硬性检测通过）"; \
+		else \
+			echo "  FAIL: dsh_home 挂载容器内不可写（PUID/PGID 与宿主不一致？）"; exit 1; \
+		fi; \
+	else \
+		echo "  skip: 容器未运行"; \
 	fi; \
 	echo "[check] 全部通过"
 
@@ -210,6 +232,12 @@ reload:
 	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) update; \
 	docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status; \
 	echo "[reload] 完成（结构性变更 dev_user/PUID/PGID/ports/卷挂载/image/DSH 端口需 make down && make up 重建）"
+
+# 容器内插件管理脚本透传（镜像=干净基座；用法见容器内 dsh-plugins 无参输出）
+# 例: make plugins ARGS="install dsh-cnb dsh-mnemon" / make plugins ARGS="installed"
+#     make plugins ARGS="available" / make plugins ARGS="pending" / backup|restore
+plugins:
+	@set -eu; 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; 	docker exec "$$CONTAINER" dsh-plugins ${ARGS:-installed}
 
 test:
 	@if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))" || true; fi; \

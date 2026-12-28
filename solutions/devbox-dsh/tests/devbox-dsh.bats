@@ -411,3 +411,33 @@ echo "401gate=$C1 title=$TI invalid=$C2 valid303=$C3 cookie200=$C4 html=$HT"'
     [[ "$output" == *add-ok* ]]
     echo "  装卸写: update/remove/add 全通" >&3
 }
+
+@test "⑯f DSH_HOME 宿主挂载: /home/dev/.dsh dev 可写（权限一致）+ profiles 在 bind 内（插件持久化于宿主本地目录）" {
+    # 需求方补充拍板：dsh_home 宿主目录 bind → 插件清单/配置持久化于宿主（git 备份自然适用）
+    run docker exec -u "$DEV_USER" "$CONTAINER" sh -c "touch /home/dev/.dsh/.dsh-home-probe && rm /home/dev/.dsh/.dsh-home-probe && echo dshhome-rw-ok"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *dshhome-rw-ok* ]]
+    echo "  dsh_home 容器内可创建可删除（dev 用户——宿主目录权限一致硬检测）" >&3
+    run docker exec "$CONTAINER" sh -c "test -d /home/dev/.dsh/profiles/web && echo profiles-ok"
+    [ "$output" = "profiles-ok" ]
+    echo "  profiles/web 在 bind 挂载目录内（宿主 dsh_home/）——插件持久化形态 ✓" >&3
+}
+
+@test "⑯g dsh-plugins 管理脚本: installed/available/pending 取证 + install 幂等（已装 SKIP）" {
+    run docker exec "$CONTAINER" dsh-plugins installed
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    [[ "$output" == *"dshmarket"* ]]   # 默认核心插件（镜像烘焙）在列
+    run docker exec "$CONTAINER" dsh-plugins available
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3
+    [[ "$output" == *"dsh-cnb"* ]] && [[ "$output" == *"dsh-mnemon"* ]]
+    echo "  可装参考清单（镜像内置需求方清单）✓" >&3
+    run docker exec "$CONTAINER" dsh-plugins pending
+    [ "$status" -eq 0 ]
+    echo "$output" | sed 's/^/  /' >&3   # upstream 形态：pending 等待依赖服务如实提示（llm/credentials 等配置后激活）
+    run docker exec "$CONTAINER" dsh-plugins install dsh-cnb
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"SKIP(已装)"* ]]
+    echo "  install 幂等（已装 SKIP 不重复安装）✓" >&3
+}

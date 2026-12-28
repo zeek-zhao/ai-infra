@@ -89,6 +89,7 @@ dsh_web_port = str(dsh.get("web_port", "") or "8080") or "8080"
 dsh_profile = str(dsh.get("profile", "") or "web") or "web"
 dsh_home = str(dsh.get("home", "") or "") or ("/home/%s/.dsh" % user)
 dsh_token = str(dsh.get("token", "") or "")
+dsh_home_host = str(dsh.get("dsh_home", "") or "") or "dsh-home"
 plugins_list = dsh.get("plugins_list") if isinstance(dsh.get("plugins_list"), list) else []
 dsh_plugins = " ".join(str(x) for x in plugins_list)
 
@@ -115,4 +116,5 @@ out("DSH_PROFILE", dsh_profile)
 out("DSH_HOME_DIR", dsh_home)
 out("DSH_TOKEN_CFG", dsh_token)
 out("DSH_PLUGINS", dsh_plugins)
+out("DSH_HOME_HOST_RAW", dsh_home_host)
 PYEOF
