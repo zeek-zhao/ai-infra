@@ -624,6 +624,7 @@ def deploy_suite_run(argv):
         ts_apikey = deref(answers.get("TS_API_KEY_REF"))
         ts_name = deref(answers.get("TS_NAME_REF")) or answers.get("TS_NAME") or "gateway"
         cf_key = deref(answers.get("CF_KEY_REF"))
+        cf_email = deref(answers.get("CF_EMAIL_REF"))
         cf_host = answers.get("CF_HOSTNAME") or ""
         et_toml_host = answers.get("EASYTIER_TOML") or ""
         if ts_authkey:
@@ -636,6 +637,8 @@ def deploy_suite_run(argv):
             run_args += ["-e", "CF_API_TOKEN=%s" % cf_key]
         if cf_host:
             run_args += ["-e", "CF_HOSTNAME=%s" % cf_host]
+        if cf_email:
+            run_args += ["-e", "CF_EMAIL=%s" % cf_email]
         if et_toml_host and os.path.isfile(et_toml_host):
             run_args += ["-v", et_toml_host + ":/etc/easytier/config.toml:ro",
                          "-e", "EASYTIER_TOML=/etc/easytier/config.toml"]
@@ -729,7 +732,7 @@ def deploy_suite_run(argv):
                  ">/var/log/gateway/easytier-setup.log 2>&1 & exit 0" % deploy_root],
                 capture=True)
             emit("INFO", "EasyTier 静态 IP 核验已触发（dhcp=false 直接用；未配=报告+问需求方）")
-        if answers.get("CF_HOSTNAME"):
+        if answers.get("CF_HOSTNAME") or answers.get("CF_EMAIL_REF"):
             _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", _mk, "sh", "-c",
                  "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
                  "nohup python3 /opt/ai-infra/cloudflared-setup.py "
@@ -754,12 +757,10 @@ def deploy_suite_run(argv):
                  % ((sc.stderr or "") + (sc2.stderr or "")).strip()[-200:])
         else:
             emit("INFO", "selfcheck-reporter 已就位（零端口周期质检→output/reports/selfcheck）")
-        # vpn-reporter 条件落位+启动（vpn 组件启用集非空才启动——关闭=零呈现/
-        # 零进程；qrcode=镜像 pip 层，现役镜像 PYTHONPATH 解包模拟；pkill 与启动
-        # 拆双 exec 防自匹配自杀）
-        if (answers.get("GATEWAY_VPN") or "none") != "none" or any(
-                (answers.get(k) or "").strip().lower() == "true"
-                for k in ("GATEWAY_TAILSCALE", "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED")):
+        # vpn-reporter 常驻落位+启动（v4.1：VPN 入口默认可见——关闭态页面如实
+        # 标注未启用；qrcode=镜像 pip 层，现役镜像 PYTHONPATH 解包模拟；pkill 与
+        # 启动拆双 exec 防自匹配自杀）
+        if True:
             vp_src = os.path.join(ROOT, "docker", "gateway", "vpn-reporter.py")
             _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "cp", vp_src,
                  declkv["name"] + ":/opt/ai-infra/vpn-reporter.py"], capture=True)

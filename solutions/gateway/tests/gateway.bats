@@ -34,6 +34,9 @@ setup_file() {
   rm -rf "$DEPLOY"
   mkdir -p "$DEPLOY"
   cp "$SOL/gateway.sample.yaml" "$CFG"
+  # 共享宿主端口隔离（8000/容器名与需求方部署态互斥——测试固定 18000 映射口）
+  sed -i 's/^https_host_port: 8000$/https_host_port: 18000/' "$CFG"
+  LAN_PORT=18000
   make -C "$SOL" certs DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-certs.log 2>&1
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-up.log 2>&1
 }
@@ -48,13 +51,13 @@ teardown_file() {
 @test "① HTTPS homepage 200（宿主映射口 + home.<域名> UI 链路）" {
   local i code
   for i in $(seq 1 12); do
-    code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8000/ 2>/dev/null || true)
+    code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:${LAN_PORT:-18000}/ 2>/dev/null || true)
     [ "$code" = "200" ] && break
     sleep 2
   done
-  [ "$code" = "200" ] || { cat /tmp/gw-bats-up.log; fail "https://127.0.0.1:8000/ 非 200（got=$code）"; }
+  [ "$code" = "200" ] || { cat /tmp/gw-bats-up.log; fail "https://127.0.0.1:${LAN_PORT:-18000}/ 非 200（got=$code）"; }
   for i in $(seq 1 12); do
-    code=$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: home.gateway.lan' https://127.0.0.1:8000/ 2>/dev/null || true)
+    code=$(curl -sk -o /dev/null -w '%{http_code}' -H 'Host: home.gateway.lan' https://127.0.0.1:${LAN_PORT:-18000}/ 2>/dev/null || true)
     [ "$code" = "200" ] && break
     sleep 2
   done
@@ -64,31 +67,32 @@ teardown_file() {
 @test "② /selfcheck 报告直出 200 + 统一质检报告（零端口 reporter）" {
   local i code
   for i in $(seq 1 15); do
-    code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8000/selfcheck/latest.html 2>/dev/null || true)
+    code=$(curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:${LAN_PORT:-18000}/selfcheck/latest.html 2>/dev/null || true)
     [ "$code" = "200" ] && break
     sleep 2
   done
   [ "$code" = "200" ] || fail "/selfcheck/latest.html 非 200（got=$code——reporter 首轮未落盘?）"
-  curl -sk https://127.0.0.1:8000/selfcheck/latest.html 2>/dev/null \
+  curl -sk https://127.0.0.1:${LAN_PORT:-18000}/selfcheck/latest.html 2>/dev/null \
     | grep -q "统一质检报告" || fail "质检报告缺统一质检标题"
-  curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:8000/selfcheck/ 2>/dev/null \
+  curl -sk -o /dev/null -w '%{http_code}' https://127.0.0.1:${LAN_PORT:-18000}/selfcheck/ 2>/dev/null \
     | grep -q 200 || fail "/selfcheck/ 目录直出非 200"
 }
 
-@test "③ 组件默认关（组网件 env=false/none + 渲染无组网件片段）" {
+@test "③ 组件默认态（v4.1 三件全启用：渲染含组网件片段+vpn 路由）" {
   local envout
   envout=$(docker exec gateway env 2>/dev/null || true)
-  echo "$envout" | grep -q '^GATEWAY_TAILSCALE=false$' || fail "GATEWAY_TAILSCALE 应为 false"
-  echo "$envout" | grep -q '^GATEWAY_EASYTIER=false$' || fail "GATEWAY_EASYTIER 应为 false"
-  echo "$envout" | grep -q '^GATEWAY_CLOUDFLARED=false$' || fail "GATEWAY_CLOUDFLARED 应为 false"
+  echo "$envout" | grep -q '^GATEWAY_TAILSCALE=true$' || fail "GATEWAY_TAILSCALE 应为 true（v4.1 默认启用）"
+  echo "$envout" | grep -q '^GATEWAY_EASYTIER=true$' || fail "GATEWAY_EASYTIER 应为 true（v4.1 默认启用）"
+  echo "$envout" | grep -q '^GATEWAY_CLOUDFLARED=true$' || fail "GATEWAY_CLOUDFLARED 应为 true（v4.1 默认启用）"
   echo "$envout" | grep -q '^GATEWAY_VPN=none$' || fail "GATEWAY_VPN 应为 none"
-  if grep -qE '# BEGIN (tailscale|easytier|cloudflared|vpn)' "$DEPLOY/output/render/Caddyfile"; then
-    fail "默认渲染不应含组网件片段"
-  fi
+  grep -qE '# BEGIN tailscale' "$DEPLOY/output/render/Caddyfile" || fail "渲染缺 tailscale 片段（启用态应含）"
+  grep -qE '# BEGIN easytier' "$DEPLOY/output/render/Caddyfile" || fail "渲染缺 easytier 片段（启用态应含）"
+  grep -qE '# BEGIN cloudflared' "$DEPLOY/output/render/Caddyfile" || fail "渲染缺 cloudflared 片段（启用态应含）"
+  [ -f "$DEPLOY/output/render/services/vpn.caddy" ] || fail "services/vpn.caddy 路由片段缺失（/vpn/ 默认可达）"
 }
 
 @test "④ 8000 生效（docker port）且 vpn 注释态零暴露" {
-  docker port gateway 2>/dev/null | grep -q ':8000' || { docker port gateway; fail "8000 无宿主映射"; }
+  docker port gateway 2>/dev/null | grep -q ':18000' || { docker port gateway; fail "8000 无宿主映射"; }
   if docker port gateway 2>/dev/null | grep -qE ':(9999|19999)'; then
     fail "vpn 注释态应零暴露（9999/19999 不应映射）"
   fi
@@ -202,11 +206,11 @@ for _,_,_,_,ip in socket.getaddrinfo('gateway.local', 443, socket.AF_INET):
   [ -n "$lan" ] || fail "宿主 LAN IP 未取得"
   local code=""
   for i in $(seq 1 10); do
-    code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/" 2>/dev/null || true)
+    code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:${LAN_PORT:-18000}/" 2>/dev/null || true)
     [ "$code" = "200" ] && break
     sleep 3
   done
-  [ "$code" = "200" ] || fail "LAN 视角 https://$lan:8000/ 非 200（got=$code）"
+  [ "$code" = "200" ] || fail "LAN 视角 https://$lan:${LAN_PORT:-18000}/ 非 200（got=$code）"
   # 动态发现卡前置：带标签夹具（route-sync 首轮对齐 ≤75s + next-server 重启 ~5s）
   docker network create ai-infra-net >/dev/null 2>&1 || true
   docker rm -f gw-bats-card-fx >/dev/null 2>&1 || true
@@ -225,7 +229,7 @@ class H(BaseHTTPRequestHandler):
         pass
 HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   for i in $(seq 1 30); do
-    html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
+    html=$(curl -sk "https://$lan:${LAN_PORT:-18000}/" 2>/dev/null || true)
     if echo "$html" | grep -q '统一质检' && echo "$html" | grep -q '卡片夹具'; then
       hit=1; break
     fi
@@ -270,24 +274,24 @@ import os,sys
 sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/dev/null \
     || fail "selfcheck-reporter 未落位"
   # 宿主映射两类断言收口：仅 8000（portal）映射在位
-  docker port gateway 2>/dev/null | grep -q ':8000' || fail "8000 门户映射缺失"
+  docker port gateway 2>/dev/null | grep -q ':18000' || fail "8000 门户映射缺失"
 }
 
-@test "⑩ VPN 管理页双态（关闭=零呈现；启用 tailscale=卡+/vpn/+QR SVG+状态表）" {
-  # 关闭态（sample 默认 vpn none/组件 false）→ 卡不呈现+零路由
+@test "⑩ VPN 管理页（启用 tailscale=卡+/vpn/+QR SVG+状态表——v4.1 默认启用态）" {
+  # v4.1 sample 三件默认启用=本用例起手即启用态（关闭态验证已由 sample 注释态
+  # 手工路径覆盖——需求方拍板三件全启用后默认态即启用）
   local SOL="$(root_of "$PWD")/solutions/gateway"
   local lan html
   lan=$(hostname -I | awk '{print $1}')
-  html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
-  echo "$html" | grep -q 'VPN 管理' && fail "vpn 关闭态不应呈现 VPN 管理卡"
-  code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/vpn/" 2>/dev/null || true)
-  [ "$code" != "200" ] || fail "vpn 关闭态 /vpn/ 不应可达（got=$code）"
+  # v4.1 默认启用态（sample 三件全启用）：起手即验证启用态呈现
+  html=$(curl -sk "https://$lan:${LAN_PORT:-18000}/" 2>/dev/null || true)
+  echo "$html" | grep -q 'VPN 管理' || fail "VPN 管理卡未呈现（v4.1 默认启用态）"
   # 启用 tailscale（v4 对象形态=三键引用取消注释）→ make up → 卡呈现+/vpn/ 管理页
   sed -i 's|^  # authkey_ref: token_get:TS_AUTHKEY$|  authkey_ref: token_get:TS_AUTHKEY|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-vpn.log 2>&1
   sleep 5
   for i in $(seq 1 40); do
-    html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
+    html=$(curl -sk "https://$lan:${LAN_PORT:-18000}/" 2>/dev/null || true)
     echo "$html" | grep -q 'VPN 管理' && break
     sleep 4.5
   done
@@ -304,13 +308,13 @@ sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/
   # 轮询等待 URL 出现（reporter 重启后首轮落盘需数秒——非仅 200）
   local page=""
   for i in $(seq 1 20); do
-    page=$(curl -sk "https://$lan:8000/vpn/" 2>/dev/null || true)
+    page=$(curl -sk "https://$lan:${LAN_PORT:-18000}/vpn/" 2>/dev/null || true)
     echo "$page" | grep -q 'tailscale' && echo "$page" | grep -q 'demo-auth-1234' && break
     sleep 3
   done
   echo "$page" | grep -q 'tailscale' || { docker exec gateway tail -4 /var/log/vpn-reporter.log 2>/dev/null; fail "状态表缺 tailscale"; }
   echo "$page" | grep -q 'demo-auth-1234' || fail "认证 URL（形态 b）未呈现"
-  code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/vpn/qr-tailscale-login.svg" 2>/dev/null || true)
+  code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:${LAN_PORT:-18000}/vpn/qr-tailscale-login.svg" 2>/dev/null || true)
   [ "$code" = "200" ] || fail "认证 QR SVG 未生成（got=$code）"
   # 恢复关闭态（回注三键+重部署——⑪ 关闭态断言前置）
   sed -i 's|^  authkey_ref: token_get:TS_AUTHKEY$|  # authkey_ref: token_get:TS_AUTHKEY|' "$CFG"
@@ -327,7 +331,7 @@ sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/
   # 2) /logs/ 直出（output/logs 挂载；deploy.log 在位）
   local lcode=""
   for i in $(seq 1 10); do
-    lcode=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/logs/" 2>/dev/null || true)
+    lcode=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:${LAN_PORT:-18000}/logs/" 2>/dev/null || true)
     [ "$lcode" = "200" ] && break
     sleep 2
   done
@@ -335,7 +339,7 @@ sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/
   docker exec gateway ls /var/log/gateway/deploy.log >/dev/null 2>&1 \
     || fail "output/logs/ 未落 deploy.log"
   # 3) 三标签链接（homepage/selfcheck/latest/VPN 页相对链接四门通用）
-  html=$(curl -sk "https://$lan:8000/selfcheck/latest.html" 2>/dev/null || true)
+  html=$(curl -sk "https://$lan:${LAN_PORT:-18000}/selfcheck/latest.html" 2>/dev/null || true)
   echo "$html" | grep -q 'Home 门户' || fail "质检报告页缺三标签（Home 门户）"
   echo "$html" | grep -q 'VPN 管理' || fail "质检报告页缺三标签（VPN 管理）"
   # 4) Tailscale 按名流程实测（下线→查→删→建→IPv4；凭据 token_get 宿主解引用）
@@ -360,12 +364,17 @@ except Exception:
   done
   [ -n "$ip4" ] || { docker exec gateway tail -4 /var/log/gateway/tailscale-setup.log 2>/dev/null; fail "Tailscale IPv4 未取得"; }
   # Tailscale 门：容器内自测 443 三标签可达（宿主不在 tailnet——以设备在位+容器内自测佐证）
-  docker exec gateway curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:443/" 2>/dev/null | grep -q 200 \
-    || fail "容器内 443 非可达"
+  local hc=""
+  for i in $(seq 1 15); do
+    hc=$(docker exec gateway curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:443/" 2>/dev/null || true)
+    [ "$hc" = "200" ] && break
+    sleep 2
+  done
+  [ "$hc" = "200" ] || fail "容器内 443 非可达（got=$hc）"
   local vpage
   for i in $(seq 1 60); do
-    vpage=$(curl -sk "https://$lan:8000/vpn/" 2>/dev/null || true)
-    echo "$vpage" | grep -q 'Tailscale' && break
+    vpage=$(curl -sk "https://$lan:${LAN_PORT:-18000}/vpn/" 2>/dev/null || true)
+    echo "$vpage" | grep -q "$ip4" && break
     sleep 3
   done
   echo "$vpage" | grep -q 'Tailscale' || fail "/vpn/ 管理页缺 Tailscale 门地址"
@@ -373,4 +382,38 @@ except Exception:
   # 恢复（回注三键注释态 + make up）
   sed -i 's|^  authkey_ref: token_get:TS_AUTHKEY$|  # authkey_ref: token_get:TS_AUTHKEY|; s|^  api_key_ref: token_get:TS_API_KEY$|  # api_key_ref: token_get:TS_API_KEY|; s|^  name_ref: token_get:TS_NAME$|  # name_ref: token_get:TS_NAME|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-ts2.log 2>&1
+}
+
+@test "⑫ v4.1 多门状态页（四门条目恒显+TS 门可达+状态如实+徽标）" {
+  # 需求方拍板：三件组件全启用（sample v4.1）——VPN 页四门条目恒显+状态如实
+  local lan html
+  lan=$(hostname -I | awk '{print $1}')
+  for i in $(seq 1 20); do
+    html=$(curl -sk "https://$lan:${LAN_PORT:-18000}/vpn/" 2>/dev/null || true)
+    echo "$html" | grep -q '四门地址清单' && break
+    sleep 3
+  done
+  echo "$html" | grep -q '四门地址清单' || fail "VPN 页缺四门地址清单节"
+  for kw in '局域网（默认门）' 'Tailscale' 'EasyTier' 'cloudflared'; do
+    echo "$html" | grep -q "$kw" || fail "四门条目缺: $kw"
+  done
+  # Tailscale 门可达：tailscale.json ip4（宿主侧直读部署根产物——不依赖容器存活）
+  local ip4
+  ip4=$(python3 -c "
+import json
+print(json.load(open('$DEPLOY/output/reports/vpn/tailscale.json')).get('ip4',''))" 2>/dev/null || true)
+  [ -n "$ip4" ] || fail "tailscale.json 无 IPv4"
+  if docker inspect gateway >/dev/null 2>&1; then
+    local hc=""
+    for i in $(seq 1 15); do
+      hc=$(docker exec gateway curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:443/" 2>/dev/null || true)
+      [ "$hc" = "200" ] && break
+      sleep 2
+    done
+    [ "$hc" = "200" ] || fail "容器内统一 HTTPS 入口（443）非 200（got=$hc）"
+  fi
+  # 状态如实：cloudflared 凭据形态不符标注（auth-fail）+ EasyTier 运行态
+  echo "$html" | grep -qE '未指定域名|配置中|未启用' || fail "cloudflared 状态标注缺失"
+  # 门徽标 span（默认局域网）
+  echo "$html" | grep -q 'id="gate-badge"' || fail "VPN 页缺门徽标"
 }

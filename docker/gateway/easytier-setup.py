@@ -57,11 +57,12 @@ def main():
                     break
     except OSError:
         pass
-    if dhcp != "false" or not static_ip:
-        log("未配静态 IP（dhcp!=false 或无静态 IPv4）——按流程报告+问需求方目标 IP 代配")
+    if dhcp == "false" and not static_ip:
+        log("dhcp=false 且无静态 IPv4——按流程报告+问需求方目标 IP 代配")
         write_state({"ok": False, "mode": "need-static-ip", "dhcp": dhcp})
         return 0
-    log(f"静态 IP 核验通过（dhcp=false ip={static_ip}）——启动 easytier-core")
+    mode = "static-ip" if dhcp == "false" else "dhcp-auto（固定 IP 需求方提供后改 toml）"
+    log(f"启动 easytier-core（dhcp={dhcp} mode={mode} 静态IP={static_ip or '自动分配'}）")
     logf = open("/var/log/gateway/easytier-core.log", "ab")
     p = subprocess.Popen(["easytier-core", "-c", TOML], stdout=logf, stderr=subprocess.STDOUT)
     ip4 = ""
@@ -78,7 +79,7 @@ def main():
             pass
         if p.poll() is not None:
             break
-    write_state({"ok": p.poll() is None, "ip4": ip4, "mode": "static-ip"})
+    write_state({"ok": p.poll() is None, "ip4": ip4, "mode": mode, "static_ip": static_ip})
     log(f"EasyTier IPv4: {ip4 or '未捕获'}")
     return 0
 
