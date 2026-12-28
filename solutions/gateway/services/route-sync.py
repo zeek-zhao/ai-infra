@@ -23,6 +23,13 @@ OUT_DIR = os.environ.get("ROUTE_OUT_DIR", "/etc/caddy/dynamic")
 OUT = os.path.join(OUT_DIR, "ai-infra-services.caddy")
 INTERVAL = int(os.environ.get("ROUTE_SYNC_INTERVAL", "60"))
 LABEL_PREFIX = "ai-infra.service."
+# homepage 卡片（动态发现呈现最大化）：homepage 仅读取固定文件名（源码实证：
+# settings/services/widgets/bookmarks/docker/kubernetes——custom-services 等不合并），
+# 故写 services.yaml（部署侧 rw 挂载）；内容变化 → 重启 next-server
+# （supervisor autorestart / 入口看护循环自动拉起——无热重载实证）
+HP_CFG = os.environ.get("HOMEPAGE_SERVICES_YAML", "/opt/homepage/config/services.yaml")
+HP_SITE = os.environ.get("SITE_DOMAIN", "gateway.lan")
+HP_PORT = os.environ.get("GW_HTTPS_PORT", "443")
 
 
 def _sock_request(method, path):
@@ -93,6 +100,83 @@ def render_snippet(services):
     return "\n".join(lines) + "\n"
 
 
+def render_homepage(services):
+    """homepage 卡片合成：gateway 自身服务卡（统一质检/Homepage）+ 动态发现容器卡。
+
+    v3-C 动态呈现：devbox 三卡（Web 终端/文件浏览/文件系统）静态卡移除——devbox
+    容器带 ai-infra.service.* 标签在场时经动态组自动出卡（服务存在才呈现；
+    缺席=零呈现，无 502 死卡）。href 一律走 gateway 反代路径，不新增直连暴露。
+    VPN 管理卡：vpn 组件启用（GATEWAY_VPN!=none）才呈现（/vpn/ 管理页，
+    vpn-reporter 生成；关闭=零呈现）。
+    """
+    lines = [
+        "- Gateway:",
+        "    - Homepage:",
+        "        icon: homepage.png",
+        f"        href: https://home.{HP_SITE}:{HP_PORT}",
+        "        description: gateway 导航首页（服务门户）",
+        "    - 统一质检:",
+        "        icon: mdi-check-decagram",
+        "        href: /selfcheck/",
+        "        description: 统一质检中心（周期质检报告直出）",
+    ]
+    # v4.1：VPN 管理卡恒呈现（需求方拍板——VPN 入口默认可见；组件状态如实
+    # 展示，二维码按启用态生成——门控只管 QR 生成不管入口呈现）
+    vpn_mode = os.environ.get("GATEWAY_VPN", "none").strip()
+    comps_on = [k for k in ("GATEWAY_TAILSCALE", "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED")
+                if os.environ.get(k, "").strip().lower() == "true"]
+    vpn_state = "未启用" if (vpn_mode in ("", "none") and not comps_on) else \
+        " / ".join([c.replace("GATEWAY_", "") for c in comps_on] + ([f"vpn:{vpn_mode}"] if vpn_mode not in ("", "none") else []))
+    lines += [
+        "    - VPN 管理:",
+        "        icon: mdi-shield-vpn",
+        "        href: /vpn/",
+        f"        description: VPN 状态/认证与连接二维码（{vpn_state or '未启用'}）",
+    ]
+    if services:
+        lines.append("- 动态发现服务:")
+        for svc in services:
+            lines.append(f"    - {svc['name']}:")
+            lines.append("        icon: mdi-server-network")
+            lines.append(f"        href: {svc['path']}/")
+            lines.append(f"        description: {svc['host']}:{svc['port']}（标签发现·经 gateway 反代）")
+    return "\n".join(lines) + "\n"
+
+
+def restart_homepage():
+    """重启 next-server（homepage 进程名已改名——/proc 扫描定位）。"""
+    for pid in os.listdir("/proc"):
+        if not pid.isdigit():
+            continue
+        try:
+            with open(f"/proc/{pid}/cmdline", "rb") as fh:
+                cmd = fh.read().decode(errors="replace").replace("\x00", " ")
+        except OSError:
+            continue
+        if "next-server" in cmd:
+            try:
+                os.kill(int(pid), 15)
+            except OSError:
+                pass
+
+
+def sync_homepage(services):
+    """发现变化时重写 homepage 卡片（仅 gateway 镜像语境；变化触发 next-server 重启）。"""
+    if not os.path.isdir(os.path.dirname(HP_CFG)):
+        return False  # 非 gateway 镜像语境（BDD devbox 容器等）——跳过
+    body = render_homepage(services)
+    if os.path.isfile(HP_CFG):
+        with open(HP_CFG, encoding="utf-8") as fh:
+            if fh.read() == body:
+                return False
+    # 原地写（bind-mount 单文件挂载不可 rename 覆盖——os.replace EBUSY 实证）
+    with open(HP_CFG, "w", encoding="utf-8") as fh:
+        fh.write(body)
+    restart_homepage()
+    print(f"route-sync: homepage 卡片已更新（{len(services)} 动态服务）→ next-server 重启", flush=True)
+    return True
+
+
 def sync_once():
     services = discover_services()
     snippet = render_snippet(services)
@@ -106,7 +190,15 @@ def sync_once():
         with open(tmp, "w", encoding="utf-8") as fh:
             fh.write(snippet)
         os.replace(tmp, OUT)
+        try:
+            sync_homepage(services)  # homepage 卡片跟随发现清单（含首次对齐）
+        except Exception as exc:  # homepage 语境异常不阻断路由同步
+            print(f"route-sync: homepage 卡片更新异常（降级）: {exc}", flush=True)
         return True, services
+    try:
+        sync_homepage(services)  # 首轮对齐（部署初值=静态卡，route-sync 补动态卡）
+    except Exception as exc:
+        print(f"route-sync: homepage 卡片更新异常（降级）: {exc}", flush=True)
     return False, services
 
 

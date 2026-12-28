@@ -1,66 +1,93 @@
 # =====================================================================
-# gateway.sample.yaml —— gateway 正式配置样例（最全配置项版本）
+# gateway.sample.yaml —— gateway 正式配置样例（v4 多门形态）
 # =====================================================================
 # 用法：
-#   1) cp gateway.sample.yaml gateway.yaml
+#   1) make config（或 cp gateway.sample.yaml gateway.yaml）
 #   2) 填写各项（语义/默认/可取值见逐项注释）
-#   3) make up   （读 gateway.yaml 唯一源部署；手编后重部署生效）
+#   3) make certs → make up（读 gateway.yaml 唯一源部署；手编后重部署生效）
 # 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓；
 #       恢复=从备份仓拉回放回本目录原位（solutions/gateway/gateway.yaml）。
-# 注意：gw-yaml-to-vars.py 不剥离行内注释（`#` 后内容并入值）——注释一律写在
-#       键的上一行，值行不加行内注释（需求方 2026-12-26 批准清理）。
+# 注释纪律：逐项注释只放键上一行；端口映射注释态例外=值尾随 1:1 服务名标注。
+# 凭据纪律：组件凭据=文件路径引用（编排读取文件内容+0600 校验；零入库零回显——
+# 部署编排宿主读文件后经 env 传导容器；sample 占位路径由部署者填写实际路径）。
 # =====================================================================
 
 # ── 镜像 ──
-# gateway 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
-# 默认：ghcr.io/<ORG>/ai-infra/gateway:stable
-image: ghcr.io/<ORG>/ai-infra/gateway:stable
+# gateway 镜像引用（升级换版本改此 tag；digest 锁定形态亦可；只从 ghcr 拉取禁止本地编译）
+image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
 
-# ── 端口 ──
-# HTTPS 端口（caddy 监听 + 宿主映射成对；手编后 make up 重部署生效）
+# ── 端口两类（443 内置=容器内统一 HTTPS 入口；宿主 LAN 入口映射）──
+# 容器内统一 HTTPS 入口 443 为内置默认（键已内建，无需配置）；
+# 宿主 LAN 入口=宿主映射端口，与容器内 443 成对映射——LAN 直连
+# https://<宿主>:8000/ 即服务门户 homepage（默认门：局域网门）
 # 默认：8000；可取值：1024-65535 内未占用端口
-https_port: 8000
-# VPN 端口（组网件启用时的宿主映射；默认关时不生效）
-# 默认：9999
-vpn_port: 9999
+https_host_port: 8000
+
+# ── 端口映射（注释态——默认屏蔽不生效；调试/验收时手动打开）──
+# 行格式=键生效+注释尾注明 宿主:容器 服务名（1:1 映射）
+# vpn_publish: false      # 443:443 vpn 组网件入口（ws 类经反代无映射；原始类
+#                         # 协议需端口直连时打开此特例）
+# vpn_host_port: 443      # vpn 宿主端口（异端口映射如 8443:443 vpn）
+
+# ── 统一质检（零端口）──
+# selfcheck-reporter 周期质检 → 报告写 output/reports/selfcheck/，caddy
+# /selfcheck/* 直出报告目录——无监听端口（9998 监听形态移除）
+
+# ── 多门组件对象（四门：局域网/Tailscale/EasyTier/cloudflared——默认全启用）──
+# 局域网门=上方 https_host_port（默认门，常开）；三门组件凭据=文件路径引用
+# （编排读取内容+0600 校验；零入库零回显）。
+# 门地址清单：make up 终端输出 + /vpn/ 管理页四门节（周期刷新；未启用组件=标注行）。
+# VPN 管理页/Home 三标签：四门通用相对链接（默认可达）。
+components:
+  # Tailscale（按名流程：下线→查→删→建→IPv4——name=设备名直接值）
+  # authkey_file/api_key_file=凭据文件路径（编排读取内容+0600 校验——值零入库零回显）
+  # sample 占位 /path/to/<cred>——部署者填写实际路径
+  authkey_file: /path/to/tailscale-authkey
+  api_key_file: /path/to/tailscale-api-key
+  name: gateway
+  # EasyTier 配置文件路径（挂载 /etc/easytier/config.toml；静态 IP 核验：
+  # dhcp=false+IP 在位=直接用；dhcp 自动分配=启动实测；两者均无=报告+问需求方）
+  config: /path/to/easytier-config.toml
+  # cloudflared：Global API Key 双头认证（X-Auth-Email+X-Auth-Key）
+  # api_key_file=凭据文件路径；email=登录邮箱（直接值）；hostname 空=自动 vpn.<主 zone>
+  key_file: /path/to/cloudflare-api-key
+  email: <cf-email>
+  # hostname: vpn.<需求方域名>  # 空=自动 vpn.<主 zone>
+
+# ── DNS/mDNS（.local 域名解析）──
+# mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；
+# 宿主机零配置——nsswitch mdns4_minimal + avahi 在位即解析）
+# 默认：true；可取值：true | false
+mdns: true
 
 # ── 用户归一 ──
-# 容器内 dev 用户 uid/gid
+# 容器内 dev 用户 uid/gid（挂载权限一致——宿主/容器同 uid 才可写）
 # 默认：auto（=宿主 id -u/id -g 动态探测）；可取值：auto | 数值
 puid: auto
 pgid: auto
 
-# ── 组件开关（收敛 v2：仅组网件 env 驱动；服务路由=标签动态发现）──
-components:
-  # tailscale 默认 false（authkey 经 token_get 零明文引用）
-  tailscale: false
-  # easytier 默认 false
-  easytier: false
-  # cloudflared 默认 false（token 经 token_get:CF_KEY）
-  cloudflared: false
-  # vpn 默认 none（关）；可取值 none | exit-node | upstream
-  vpn: none
-
-# ── 挂载与质检 ──
-# docker.sock 只读挂载（动态发现通道）
-# 默认：true
-sock_ro: true
-# 网关 /selfcheck/* 反代目标
-# 默认：9998
-selfcheck_port: 9998
+# ── 文件浏览 ──
+# filebrowser 数据根（devbox 容器 filebrowser 视图根=/work 用户数据 bind mount，
+# 宿主↔容器同路径口径 D25；经 gateway /files/ 反代呈现——devbox 带标签在场时
+# 经动态发现自动出卡+路由）
+filebrowser_root: /work
 
 # ── 证书路径（容器内路径）──
-# 部署侧 certgen 产物 <部署根>/gateway/certs/ 经 ro 挂载至容器内路径
+# 部署侧 certgen 产物 output/certs/ 经 ro 挂载至容器内路径
 tls_cert: /etc/gateway/certs/gateway.crt
 # 与 tls_cert 成对
 tls_key: /etc/gateway/certs/gateway.key
 
 # ── 网络 ──
-# 动态发现依赖同网容器名解析
+# 容器网络（动态发现依赖同网容器名解析；部署编排幂等前置创建）
 # 默认：ai-infra-net
 network: ai-infra-net
 
 # ── 域名 ──
-# LAN 可解析域名
-# 默认：ai-infra.lan
-site_domain: ai-infra.lan
+# 站点域名（homepage 入口 home.<域名>；certgen CN=gateway.<域名>）
+# 默认：gateway.lan；可取值：LAN 可解析域名
+site_domain: gateway.lan
+
+# ── 日志 ──
+# 全量日志统一落 output/logs/（容器 /var/log/gateway 挂载），质检中心 /logs/
+# 直出查看（默认开启，无需配置）

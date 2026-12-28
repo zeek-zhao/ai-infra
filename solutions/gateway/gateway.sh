@@ -1,4 +1,4 @@
-# common/gateway/gateway.sh —— 组件化网关（功能层，shell 权威单实现）
+# solutions/gateway/gateway.sh —— 组件化网关功能层（shell 权威单实现；v3 平铺方案根）
 #
 # 契约：contracts/gateway.yaml（gateway@1.0.0，待需求方确认）。
 # 复用 common/render（rnd_render 片段渲染，幂等）与 common/core（token_get 凭据
@@ -8,15 +8,25 @@
 # 启用集 KEY=VALUE：GATEWAY_HOMEPAGE/GATEWAY_TAILSCALE/GATEWAY_EASYTIER/
 # GATEWAY_CLOUDFLARED/GATEWAY_VPN(exit-node|upstream)/SITE_DOMAIN/VPN_UPSTREAM
 
-# 探测优先级：方案目录归位后 $0 唯一（CLI_GW=cli.sh，BDD cwd=仓根同 $0 路径）
+# 探测优先级：方案根平铺后 $0 唯一（CLI=cli.sh 同目录；v3 目录规整——
+# solutions/gateway/ 两层深，共享库/模板回溯仓根 2×..）
 _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-TPL_DIR="${GW_TPL_DIR:-$_here/../../../docker/gateway/templates}"
+TPL_DIR="${GW_TPL_DIR:-$_here/services/caddy}"
 if [ ! -d "$TPL_DIR" ]; then
   TPL_DIR="$(CDPATH= cd -- "$TPL_DIR" 2>/dev/null && pwd)"
 fi
-. "$_here/../../common/render/render.sh"
-# shellcheck source=../../../common/core/core.sh
-. "$_here/../../common/core/core.sh"
+# render.sh 约定 source 语境继承调用方 _here（消独立 $0 语境漂移），
+# 故逐库前置 _here=库目录（common/render→common/core），sourcing 后还原本目录
+_gw_lib="$(CDPATH= cd -- "$_here/../../common" && pwd)"
+_gw_self="$_here"
+_here="$_gw_lib/render"
+# shellcheck source=../../common/render/render.sh
+. "$_here/render.sh"
+_here="$_gw_lib/core"
+# shellcheck source=../../common/core/core.sh
+. "$_here/core.sh"
+_here="$_gw_self"
+unset _gw_lib _gw_self
 
 _gw_var() { # <key> <default>
   eval "printf '%s' \"\${$1:-$2}\""
@@ -69,7 +79,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       ;;
   esac
   # 渲染变量（同源：片段与 services.yaml 共用；GW_HTTPS_PORT 参数化 https 站点）
-  local https_port=$(_gw_var GW_HTTPS_PORT "8000")
+  local https_port=$(_gw_var GW_HTTPS_PORT "443")
   while IFS= read -r line; do
     case $line in
       gw_https_port=*) https_port=${line#gw_https_port=} ;;
@@ -85,19 +95,19 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   mkdir -p "$(dirname -- "$out")"
   local frag="$CORE_STATE_DIR/gw-frag.caddy"
   # 基线（全关默认=纯局域网 Caddy 基线）
-  rnd_render "$TPL_DIR/caddy/baseline.caddy.tpl" "$varsf" "$frag" >/dev/null
-  # 启用组件片段按固定顺序拼装（BEGIN/END 标记）
+  rnd_render "$TPL_DIR/baseline.caddy.tpl" "$varsf" "$frag" >/dev/null
+  # 启用组网件片段按固定顺序拼装（BEGIN/END 标记）——服务片段已按服务分模板
+  # （services/ 双轨：静态轨部署侧渲染；route-sync 动态轨不在此）
   local comp
-  for comp in tailscale easytier cloudflared vpn homepage; do
+  for comp in tailscale easytier cloudflared vpn; do
     case $comp in
       tailscale)   [ "$en_tailscale" = true ] || continue ;;
       easytier)    [ "$en_easytier" = true ] || continue ;;
       cloudflared) [ "$en_cloudflared" = true ] || continue ;;
       vpn)         [ -n "$vpn_mode" ] || continue ;;
-      homepage)    : ;;
     esac
-    local tplf="$TPL_DIR/caddy/$comp.caddy.tpl"
-    [ "$comp" = vpn ] && tplf="$TPL_DIR/caddy/vpn-$vpn_mode.caddy.tpl"
+    local tplf="$TPL_DIR/$comp.caddy.tpl"
+    [ "$comp" = vpn ] && tplf="$TPL_DIR/vpn-$vpn_mode.caddy.tpl"
     local frag_out="$CORE_STATE_DIR/gw-frag-$comp.caddy"
     rnd_render "$tplf" "$varsf" "$frag_out" >/dev/null
     { printf '\n'; cat "$frag_out"; printf '\n'; } >> "$frag"
@@ -113,13 +123,26 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     printf 'TLS_CERT=%s\nTLS_KEY=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
     # 追加渲染（rnd_render 覆盖写 $out——直写 $frag 会覆盖已拼装的基线/组件片段）
     local frag_out_https="$CORE_STATE_DIR/gw-frag-https.caddy"
-    rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag_out_https" >/dev/null
+    rnd_render "$TPL_DIR/https.caddy.tpl" "$varsf" "$frag_out_https" >/dev/null
     { printf '\n'; cat "$frag_out_https"; printf '\n'; } >> "$frag"
     rm -f "$frag_out_https"
   fi
 
   cp -f "$frag" "$out"
   rm -f "$frag"
+  # 按服务分模板（静态轨）：services/*.caddy.tpl → <out目录>/services/<名>.caddy
+  # （部署编排整目录挂载容器内 /etc/caddy/services/——站点内 import 展开双轨）
+  local svc_dir svc_tpl svc_name
+  svc_dir="$(dirname -- "$out")/services"
+  mkdir -p "$svc_dir"
+  for svc_tpl in "$TPL_DIR"/selfcheck.caddy.tpl "$TPL_DIR"/homepage.caddy.tpl \
+                 "$TPL_DIR"/logs.caddy.tpl "$TPL_DIR"/vpn.caddy.tpl; do
+    [ -e "$svc_tpl" ] || continue
+    svc_name=$(basename -- "$svc_tpl" .caddy.tpl)
+    # v4.1：vpn 片段恒渲染（/vpn/ 管理页默认可达——需求方拍板 VPN 入口默认
+    # 可见；二维码生成仍由 vpn-reporter 按组件启用态门控）
+    rnd_render "$svc_tpl" "$varsf" "$svc_dir/$svc_name.caddy" >/dev/null
+  done
   # 组件启动清单（凭据零明文：token_get:<凭据名> 引用）
   local mf="${comps_out:-$CORE_STATE_DIR/gw-components.env}"
   : > "$mf"
@@ -139,9 +162,17 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     core_fail CORE-FS-001 "渲染产物存在未替换占位: $leftover"
     return $?
   fi
+  for svc_caddy in "$svc_dir"/*.caddy; do
+    [ -e "$svc_caddy" ] || continue
+    leftover=$(grep -oE '\{\{[A-Za-z_][A-Za-z0-9_]*\}\}' "$svc_caddy" 2>/dev/null | sort -u | tr '\n' ' ')
+    if [ -n "$leftover" ]; then
+      core_fail CORE-FS-001 "服务片段 $(basename -- "$svc_caddy") 存在未替换占位: $leftover"
+      return $?
+    fi
+  done
   printf 'entries=%s\n' "$out"
   if [ -n "$sout" ]; then
-    rnd_render "$TPL_DIR/homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
+    rnd_render "$TPL_DIR/../homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
     printf 'services_out=%s\n' "$sout"
   fi
   return 0
@@ -182,7 +213,7 @@ gw_component_start() { # <component> [config]
         core_fail CORE-NET-001 "caddy 配置不可得: $cfg"
         return $?
       fi
-      /bin/sh "$_here/../gateway/cli.sh" gw_validate "$cfg" >/dev/null
+      /bin/sh "$_here/cli.sh" gateway gw_validate "$cfg" >/dev/null
       rc=$?
       if [ "$rc" -ne 0 ]; then
         return "$rc"

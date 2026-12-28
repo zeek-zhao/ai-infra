@@ -1,29 +1,30 @@
 #!/usr/bin/env python3
-"""gateway 自检守护进程（批 1 R-A 落地；统一质检中心 v2.1.0 §7.2）
+"""selfcheck-reporter —— 统一质检中心 v3（零端口重构）
 
-监听容器内 127.0.0.1:9998，响应 /selfcheck/*：
-  GET /selfcheck          → 触发全量自检并返回 HTML 报告页
-  GET /selfcheck/report   → 返回最近一次报告（无则先触发）
-  GET /healthz            → 存活探针
+原 selfcheck-daemon 监听 127.0.0.1:9998 响应 /selfcheck/*（端口暴露面）——
+v3 零端口：周期质检 → 报告写 output/reports/selfcheck/（容器内挂载目录），
+caddy services/selfcheck 片段以 file_server 直出报告目录（/selfcheck/*），
+无任何监听端口。
 
-自检内容：
-  1. gw_validate（caddy 配置校验，经 cli.sh 部署根派生）
-  2. 组件探针（xray/sing-box/caddy/tailscale/cloudflared/easytier 在位与版本）
-  3. homepage.* 标签动态发现（docker.sock 只读挂载）：在跑容器按标签纳管检测
-报告经 common/report rpt_* 三份（JSON/文本/HTML）落 /opt/ai-infra/selfcheck/。
-仅用 python3 stdlib（http.server + urllib + json）；docker 交互经 docker.sock HTTP。
+周期：SELFCHECK_INTERVAL（默认 60s；启动即跑一轮）。
+产物：latest.html（固定名，caddy 直出入口）+ selfcheck-<时间戳>.html（历史保留
+最近 10 份）+ latest.json。
+
+自检内容：gw_validate（部署声明渲染校验）+ 组件探针 + homepage.* 标签动态发现。
+仅 python3 stdlib；docker 交互经 docker.sock HTTP 只读。
 """
+import glob
 import json
 import os
 import socket
 import subprocess
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-LISTEN = ("127.0.0.1", 9998)
-REPORT_DIR = os.environ.get("SELFCHECK_DIR", "/opt/ai-infra/selfcheck")
+REPORT_DIR = os.environ.get("SELFCHECK_DIR", "/opt/ai-infra/reports/selfcheck")
+INTERVAL = int(os.environ.get("SELFCHECK_INTERVAL", "60"))
+KEEP = 10
 SOCK = "/var/run/docker.sock"
-CLI = "/opt/ai-infra/gateway/cli.sh"  # gateway cli（gw_validate 入口；部署根注入 GW_DEPLOY_ROOT）
+CLI = "/opt/ai-infra/cli.sh"  # gateway 单一入口（gw_validate；GW_DEPLOY_ROOT 注入）
 
 COMPONENT_PROBES = [
     ("caddy", ["caddy", "version"]),
@@ -33,6 +34,10 @@ COMPONENT_PROBES = [
     ("cloudflared", ["cloudflared", "--version"]),
     ("easytier-core", ["easytier-core", "--version"]),
 ]
+
+
+def log(msg):
+    print("selfcheck-reporter: %s" % msg, flush=True)
 
 
 def _sock_request(method, path):
@@ -52,8 +57,6 @@ def _sock_request(method, path):
     finally:
         s.close()
     head, _, body = buf.partition(b"\r\n\r\n")
-    # Transfer-Encoding: chunked 解包（docker sock API 对该请求返回 chunked——
-    # 诊断实证：body 前缀 "2dba\r\n" 残留致 json.loads 失败 → 动态发现降级）
     if "chunked" in head.lower():
         out = b""
         rest = body
@@ -89,16 +92,16 @@ def discover_homepage_containers():
 
 def run_checks():
     results = []
-    # 1) gw_validate
+    # 1) gw_validate（部署声明渲染产物校验）
     deploy_root = os.environ.get("GW_DEPLOY_ROOT", "")
-    if deploy_root and os.path.isfile(CLI):
-        r = subprocess.run(["/bin/sh", CLI, "gw_validate", "--config",
-                            os.path.join(deploy_root, ".state", "render", "declaration.env")],
+    decl = os.path.join(deploy_root, "output/state/render/declaration.1.env")
+    if deploy_root and os.path.isfile(CLI) and os.path.isfile(decl):
+        r = subprocess.run(["/bin/sh", CLI, "gateway", "gw_validate", decl],
                            capture_output=True, text=True, timeout=60)
         results.append({"check": "gw_validate", "ok": r.returncode == 0,
                         "detail": (r.stdout or r.stderr).strip()[-400:]})
     else:
-        results.append({"check": "gw_validate", "ok": None, "detail": "部署根未注入（守护进程独立模式）"})
+        results.append({"check": "gw_validate", "ok": None, "detail": "部署根未注入（reporter 独立模式）"})
     # 2) 组件探针
     for name, cmd in COMPONENT_PROBES:
         try:
@@ -142,42 +145,42 @@ def report_html(results):
 td,th{{border:1px solid #ccc;padding:.5rem;text-align:left}}th{{background:#f5f5f5}}</style></head><body>
 <h1>ai-infra 统一质检报告</h1><p>生成时间: {ts}</p>
 <table><tr><th>检查项</th><th>结果</th><th>详情</th></tr>{''.join(rows)}</table>
-<p>点击本页即重新触发全量自检；报告同时落 {REPORT_DIR}。</p></body></html>"""
+<p>报告目录直出（/selfcheck/=本目录浏览；latest=最近一轮）。</p>
+<p>三标签（四门通用相对链接）：<a href="/">Home 门户</a> · <a href="/selfcheck/latest.html">质检中心</a> · <a href="/vpn/">VPN 管理</a> · <a href="/logs/">日志</a></p></body></html>"""
 
 
-class Handler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        path = self.path.rstrip("/") or "/"
-        if path in ("/selfcheck", "/selfcheck/report"):
-            results = run_checks()
-            html = report_html(results)
-            os.makedirs(REPORT_DIR, exist_ok=True)
-            with open(os.path.join(REPORT_DIR, "selfcheck-report.html"), "w", encoding="utf-8") as fh:
-                fh.write(html)
-            with open(os.path.join(REPORT_DIR, "selfcheck-report.json"), "w", encoding="utf-8") as fh:
-                json.dump(results, fh, ensure_ascii=False, indent=2)
-            body = html.encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        elif path == "/healthz":
-            body = b"ok"
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
-        else:
-            self.send_response(404)
-            self.end_headers()
+def run_once():
+    results = run_checks()
+    os.makedirs(REPORT_DIR, exist_ok=True)
+    html = report_html(results)
+    with open(os.path.join(REPORT_DIR, "latest.html"), "w", encoding="utf-8") as fh:
+        fh.write(html)
+    with open(os.path.join(REPORT_DIR, "latest.json"), "w", encoding="utf-8") as fh:
+        json.dump(results, fh, ensure_ascii=False, indent=2)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    with open(os.path.join(REPORT_DIR, f"selfcheck-{stamp}.html"), "w", encoding="utf-8") as fh:
+        fh.write(html)
+    # 历史保留最近 KEEP 份（latest 固定名不入清理集）
+    olds = sorted(glob.glob(os.path.join(REPORT_DIR, "selfcheck-*.html")))
+    for old in olds[:-KEEP]:
+        try:
+            os.remove(old)
+        except OSError:
+            pass
+    log(f"报告落盘 {REPORT_DIR}（{len(results)} 项）")
 
-    def log_message(self, fmt, *args):  # 静默访问日志（事件流经 core.evt 管控）
-        pass
+
+def main():
+    log(f"start（零端口周期质检 interval={INTERVAL}s → {REPORT_DIR}）")
+    while True:
+        try:
+            run_once()
+        except Exception as exc:
+            import traceback
+            log(f"质检异常（降级续跑）: {exc}")
+            traceback.print_exc()
+        time.sleep(INTERVAL)
 
 
 if __name__ == "__main__":
-    # HTTP/1.1（caddy reverse_proxy 上游兼容——HTTP/1.0 默认在反代链路响应体丢失实证）
-    ThreadingHTTPServer.protocol_version = "HTTP/1.1"
-    ThreadingHTTPServer(LISTEN, Handler).serve_forever()
+    main()

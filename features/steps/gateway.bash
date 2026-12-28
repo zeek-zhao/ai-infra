@@ -8,7 +8,7 @@ GW_OUT=""
 
 gw_call() { # <fn> [args...]
   local f=$1; shift
-  run --separate-stderr env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8 $FAULT_ENV /bin/sh "$CORE_ROOT/solutions/gateway/core-gw/cli.sh" "$f" "$@"
+  run --separate-stderr env CORE_STATE_DIR="$CORE_STATE_DIR" LANG=C.UTF-8 $FAULT_ENV /bin/sh "$CORE_ROOT/solutions/gateway/cli.sh" gateway "$f" "$@"
   core_record "$f"
 }
 
@@ -76,6 +76,9 @@ step_when_渲染入口() {
   GW_OUT="$CORE_STATE_DIR/$out"
   gw_call "${args[@]}"
   cp "$GW_OUT" /tmp/last-gw-out 2>/dev/null || true
+  # v3 服务片段同步（gw_validate 的 import /etc/caddy/services/*.caddy 依赖）
+  mkdir -p /etc/caddy/services
+  cp "$CORE_STATE_DIR"/services/*.caddy /etc/caddy/services/ 2>/dev/null || true
 }
 
 step_when_再次渲染入口() {
@@ -109,7 +112,10 @@ step_then_渲染输出不含组件片段标记() {
 }
 
 step_then_渲染输出含片段标记() {
-  grep -qF -- "# BEGIN $*" "$GW_OUT" || fail "渲染输出应含片段标记: # BEGIN $*（$GW_OUT）"
+  # v3：组网件片段在主产物；服务片段=services/*.caddy（BEGIN service: <名>）
+  if grep -qF -- "# BEGIN $*" "$GW_OUT" 2>/dev/null; then return 0; fi
+  if grep -qF -- "# BEGIN service: $*" "$CORE_STATE_DIR"/services/*.caddy 2>/dev/null; then return 0; fi
+  fail "渲染输出应含片段标记: # BEGIN $*（$GW_OUT + services/）"
 }
 
 
@@ -118,11 +124,16 @@ step_then_渲染输出含_HTTPS_站点段() {
   # （GW_HTTPS_PORT/TLS_CERT 已被值替换：https://:<端口> + tls <cert> <key>）
   grep -qE '^https://:' "$GW_OUT"     || fail "渲染输出缺 HTTPS 站点（$GW_OUT）"
   grep -q 'tls ' "$GW_OUT"            || fail "渲染输出缺 tls 证书行（$GW_OUT）"
-  grep -q 'handle /selfcheck' "$GW_OUT" || fail "渲染输出缺 /selfcheck 反代（$GW_OUT）"
+  grep -q 'import /etc/caddy/services' "$GW_OUT" || fail "渲染输出缺 services import（$GW_OUT）"
+  grep -q 'handle_path /selfcheck' "$CORE_STATE_DIR/services/selfcheck.caddy"     || fail "services/selfcheck 片段缺 /selfcheck handle"
+  grep -q 'file_server' "$CORE_STATE_DIR/services/selfcheck.caddy"     || fail "services/selfcheck 片段缺报告直出 file_server"
 }
 
 step_then_渲染输出含() {
-  grep -qF -- "$*" "$GW_OUT" || fail "渲染输出应含: $*（$GW_OUT）"
+  # v3：渲染输出=主 Caddyfile + services/ 服务片段（按服务分模板产物集）
+  if grep -qF -- "$*" "$GW_OUT" 2>/dev/null; then return 0; fi
+  if grep -qF -- "$*" "$CORE_STATE_DIR"/services/*.caddy 2>/dev/null; then return 0; fi
+  fail "渲染输出应含: $*（$GW_OUT + services/）"
 }
 
 step_then_清单含凭据引用() {
@@ -161,9 +172,10 @@ step_given_certgen_脚本入库且可执行() {
 }
 
 step_given_自检守护进程入库且语法正确() {
-  local f="$CORE_ROOT/docker/gateway/selfcheck-daemon.py"
-  [ -f "$f" ] || fail "自检守护进程缺: $f"
-  python3 -c "import ast; ast.parse(open('$f', encoding='utf-8').read())" || fail "守护进程语法错"
+  # v3：selfcheck-reporter（零端口周期质检→报告目录）取代 9998 监听 daemon
+  local f="$CORE_ROOT/solutions/gateway/services/selfcheck-reporter.py"
+  [ -f "$f" ] || fail "selfcheck-reporter 缺: $f"
+  python3 -c "import ast; ast.parse(open('$f', encoding='utf-8').read())" || fail "reporter 语法错"
 }
 
 step_when_生成自签证书到状态目录() {
@@ -182,7 +194,7 @@ step_then_证书与私钥产物在位() {
 
 step_when_触发自检报告生成() {
   # 守护进程逻辑函数级复用（不起真实服务；run_checks 直接调用验证报告生成）
-  local daemon="$CORE_ROOT/docker/gateway/selfcheck-daemon.py"
+  local daemon="$CORE_ROOT/solutions/gateway/services/selfcheck-reporter.py"
   run --separate-stderr python3 -c "
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('daemon', sys.argv[1])
@@ -193,7 +205,7 @@ assert 'ai-infra 统一质检报告' in html, '报告标题缺失'
 open('$CORE_STATE_DIR/selfcheck-report.html', 'w', encoding='utf-8').write(html)
 print('selfcheck-report OK')
 " "$daemon"
-  core_record "selfcheck-daemon"
+  core_record "selfcheck-reporter"
 }
 
 step_then_报告页含统一质检标题() {
@@ -237,7 +249,7 @@ step_when_渲染拉起参数（sock_ro_启用）() {
   # port_mappings/挂载接线单测：gateway 双发布映射 + sock ro 挂载（deploy.py 模块级函数复用）
   run --separate-stderr python3 -c "
 import sys
-sys.path.insert(0, '$CORE_ROOT/solutions/gateway/deploy-suite')
+sys.path.insert(0, '$CORE_ROOT/solutions/gateway')
 import deploy
 maps = deploy.port_mappings('gateway', 8000)
 assert '127.0.0.1:8000:8000' in maps, f'https 映射缺失: {maps}'
@@ -254,8 +266,8 @@ step_then_拉起参数含只读_sock_挂载() {
 
 step_then_烘焙基线含_GW_HTTPS_PORT_参数化() {
   # 入口脚本烘焙基线（无挂载配置兜底形态）含 GW_HTTPS_PORT 参数化（F1）
-  grep -q 'GW_HTTPS_PORT' "$CORE_ROOT/docker/gateway/gateway-entrypoint.sh" || fail "入口脚本缺 GW_HTTPS_PORT 参数化"
-  grep -qE 'https://:\$\{?HTTPS_PORT' "$CORE_ROOT/docker/gateway/gateway-entrypoint.sh" || fail "烘焙基线未用 HTTPS_PORT 变量"
+  grep -q 'GW_HTTPS_PORT' "$CORE_ROOT/solutions/gateway/services/entrypoint.sh" || fail "入口脚本缺 GW_HTTPS_PORT 参数化"
+  grep -qE 'https://:\$\{?HTTPS_PORT' "$CORE_ROOT/solutions/gateway/services/entrypoint.sh" || fail "烘焙基线未用 HTTPS_PORT 变量"
   printf 'https-port-param=ok\n'
 }
 
@@ -263,14 +275,14 @@ step_then_烘焙基线_handle_路由先于兜底_respond() {
   # F2：/selfcheck/* 反代 handle 块先于兜底 respond（消 respond 抢占）
   python3 -c "
 import re
-s = open('$CORE_ROOT/docker/gateway/gateway-entrypoint.sh', encoding='utf-8').read()
+s = open('$CORE_ROOT/solutions/gateway/services/entrypoint.sh', encoding='utf-8').read()
 blocks = re.findall(r'https://:\\\${HTTPS_PORT} \{(.*?)\n\}', s, re.S)
 assert blocks, 'HTTPS 站点块未找到'
 blk = blocks[0]
-hp = blk.index('handle /selfcheck/*')
+hp = blk.index('handle_path /selfcheck/*')
 fb = blk.index('handle {')
 assert hp < fb, 'selfcheck handle 应先于兜底 handle'
-assert 'reverse_proxy 127.0.0.1:9998' in blk[:fb], 'selfcheck 反代缺失'
+assert 'file_server browse' in blk[:fb], 'selfcheck 报告直出缺失'
 print('route-order OK')
 "
 }
