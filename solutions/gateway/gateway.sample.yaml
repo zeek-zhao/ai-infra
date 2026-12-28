@@ -1,40 +1,60 @@
 # =====================================================================
-# gateway.sample.yaml —— gateway 正式配置样例（v3 精简形态）
+# gateway.sample.yaml —— gateway 正式配置样例（v4 多门形态）
 # =====================================================================
 # 用法：
 #   1) make config（或 cp gateway.sample.yaml gateway.yaml）
 #   2) 填写各项（语义/默认/可取值见逐项注释）
 #   3) make certs → make up（读 gateway.yaml 唯一源部署；手编后重部署生效）
-# 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓；
-#       恢复=从备份仓拉回放回原位，或 sample cp → 填写。
-# 注释纪律：逐项注释只放键上一行，禁行内注释（渲染链不剥行内注释——
-# 行内 # 会被当作值尾巴带入部署）。端口映射注释态例外=值尾随 1:1 服务名
-# 标注（提取链剥内联注释——取消注释即干净生效）。
+# 备份：正式 gateway.yaml 不入公开仓（gitignore）——推送到私有备份仓。
+# 注释纪律：逐项注释只放键上一行；端口映射注释态例外=值尾随 1:1 服务名标注。
+# 凭据纪律：组件凭据一律 token_get:<名> 引用（.secrets 单源；零入库零回显——
+# 部署编排宿主侧解引用后经 env 传导容器）。
 # =====================================================================
 
 # ── 镜像 ──
 # gateway 镜像引用（升级换版本改此 tag；digest 锁定形态亦可；只从 ghcr 拉取禁止本地编译）
-# 注：ORG 实值化经需求方拍板（硬约束 8 例外由需求方指令批准）
 image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
 
-# ── 端口两类（容器内入口 / 宿主 LAN 入口——两类明示）──
-# 容器内统一 HTTPS 入口（caddy 容器内监听；全部服务经此口反代呈现）
-# 默认：443；可取值：1024-65535 内未占用端口
-https_port: 443
-# 宿主 LAN 入口（宿主映射端口，与容器内 https_port 成对映射——LAN 直连
-# https://<宿主>:8000/ 即服务门户 homepage；隧道模式注释态特例见下方 vpn 组）
+# ── 端口两类（443 内置=容器内统一 HTTPS 入口；宿主 LAN 入口映射）──
+# 容器内统一 HTTPS 入口 443 为内置默认（键已内建，无需配置）；
+# 宿主 LAN 入口=宿主映射端口，与容器内 443 成对映射——LAN 直连
+# https://<宿主>:8000/ 即服务门户 homepage（默认门：局域网门）
 # 默认：8000；可取值：1024-65535 内未占用端口
 https_host_port: 8000
 
 # ── 端口映射（注释态——默认屏蔽不生效；调试/验收时手动打开）──
-# 行格式=键生效+注释尾注明 宿主:容器 服务名（1:1 映射）；打开注释行即启用该映射
+# 行格式=键生效+注释尾注明 宿主:容器 服务名（1:1 映射）
 # vpn_publish: false      # 443:443 vpn 组网件入口（ws 类经反代无映射；原始类
-#                         # 协议（如 wireguard/socks）需端口直连时打开此特例）
+#                         # 协议需端口直连时打开此特例）
 # vpn_host_port: 443      # vpn 宿主端口（异端口映射如 8443:443 vpn）
 
 # ── 统一质检（零端口）──
 # selfcheck-reporter 周期质检 → 报告写 output/reports/selfcheck/，caddy
-# /selfcheck/* 直出报告目录——无监听端口（v3 零端口重构，9998 监听形态移除）
+# /selfcheck/* 直出报告目录——无监听端口（9998 监听形态移除）
+
+# ── 多门组件对象（四门：局域网/Tailscale/EasyTier/cloudflared）──
+# 局域网门=上方 https_host_port（默认门，常开）；三门组件凭据一律 token_get:<名>
+# 引用（.secrets/gateway 单源；部署编排宿主解引用，零入库零回显）。
+# 门地址清单：make up 终端输出 + /vpn/ 管理页四门节（周期刷新）。
+components:
+  # Tailscale 三键引用（按名流程：下线→查→删→建→IPv4——TS_NAME 设备名）
+  # authkey_ref: token_get:TS_AUTHKEY
+  # api_key_ref: token_get:TS_API_KEY
+  # name_ref: token_get:TS_NAME
+  # EasyTier 配置路径引用（宿主 toml 挂载 /etc/easytier/config.toml；静态 IP
+  # 核验：dhcp=false+IP 在位=直接用；未配=报告+问需求方目标 IP 代配）
+  # config: /home/<user>/.zeek/.secrets/easytier/<instance>.toml
+  # cloudflared tunnel token 引用 + 公网域名（需求方 CF 域名 zone 下指定；
+  # API 程序化：tunnel 创建/获取 token/DNS CNAME——出站连接零入站端口；
+  # CF_KEY 形态须为 CF API Token（Account Tunnel Edit + Zone DNS Edit））
+  # token_ref: token_get:CF_KEY
+  # hostname: vpn.<需求方域名>
+
+# ── DNS/mDNS（.local 域名解析）──
+# mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；
+# 宿主机零配置——nsswitch mdns4_minimal + avahi 在位即解析）
+# 默认：true；可取值：true | false
+mdns: true
 
 # ── 用户归一 ──
 # 容器内 dev 用户 uid/gid（挂载权限一致——宿主/容器同 uid 才可写）
@@ -42,39 +62,14 @@ https_host_port: 8000
 puid: auto
 pgid: auto
 
-# ── 组件开关（收敛 v2：仅组网件 env 驱动；服务路由=标签动态发现）──
-components:
-  # tailscale 组网件开关（authkey 经 token_get 零明文引用，不真实认证）
-  # 默认：false；可取值：true | false
-  tailscale: false
-  # easytier 组网件开关
-  # 默认：false；可取值：true | false
-  easytier: false
-  # cloudflared 隧道开关（token 经 token_get:CF_KEY 零明文引用，不真实建隧道）
-  # 默认：false；可取值：true | false
-  cloudflared: false
-  # vpn 形态（exit-node=出口节点；upstream=上游接入）
-  # 默认：none（关）；可取值：none | exit-node | upstream
-  vpn: none
-
-# ── 动态发现（服务存在才呈现）──
-# 服务路由/卡片=在跑服务容器声明 ai-infra.service.* 标签才呈现（route-sync
-# 周期发现 → caddy 反代路由 + homepage 卡片）；无标签容器不呈现
-#   ai-infra.service.port=<容器端口> / path=<网关路径前缀> / name=<展示名>
-
-# ── 挂载与质检 ──
-# docker.sock 只读挂载（标签动态发现+容器纳管检测通道；只读零写风险）
-# 默认：true；可取值：true | false
-sock_ro: true
-
 # ── 文件浏览 ──
 # filebrowser 数据根（devbox 容器 filebrowser 视图根=/work 用户数据 bind mount，
-# 宿主↔容器同路径口径 D25；经 gateway /files/ 反代呈现）
+# 宿主↔容器同路径口径 D25；经 gateway /files/ 反代呈现——devbox 带标签在场时
+# 经动态发现自动出卡+路由）
 filebrowser_root: /work
 
 # ── 证书路径（容器内路径）──
 # 部署侧 certgen 产物 output/certs/ 经 ro 挂载至容器内路径
-# 默认：容器内 /etc/gateway/certs/（宿主产物路径由部署编排固定接线，无需手编）
 tls_cert: /etc/gateway/certs/gateway.crt
 tls_key: /etc/gateway/certs/gateway.key
 
@@ -88,11 +83,6 @@ network: ai-infra-net
 # 默认：gateway.lan；可取值：LAN 可解析域名
 site_domain: gateway.lan
 
-# ── DNS/mDNS（.local 域名解析）──
-# mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；
-# 宿主机零配置——实证依据：宿主 /etc/nsswitch.conf hosts 行含 mdns4_minimal
-# 且 avahi-daemon active（2026-12-27 实测），广播后 getaddrinfo/avahi-resolve/
-# ping 直接解析）
-# 注意：mDNS 协议仅支持 .local 域——裸名 gateway 不可行（如实注明）
-# 默认：true；可取值：true | false（false=不广播，走 hosts/dns 解析）
-mdns: true
+# ── 日志 ──
+# 全量日志统一落 output/logs/（容器 /var/log/gateway 挂载），质检中心 /logs/
+# 直出查看（默认开启，无需配置）

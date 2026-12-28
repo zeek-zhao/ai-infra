@@ -39,6 +39,30 @@ CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
 RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
 DOCKER_CLI = os.path.join(ROOT, "common", "docker", "cli.sh")
 PREFLIGHT = os.path.join(ROOT, "scripts", "preflight.sh")
+SECRETS_GATEWAY_FILE = os.environ.get(
+    "SECRETS_GATEWAY_FILE", os.path.expanduser("~/.zeek/.secrets/gateway"))
+
+
+def cred_of(name):
+    """从 .secrets/gateway YAML 单源取凭据值（宿主侧；零入库零回显）。"""
+    import re as _re
+    try:
+        with open(SECRETS_GATEWAY_FILE, encoding="utf-8") as fh:
+            for line in fh:
+                m = _re.match(r"^\s*" + _re.escape(name) + r"\s*:\s*[\'\"]?([^\s\'\"]+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def deref(val):
+    """token_get:<名> 引用解引用（非引用串原样返回）。"""
+    val = (val or "").strip()
+    if val.startswith("token_get:"):
+        return cred_of(val.split(":", 1)[1])
+    return val
 CLI_GW = os.path.join(ROOT, "solutions", "gateway", "cli.sh")
 
 sys.path.insert(0, os.path.join(ROOT, "common", "core"))
@@ -326,7 +350,7 @@ def deploy_suite_run(argv):
     sol_dir = os.path.join(deploy_root, "output" if solution == "gateway" else solution)
     os.makedirs(sol_dir, exist_ok=True)
     for sub in ("certs", "render", "state", os.path.join("reports", "selfcheck"),
-                os.path.join("reports", "vpn")):
+                os.path.join("reports", "vpn"), "logs"):
         os.makedirs(os.path.join(sol_dir, sub), exist_ok=True)
     report_dir = os.path.join(sol_dir, "reports")
     config_yaml = os.path.join(sol_dir, "config.yaml")
@@ -574,12 +598,47 @@ def deploy_suite_run(argv):
     sc_dir = os.path.join(sol_dir, "reports", "selfcheck")
     if solution == "gateway" and os.path.isdir(sc_dir):
         run_args += ["-v", sc_dir + ":/opt/ai-infra/reports/selfcheck"]
+    lg_dir = os.path.join(sol_dir, "logs")
+    if solution == "gateway" and os.path.isdir(lg_dir):
+        run_args += ["-v", lg_dir + ":/var/log/gateway"]
     # vpn 管理页目录（vpn-reporter 产物）→ /vpn/ file_server 直出（rw）
     vp_dir = os.path.join(sol_dir, "reports", "vpn")
     if solution == "gateway" and os.path.isdir(vp_dir):
         run_args += ["-v", vp_dir + ":/opt/ai-infra/reports/vpn"]
     if declkv.get("network"):
         run_args += ["--network", declkv["network"]]
+    # v4 多门：组件对象键解引用（宿主 token_get 单源）→ env 传导（零日志回显）；
+    # EasyTier toml 挂载；日志目录挂载（output/logs → /var/log/gateway）
+    if solution == "gateway":
+        import socket as _s
+        try:
+            _c = _s.socket(_s.AF_INET, _s.SOCK_DGRAM)
+            _c.connect(("8.8.8.8", 80))
+            _lan_ip = _c.getsockname()[0]
+            _c.close()
+        except Exception:
+            _lan_ip = "127.0.0.1"
+        run_args += ["-e", "LAN_ADDR=%s" % _lan_ip,
+                     "-e", "LAN_PORT=%s" % (answers.get("HTTPS_HOST_PORT") or "8000")]
+        ts_authkey = deref(answers.get("TS_AUTHKEY_REF"))
+        ts_apikey = deref(answers.get("TS_API_KEY_REF"))
+        ts_name = deref(answers.get("TS_NAME_REF")) or answers.get("TS_NAME") or "gateway"
+        cf_key = deref(answers.get("CF_KEY_REF"))
+        cf_host = answers.get("CF_HOSTNAME") or ""
+        et_toml_host = answers.get("EASYTIER_TOML") or ""
+        if ts_authkey:
+            run_args += ["-e", "TS_AUTHKEY=%s" % ts_authkey]
+        if ts_apikey:
+            run_args += ["-e", "TS_API_KEY=%s" % ts_apikey]
+        if ts_name:
+            run_args += ["-e", "TS_NAME=%s" % ts_name]
+        if cf_key:
+            run_args += ["-e", "CF_API_TOKEN=%s" % cf_key]
+        if cf_host:
+            run_args += ["-e", "CF_HOSTNAME=%s" % cf_host]
+        if et_toml_host and os.path.isfile(et_toml_host):
+            run_args += ["-v", et_toml_host + ":/etc/easytier/config.toml:ro",
+                         "-e", "EASYTIER_TOML=/etc/easytier/config.toml"]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
     for env_key in ("PUID", "PGID", "GW_HTTPS_PORT", "SITE_DOMAIN", "GATEWAY_MDNS",
@@ -649,6 +708,34 @@ def deploy_suite_run(argv):
             emit("WARN", "route-sync 新版落位失败: %s" % (rs.stderr or "").strip()[-200:])
         else:
             emit("INFO", "route-sync 已升级（homepage 动态卡片能力）")
+        # v4 多门脚本落位（tailscale 按名流程/easytier 核验/cloudflared API——
+        # 现役镜像旧形态，docker cp 幂等落位；CI 重建后容器内自带）
+        for _nm in ("tailscale-setup.py", "easytier-setup.py", "cloudflared-setup.py"):
+            _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "cp",
+                 os.path.join(ROOT, "docker", "gateway", _nm),
+                 declkv["name"] + ":/opt/ai-infra/" + _nm], capture=True)
+        _mk = declkv["name"]
+        if answers.get("TS_AUTHKEY_REF"):
+            _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", _mk, "sh", "-c",
+                 "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
+                 "nohup python3 /opt/ai-infra/tailscale-setup.py "
+                 ">/var/log/gateway/tailscale-setup.log 2>&1 & exit 0" % deploy_root],
+                capture=True)
+            emit("INFO", "Tailscale 按名流程已触发（下线→查→删→建→IPv4）")
+        if answers.get("EASYTIER_TOML"):
+            _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", _mk, "sh", "-c",
+                 "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
+                 "nohup python3 /opt/ai-infra/easytier-setup.py "
+                 ">/var/log/gateway/easytier-setup.log 2>&1 & exit 0" % deploy_root],
+                capture=True)
+            emit("INFO", "EasyTier 静态 IP 核验已触发（dhcp=false 直接用；未配=报告+问需求方）")
+        if answers.get("CF_HOSTNAME"):
+            _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", _mk, "sh", "-c",
+                 "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
+                 "nohup python3 /opt/ai-infra/cloudflared-setup.py "
+                 ">/var/log/gateway/cloudflared-setup.log 2>&1 & exit 0" % deploy_root],
+                capture=True)
+            emit("INFO", "cloudflared API 程序化配置已触发（tunnel/DNS CNAME/run）")
         # selfcheck-reporter 落位+启动（临时方案注明：现役 ghcr 镜像烘焙 selfcheck
         # -daemon（9998 监听旧形态）——镜像只拉不编，CI 重建后容器内自带 reporter，
         # docker cp 覆盖幂等收敛；零端口周期报告，失败仅告警不阻断部署）
