@@ -1,0 +1,37 @@
+# devbox-dsh 使用指引（1、2、3 步骤式）
+
+> 适用形态：v4 瘦身架构（镜像=干净基座+运行态挂载）；Linux 容器环境。
+> 配置唯一源：`devbox-dsh.yaml`（由 `make config` 从 sample 生成；部署态不入库）。
+
+## 0. 关键语义（先读）
+
+- **token 易变**：dsh web 每次重启都会轮换访问 token——**以 `make up` 横幅输出的登录链接为准**（一键进入即完成浏览器信任），勿收藏旧链接。
+- **插件激活顺序（D1）**：先在网页端配置 llm/credentials 等凭据，再批量安装插件——否则插件保持 pending 不激活（upstream 依赖注入语义；`dsh-plugins pending` 可观测）。
+- **备份含敏感配置（C2）**：`cordis*.yml` 为 DSH 配置（可能含部署侧敏感字段）——CNB 备份仓**必须保持私有**；只备清单时用 `make backup-push BACKUP_ARGS=--exclude-config`。
+- **挂载语义（A2）**：`services/` 目录与 `dsh-plugins`、`dsh_home`、sample 均为运行态 bind 挂载——脚本/配置修改即时可见（无需重建）；supervisor conf 变更需 `make reload` 或重建容器；entrypoint 变更需重建容器生效。
+- **store**：dsh 自管 `$DSH_HOME/.pnpm-store`——位于 dsh_home bind 内=持久+dev 可写+构建/运行同源（v4 零预装下无外部 store 可错位）。
+
+## 1. 首次部署
+
+1. `cd solutions/devbox-dsh && make config` → 编辑 `devbox-dsh.yaml`：填强随机 `user_password`（勿用示例占位）、`filebrowser_root: [home, work]`（多目录形态）、确认 `dsh_home: dsh-home`（宿主备份源，gitignore 部署态）
+2. `make up` → 预期横幅：四服务端口+带 token 登录链接+「干净基座」插件行（首次约 1-3 分钟）
+3. `make check` → 预期 `[check] 全部通过`（含 dsh_home 权限一致硬检测）→ 浏览器打开横幅链接 → `<title>DeepSeek Harness`
+
+## 2. 插件安装与使用
+
+1. `make plugins ARGS="available"` → 25 项参考清单（单源=sample）；`make plugins ARGS="pending"` → 依赖服务等待形态取证
+2. **网页端配置 llm/credentials**（D1 顺序）→ `make plugins ARGS="install dshmarket dsh-cnb"`（逐个/批量；已装 SKIP；FAILED 清单不阻塞可重跑）→ `make plugins ARGS="installed"` 断言
+3. 网页端使用；**新装插件需重启 dsh web 生效**：`docker exec devbox-dsh supervisorctl -c /etc/supervisor/supervisord-dsh.conf restart dsh`（或重建容器）
+
+## 3. 备份与恢复
+
+1. 备份：`make backup-push` → 预期「快照 <ts> 已推送 CNB_BACK_GIT」；快照=`dsh-backup/<ts>/`（本地保留 5 份+远端 git 历史全量）；内容=插件清单（含 pnpm-lock.yaml）+cordis 配置；`BACKUP_ARGS=--exclude-config` 只备清单；`BACKUP_ARGS=--with-sessions` 附带会话数据（默认关）
+2. 恢复：`make restore-pull` → 预期顺序「恢复前自动备份当前态（pre-restore 入仓）→ 最新快照 → restore → **dsh web 已重启（生效）**→ 恢复校验 diff 对照一致」；不一致项会明列缺失/多出并以非零码退出
+3. 升级/回滚：`docker pull …:stable` → `make up`（**镜像变化时自动 backup-push 留档**；dsh-home bind 数据/插件/配置原样保留）→ 回滚=改 yaml `image` 指向旧 digest → `make up`（数据不动）
+
+## 4. 排障速查
+
+- dsh web 状态/重启：`docker exec devbox-dsh supervisorctl -c /etc/supervisor/supervisord-dsh.conf status|restart dsh`
+- 容器 IP/登录链接：`make up` 横幅或 `docker logs devbox-dsh | grep 登录链接`
+- 容器内排障：`docker exec devbox-dsh dsh-plugins pending`（依赖等待取证）
+- 就绪等待：首启播种/大 profile 场景最长 1200s（`make logs` 看进度）
