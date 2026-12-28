@@ -11,7 +11,7 @@
 # 探测优先级：方案根平铺后 $0 唯一（CLI=cli.sh 同目录；v3 目录规整——
 # solutions/gateway/ 两层深，共享库/模板回溯仓根 2×..）
 _here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-TPL_DIR="${GW_TPL_DIR:-$_here/../../docker/gateway/templates}"
+TPL_DIR="${GW_TPL_DIR:-$_here/services/caddy}"
 if [ ! -d "$TPL_DIR" ]; then
   TPL_DIR="$(CDPATH= cd -- "$TPL_DIR" 2>/dev/null && pwd)"
 fi
@@ -95,7 +95,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   mkdir -p "$(dirname -- "$out")"
   local frag="$CORE_STATE_DIR/gw-frag.caddy"
   # 基线（全关默认=纯局域网 Caddy 基线）
-  rnd_render "$TPL_DIR/caddy/baseline.caddy.tpl" "$varsf" "$frag" >/dev/null
+  rnd_render "$TPL_DIR/baseline.caddy.tpl" "$varsf" "$frag" >/dev/null
   # 启用组网件片段按固定顺序拼装（BEGIN/END 标记）——服务片段已按服务分模板
   # （services/ 双轨：静态轨部署侧渲染；route-sync 动态轨不在此）
   local comp
@@ -106,8 +106,8 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
       cloudflared) [ "$en_cloudflared" = true ] || continue ;;
       vpn)         [ -n "$vpn_mode" ] || continue ;;
     esac
-    local tplf="$TPL_DIR/caddy/$comp.caddy.tpl"
-    [ "$comp" = vpn ] && tplf="$TPL_DIR/caddy/vpn-$vpn_mode.caddy.tpl"
+    local tplf="$TPL_DIR/$comp.caddy.tpl"
+    [ "$comp" = vpn ] && tplf="$TPL_DIR/vpn-$vpn_mode.caddy.tpl"
     local frag_out="$CORE_STATE_DIR/gw-frag-$comp.caddy"
     rnd_render "$tplf" "$varsf" "$frag_out" >/dev/null
     { printf '\n'; cat "$frag_out"; printf '\n'; } >> "$frag"
@@ -123,7 +123,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     printf 'TLS_CERT=%s\nTLS_KEY=%s\n' "$tls_cert" "$tls_key" >> "$varsf"
     # 追加渲染（rnd_render 覆盖写 $out——直写 $frag 会覆盖已拼装的基线/组件片段）
     local frag_out_https="$CORE_STATE_DIR/gw-frag-https.caddy"
-    rnd_render "$TPL_DIR/caddy/https.caddy.tpl" "$varsf" "$frag_out_https" >/dev/null
+    rnd_render "$TPL_DIR/https.caddy.tpl" "$varsf" "$frag_out_https" >/dev/null
     { printf '\n'; cat "$frag_out_https"; printf '\n'; } >> "$frag"
     rm -f "$frag_out_https"
   fi
@@ -135,7 +135,8 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   local svc_dir svc_tpl svc_name
   svc_dir="$(dirname -- "$out")/services"
   mkdir -p "$svc_dir"
-  for svc_tpl in "$TPL_DIR"/caddy/services/*.caddy.tpl; do
+  for svc_tpl in "$TPL_DIR"/selfcheck.caddy.tpl "$TPL_DIR"/homepage.caddy.tpl \
+                 "$TPL_DIR"/logs.caddy.tpl "$TPL_DIR"/vpn.caddy.tpl; do
     [ -e "$svc_tpl" ] || continue
     svc_name=$(basename -- "$svc_tpl" .caddy.tpl)
     # v4.1：vpn 片段恒渲染（/vpn/ 管理页默认可达——需求方拍板 VPN 入口默认
@@ -171,7 +172,7 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
   done
   printf 'entries=%s\n' "$out"
   if [ -n "$sout" ]; then
-    rnd_render "$TPL_DIR/homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
+    rnd_render "$TPL_DIR/../homepage/services.yaml.tpl" "$varsf" "$sout" >/dev/null
     printf 'services_out=%s\n' "$sout"
   fi
   return 0

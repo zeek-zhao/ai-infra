@@ -59,17 +59,18 @@ VPN_PUBLISH     ?= $(call yml,vpn_publish,false)
 VPN_HOST_PORT   ?= $(call yml,vpn_host_port,$(call var,VPN_PORT))
 GATEWAY_MDNS    ?= $(call yml,mdns,true)
 # 组件开关推导（v4 对象形态：引用键存在=启用；vpn 形态键缺省 none）
-TS_ON           := $(if $(call yml,authkey_ref),true,false)
+TS_ON           := $(if $(call yml,authkey_file),true,false)
 ET_ON           := $(if $(call yml,config),true,false)
-CF_ON           := $(if $(call yml,token_ref),true,false)
+CF_ON           := $(if $(call yml,key_file),true,false)
 VPN_MODE_RAW    ?= $(call yml,vpn,none)
-# v4 多门组件对象键（引用串 token_get:<名>——deploy 编排宿主解引用，零入库零回显）
-TS_AUTHKEY_REF  ?= $(call yml,authkey_ref)
-TS_API_KEY_REF  ?= $(call yml,api_key_ref)
-TS_NAME_REF     ?= $(call yml,name_ref)
+# v4 多门组件对象键（凭据=文件路径引用——编排读文件+0600 校验，零入库零回显）
+# v4.1.1 凭据=文件路径引用（编排读文件内容+0600 校验；值零入库零回显）
+TS_AUTHKEY_FILE ?= $(call yml,authkey_file)
+TS_API_KEY_FILE ?= $(call yml,api_key_file)
+TS_NAME         ?= $(call yml,name,gateway)
 EASYTIER_TOML   ?= $(call yml,config)
-CF_KEY_REF      ?= $(call yml,token_ref)
-CF_EMAIL_REF    ?= $(call yml,email_ref)
+CF_KEY_FILE     ?= $(call yml,key_file)
+CF_EMAIL        ?= $(call yml,email)
 CF_HOSTNAME     ?= $(call yml,hostname)
 
 .DELETE_ON_ERROR:
@@ -132,9 +133,9 @@ $(DEPLOY_CFG): $(CONFIG_YAML) $(VARS_SCRIPT)
 		'$(HTTPS_PUBLISH)' '$(HTTPS_HOST_PORT)' '$(VPN_PUBLISH)' '$(VPN_HOST_PORT)' \
 		'$(GATEWAY_MDNS)' >> $@
 
-	@printf 'TS_AUTHKEY_REF=%s\nTS_API_KEY_REF=%s\nTS_NAME_REF=%s\nEASYTIER_TOML=%s\nCF_KEY_REF=%s\nCF_HOSTNAME=%s\nCF_EMAIL_REF=%s\nLAN_ADDR=%s\n' \
-		'$(TS_AUTHKEY_REF)' '$(TS_API_KEY_REF)' '$(TS_NAME_REF)' '$(EASYTIER_TOML)' \
-		'$(CF_KEY_REF)' '$(CF_HOSTNAME)' '$(CF_EMAIL_REF)' '$(shell hostname -I | awk '"'"'{print $$1}'"'"')' >> $@
+	@printf 'TS_AUTHKEY_FILE=%s\nTS_API_KEY_FILE=%s\nTS_NAME=%s\nEASYTIER_TOML=%s\nCF_KEY_FILE=%s\nCF_HOSTNAME=%s\nCF_EMAIL=%s\nLAN_ADDR=%s\n' \
+		'$(TS_AUTHKEY_FILE)' '$(TS_API_KEY_FILE)' '$(TS_NAME)' '$(EASYTIER_TOML)' \
+		'$(CF_KEY_FILE)' '$(CF_HOSTNAME)' '$(CF_EMAIL)' '$(shell hostname -I | awk '"'"'{print $$1}'"'"')' >> $@
 
 check: certs perm-check $(DEPLOY_CFG)
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
