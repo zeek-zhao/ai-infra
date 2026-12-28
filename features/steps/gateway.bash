@@ -173,7 +173,7 @@ step_given_certgen_脚本入库且可执行() {
 
 step_given_自检守护进程入库且语法正确() {
   # v3：selfcheck-reporter（零端口周期质检→报告目录）取代 9998 监听 daemon
-  local f="$CORE_ROOT/docker/gateway/selfcheck-reporter.py"
+  local f="$CORE_ROOT/solutions/gateway/services/selfcheck-reporter.py"
   [ -f "$f" ] || fail "selfcheck-reporter 缺: $f"
   python3 -c "import ast; ast.parse(open('$f', encoding='utf-8').read())" || fail "reporter 语法错"
 }
@@ -194,7 +194,7 @@ step_then_证书与私钥产物在位() {
 
 step_when_触发自检报告生成() {
   # 守护进程逻辑函数级复用（不起真实服务；run_checks 直接调用验证报告生成）
-  local daemon="$CORE_ROOT/docker/gateway/selfcheck-reporter.py"
+  local daemon="$CORE_ROOT/solutions/gateway/services/selfcheck-reporter.py"
   run --separate-stderr python3 -c "
 import importlib.util, sys
 spec = importlib.util.spec_from_file_location('daemon', sys.argv[1])
@@ -266,8 +266,8 @@ step_then_拉起参数含只读_sock_挂载() {
 
 step_then_烘焙基线含_GW_HTTPS_PORT_参数化() {
   # 入口脚本烘焙基线（无挂载配置兜底形态）含 GW_HTTPS_PORT 参数化（F1）
-  grep -q 'GW_HTTPS_PORT' "$CORE_ROOT/docker/gateway/gateway-entrypoint.sh" || fail "入口脚本缺 GW_HTTPS_PORT 参数化"
-  grep -qE 'https://:\$\{?HTTPS_PORT' "$CORE_ROOT/docker/gateway/gateway-entrypoint.sh" || fail "烘焙基线未用 HTTPS_PORT 变量"
+  grep -q 'GW_HTTPS_PORT' "$CORE_ROOT/solutions/gateway/services/entrypoint.sh" || fail "入口脚本缺 GW_HTTPS_PORT 参数化"
+  grep -qE 'https://:\$\{?HTTPS_PORT' "$CORE_ROOT/solutions/gateway/services/entrypoint.sh" || fail "烘焙基线未用 HTTPS_PORT 变量"
   printf 'https-port-param=ok\n'
 }
 
@@ -275,7 +275,7 @@ step_then_烘焙基线_handle_路由先于兜底_respond() {
   # F2：/selfcheck/* 反代 handle 块先于兜底 respond（消 respond 抢占）
   python3 -c "
 import re
-s = open('$CORE_ROOT/docker/gateway/gateway-entrypoint.sh', encoding='utf-8').read()
+s = open('$CORE_ROOT/solutions/gateway/services/entrypoint.sh', encoding='utf-8').read()
 blocks = re.findall(r'https://:\\\${HTTPS_PORT} \{(.*?)\n\}', s, re.S)
 assert blocks, 'HTTPS 站点块未找到'
 blk = blocks[0]
