@@ -26,7 +26,7 @@ SSH_KEY         := $(RUN_DIR)/id_ed25519
 SUPERVISOR_CONF := /etc/supervisor/supervisord-dsh.conf
 BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
 
-.PHONY: up down logs certs check reload config plugins test help
+.PHONY: up down logs certs check reload config plugins backup-push restore-pull test help
 
 help:
 	@echo "devbox-dsh 一键启动目标集:"
@@ -38,6 +38,8 @@ help:
 	@echo "  make reload  - supervisor reread+update 热加载（结构性变更仍需 down+up 重建）"
 	@echo "  make config  - 从 sample 生成 devbox-dsh.yaml（已存在则不覆盖）"
 	@echo "  make plugins - 容器内 dsh-plugins 脚本透传（ARGS=\"installed|available|pending|install <插件名>...|backup|restore\"）"
+	@echo "  make backup-push - dsh-plugins backup → git push CNB_BACK_GIT（凭证单源零明文）"
+	@echo "  make restore-pull - CNB_BACK_GIT 拉取 → dsh-plugins restore（插件/配置回来）"
 	@echo "  make test    - bats 功能测试（tests/devbox-dsh.bats，20 测试块：①-⑮ 继承 devbox-ssh + ⑯a-e DSH 专属：安装/服务+token/插件装更/烘焙对照/store 同源）"
 
 config:
@@ -242,6 +244,45 @@ reload:
 #     make plugins ARGS="available" / make plugins ARGS="pending" / backup|restore
 plugins:
 	@set -eu; 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; 	docker exec "$$CONTAINER" dsh-plugins ${ARGS:-installed}
+
+# CNB 备份仓集成（需求方拍板）：dsh-plugins backup → git push CNB_BACK_GIT；
+# 仓地址/凭证单源=/home/jenkins/.zeek/.secrets/cnb（CNB_BACK_GIT 键，零明文——
+# shell 变量读取，不回显不入库）。宿主侧暂存克隆=.run/cnb-stage（gitignore 部署态；
+# bind 内备份文件属主=容器 dev——宿主 git 操作经暂存副本进行，避免跨 uid 写入）
+CNB_SECRETS ?= /home/jenkins/.zeek/.secrets/cnb
+
+backup-push:
+	@set -eu; \
+	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
+	docker exec -u dev -e HOME=/home/dev -e DSH_HOME=/home/dev/.dsh "$$CONTAINER" dsh-plugins backup /work/dsh-backup; \
+	CNB_BACK_GIT=$$(awk -F'"' '/^CNB_BACK_GIT/{print $$2}' $(CNB_SECRETS)); \
+	[ -n "$$CNB_BACK_GIT" ] || { echo "ERROR: $(CNB_SECRETS) 缺 CNB_BACK_GIT"; exit 2; }; \
+	SRC=$(SOL_DIR)/dsh-backup/dsh-home; \
+	[ -f "$$SRC/package.json" ] || { echo "ERROR: 备份缺失 $$SRC/package.json"; exit 2; }; \
+	STAGE=$(SOL_DIR)/.run/cnb-stage; \
+	mkdir -p "$$STAGE"; \
+	cp -r "$$SRC/." "$$STAGE/"; \
+	if [ ! -d "$$STAGE/.git" ]; then git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CNB_BACK_GIT"; fi; \
+	git -C "$$STAGE" add -A; \
+	git -C "$$STAGE" -c user.name=devbox-dsh-backup -c user.email=devbox-dsh-backup@local commit -q -m "dsh plugins snapshot $$(date +%Y%m%d-%H%M%S)" || true; \
+	git -C "$$STAGE" push -u origin main; \
+	echo "[backup-push] 已推送 CNB_BACK_GIT（token 零明文——凭据仅经 git 凭据协议传输）"
+
+restore-pull:
+	@set -eu; \
+	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
+	CNB_BACK_GIT=$$(awk -F'"' '/^CNB_BACK_GIT/{print $$2}' $(CNB_SECRETS)); \
+	[ -n "$$CNB_BACK_GIT" ] || { echo "ERROR: $(CNB_SECRETS) 缺 CNB_BACK_GIT"; exit 2; }; \
+	STAGE=$(SOL_DIR)/.run/cnb-stage; \
+	if [ -d "$$STAGE/.git" ]; then git -C "$$STAGE" pull origin main; \
+	else mkdir -p "$$STAGE"; git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CNB_BACK_GIT"; \
+	git -C "$$STAGE" fetch origin main; git -C "$$STAGE" checkout -q -B main origin/main; fi; \
+	[ -f "$$STAGE/package.json" ] || { echo "ERROR: 拉取后备份缺失 $$STAGE/package.json"; exit 2; }; \
+	docker exec "$$CONTAINER" sh -c "rm -rf /work/dsh-backup && mkdir -p /work/dsh-backup/dsh-home"; \
+	docker cp "$$STAGE/." "$$CONTAINER:/work/dsh-backup/dsh-home/"; \
+	echo "[restore-pull] CNB 备份已就位容器 /work/dsh-backup"; \
+	docker exec -u dev -e HOME=/home/dev -e DSH_HOME=/home/dev/.dsh "$$CONTAINER" dsh-plugins restore /work/dsh-backup 2>&1 | tail -2
+
 
 test:
 	@if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))" || true; fi; \

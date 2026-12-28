@@ -37,7 +37,7 @@ usage() {
   exit 2
 }
 
-cmd_install() { shift
+cmd_install() {
   [ $# -ge 1 ] || { echo "用法: dsh-plugins install <插件名>..."; exit 2; }
   OK=0; SKIP=0; FAILED=0; FAILEDP=""
   for p in "$@"; do
