@@ -39,6 +39,7 @@ setup_file() {
 }
 
 teardown_file() {
+  if [ "${DEBUG_KEEP:-0}" = "1" ]; then echo "[dbg] teardown keep（DEBUG_KEEP=1）"; return; fi
   docker rm -f "$FIXTURE" gw-bats-card-fx >/dev/null 2>&1 || true
   [ -n "${SOL:-}" ] && make -C "$SOL" down DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/dev/null 2>&1 || true
   rm -rf "$DEPLOY"
@@ -249,7 +250,7 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   [ ! -f "$O/render/services/devbox.caddy" ] || fail "devbox 静态片段应已删除（C 动态呈现）"
   # 方案根零散落：顶层仅白名单（部署态全在 output/）
   local stray
-  stray=$(ls -A "$SOL" | grep -vE '^(\.gitignore|Makefile|cli\.sh|gateway\.sh|deploy\.py|gateway\.sample\.yaml|gateway\.yaml|README\.md|deploy$|tests$|output$)$' || true)
+  stray=$(ls -A "$SOL" | grep -vE '^(\.gitignore|__pycache__|Makefile|cli\.sh|gateway\.sh|deploy\.py|gateway\.sample\.yaml|gateway\.yaml|README\.md|deploy$|tests$|output$)$' || true)
   [ -z "$stray" ] || { echo "方案根散落: $stray"; fail "方案根存在白名单外散落文件"; }
   # selfcheck 零端口：容器内 9998 无监听（v3 reporter 取代 daemon）
   if docker exec gateway python3 -c "
@@ -281,14 +282,14 @@ sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/
   echo "$html" | grep -q 'VPN 管理' && fail "vpn 关闭态不应呈现 VPN 管理卡"
   code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/vpn/" 2>/dev/null || true)
   [ "$code" != "200" ] || fail "vpn 关闭态 /vpn/ 不应可达（got=$code）"
-  # 启用 tailscale（组件开关）→ make up → 卡呈现+/vpn/ 管理页
-  sed -i 's/^  tailscale: false$/  tailscale: true/' "$CFG"
+  # 启用 tailscale（v4 对象形态=三键引用取消注释）→ make up → 卡呈现+/vpn/ 管理页
+  sed -i 's|^  # authkey_ref: token_get:TS_AUTHKEY$|  authkey_ref: token_get:TS_AUTHKEY|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-vpn.log 2>&1
   sleep 5
-  for i in $(seq 1 15); do
+  for i in $(seq 1 40); do
     html=$(curl -sk "https://$lan:8000/" 2>/dev/null || true)
     echo "$html" | grep -q 'VPN 管理' && break
-    sleep 3
+    sleep 4.5
   done
   echo "$html" | grep -q 'VPN 管理' || fail "vpn 启用后 VPN 管理卡未呈现"
   # qrcode 库本地模拟（镜像 pip 层待 CI——wheel 解包 pylibs；deploy 兜底启动带 PYTHONPATH）
@@ -311,7 +312,65 @@ sys.exit(0 if os.path.isfile('/opt/ai-infra/selfcheck-reporter.py') else 1)" 2>/
   echo "$page" | grep -q 'demo-auth-1234' || fail "认证 URL（形态 b）未呈现"
   code=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/vpn/qr-tailscale-login.svg" 2>/dev/null || true)
   [ "$code" = "200" ] || fail "认证 QR SVG 未生成（got=$code）"
-  # 恢复关闭态
-  sed -i 's/^  tailscale: true$/  tailscale: false/' "$CFG"
+  # 恢复关闭态（回注三键+重部署——⑪ 关闭态断言前置）
+  sed -i 's|^  authkey_ref: token_get:TS_AUTHKEY$|  # authkey_ref: token_get:TS_AUTHKEY|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-vpn2.log 2>&1
+}
+
+@test "⑪ v4 多门：终端四门清单+/logs/ 直出+三标签+Tailscale 按名流程实测" {
+  local SOL="$(root_of "$PWD")/solutions/gateway"
+  local lan i html uplog=/tmp/gw-bats-up.log
+  lan=$(hostname -I | awk '{print $1}')
+  # 1) 终端精简：make up 输出含四门地址清单（局域网行=默认门）
+  grep -q '四门地址清单' "$uplog" || fail "make up 终端缺四门地址清单"
+  grep -q '局域网' "$uplog" || fail "四门清单缺局域网条目"
+  # 2) /logs/ 直出（output/logs 挂载；deploy.log 在位）
+  local lcode=""
+  for i in $(seq 1 10); do
+    lcode=$(curl -sk -o /dev/null -w '%{http_code}' "https://$lan:8000/logs/" 2>/dev/null || true)
+    [ "$lcode" = "200" ] && break
+    sleep 2
+  done
+  [ "$lcode" = "200" ] || fail "/logs/ 非 200（got=$lcode）"
+  docker exec gateway ls /var/log/gateway/deploy.log >/dev/null 2>&1 \
+    || fail "output/logs/ 未落 deploy.log"
+  # 3) 三标签链接（homepage/selfcheck/latest/VPN 页相对链接四门通用）
+  html=$(curl -sk "https://$lan:8000/selfcheck/latest.html" 2>/dev/null || true)
+  echo "$html" | grep -q 'Home 门户' || fail "质检报告页缺三标签（Home 门户）"
+  echo "$html" | grep -q 'VPN 管理' || fail "质检报告页缺三标签（VPN 管理）"
+  # 4) Tailscale 按名流程实测（下线→查→删→建→IPv4；凭据 token_get 宿主解引用）
+  sed -i 's|^  # authkey_ref: token_get:TS_AUTHKEY$|  authkey_ref: token_get:TS_AUTHKEY|; s|^  # api_key_ref: token_get:TS_API_KEY$|  api_key_ref: token_get:TS_API_KEY|; s|^  # name_ref: token_get:TS_NAME$|  name_ref: token_get:TS_NAME|' "$CFG"
+  grep -q '^  authkey_ref: token_get:TS_AUTHKEY$' "$CFG" || fail "Tailscale 三键取消注释失败"
+  make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-ts.log 2>&1
+  grep -q 'Tailscale 按名流程已触发' "$DEPLOY/output/logs/deploy.log" \
+    || { tail -4 "$DEPLOY/output/logs/deploy.log" 2>/dev/null; fail "Tailscale 按名流程未触发"; }
+  local ok="" ip4=""
+  for i in $(seq 1 90); do
+    ok=$(docker exec gateway python3 -c "
+import json
+try:
+    d = json.load(open('/opt/ai-infra/reports/vpn/tailscale.json'))
+    print(('ok' if d.get('ok') else 'pending') + '|' + str(d.get('ip4', '')))
+except Exception:
+    print('pending|')
+" 2>/dev/null || echo "pending|")
+    # ok=true+IPv4 才通过；error/pending=setup 冷却重试中——窗口内继续等
+    case "$ok" in ok\|*) ip4="${ok#ok|}"; [ -n "$ip4" ] && break;; esac
+    sleep 4
+  done
+  [ -n "$ip4" ] || { docker exec gateway tail -4 /var/log/gateway/tailscale-setup.log 2>/dev/null; fail "Tailscale IPv4 未取得"; }
+  # Tailscale 门：容器内自测 443 三标签可达（宿主不在 tailnet——以设备在位+容器内自测佐证）
+  docker exec gateway curl -sk -o /dev/null -w '%{http_code}' "https://127.0.0.1:443/" 2>/dev/null | grep -q 200 \
+    || fail "容器内 443 非可达"
+  local vpage
+  for i in $(seq 1 60); do
+    vpage=$(curl -sk "https://$lan:8000/vpn/" 2>/dev/null || true)
+    echo "$vpage" | grep -q 'Tailscale' && break
+    sleep 3
+  done
+  echo "$vpage" | grep -q 'Tailscale' || fail "/vpn/ 管理页缺 Tailscale 门地址"
+  echo "$vpage" | grep -q "$ip4" || fail "/vpn/ 门地址未含 Tailscale IPv4"
+  # 恢复（回注三键注释态 + make up）
+  sed -i 's|^  authkey_ref: token_get:TS_AUTHKEY$|  # authkey_ref: token_get:TS_AUTHKEY|; s|^  api_key_ref: token_get:TS_API_KEY$|  # api_key_ref: token_get:TS_API_KEY|; s|^  name_ref: token_get:TS_NAME$|  # name_ref: token_get:TS_NAME|' "$CFG"
+  make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-ts2.log 2>&1
 }

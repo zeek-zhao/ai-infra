@@ -104,7 +104,37 @@ def qr_svg(data, path):
     return True
 
 
-def render_index(rows, qrs):
+def four_gates():
+    """四门地址清单：局域网（默认门）/Tailscale/EasyTier/cloudflared。"""
+    lan_ip = os.environ.get("LAN_ADDR", "127.0.0.1")
+    lan_port = os.environ.get("LAN_PORT", "8000")
+    gates = {"局域网（默认门）": f"http://{lan_ip}:{lan_port}/"}
+    try:
+        with open(os.path.join(REPORT_DIR, "tailscale.json"), encoding="utf-8") as fh:
+            t = json.load(fh)
+        if t.get("ok") and t.get("ip4"):
+            gates["Tailscale"] = f"http://{t['ip4']}:443/"
+    except Exception:
+        pass
+    try:
+        with open(os.path.join(REPORT_DIR, "easytier.json"), encoding="utf-8") as fh:
+            e = json.load(fh)
+        if e.get("ok") and e.get("ip4"):
+            gates["EasyTier"] = f"http://{e['ip4']}:443/"
+    except Exception:
+        pass
+    cfh = os.environ.get("CF_HOSTNAME", "").strip()
+    try:
+        with open(os.path.join(REPORT_DIR, "cloudflared.json"), encoding="utf-8") as fh:
+            c = json.load(fh)
+        if c.get("ok") and c.get("public"):
+            gates["cloudflared"] = c["public"] + "/"
+    except Exception:
+        pass
+    return gates
+
+
+def render_index(rows, qrs, gates):
     ts = time.strftime("%Y-%m-%d %H:%M:%S %z")
     rows_html = []
     for r in rows:
@@ -125,7 +155,9 @@ def render_index(rows, qrs):
 <style>body{{font-family:system-ui;margin:2rem}}table{{border-collapse:collapse;margin-bottom:1.5rem}}
 td,th{{border:1px solid #ccc;padding:.5rem;text-align:left}}th{{background:#f5f5f5}}
 .qr{{display:inline-block;margin:1rem;vertical-align:top}}.d{{max-width:200px;font-size:.8rem;color:#555}}</style></head><body>
-<h1>gateway VPN 管理</h1><p>生成时间: {ts}（周期刷新；本页只读——开关经 gateway.yaml components.* 修改后 make up 重部署）</p>
+<h1>gateway VPN / 多门管理</h1><p>生成时间: {ts}（周期刷新；本页只读——开关经 gateway.yaml components.* 修改后 make up 重部署）</p>
+<h2>四门地址清单</h2><table>{''.join(f'<tr><td>{html.escape(k)}</td><td><a href="{html.escape(v)}">{html.escape(v)}</a></td></tr>' for k, v in gates.items())}</table>
+<p>三标签（本页相对链接，四门通用）：<a href="/">Home 门户</a> · <a href="/selfcheck/">质检中心</a> · <a href="/vpn/">VPN 管理</a></p>
 <h2>组件开关/状态</h2>
 <table><tr><th>组件/形态</th><th>开关</th><th>运行态</th><th>版本/说明</th></tr>{''.join(rows_html)}</table>
 <h2>扫码认证（形态 b）</h2>{''.join(qr_html) if qrs else '<p>暂无可展示二维码</p>'}
@@ -172,8 +204,11 @@ def main():
                 if not wg and not et and has_qr:
                     qrs["WireGuard 连接配置（形态 a）"] = (
                         "", "启用后经 VPN_WG_CONF 注入配置生成", False)
+            gates = four_gates()
             with open(os.path.join(REPORT_DIR, "index.html"), "w", encoding="utf-8") as fh:
-                fh.write(render_index(rows, qrs))
+                fh.write(render_index(rows, qrs, gates))
+            with open(os.path.join(REPORT_DIR, "addresses.json"), "w", encoding="utf-8") as fh:
+                json.dump(gates, fh, ensure_ascii=False, indent=2)
             with open(os.path.join(REPORT_DIR, "status.json"), "w", encoding="utf-8") as fh:
                 json.dump({"rows": rows, "login_urls": login_urls,
                            "vpn_mode": vpn_mode}, fh, ensure_ascii=False, indent=2)

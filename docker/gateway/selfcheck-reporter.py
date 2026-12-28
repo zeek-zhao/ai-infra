@@ -145,7 +145,8 @@ def report_html(results):
 td,th{{border:1px solid #ccc;padding:.5rem;text-align:left}}th{{background:#f5f5f5}}</style></head><body>
 <h1>ai-infra 统一质检报告</h1><p>生成时间: {ts}</p>
 <table><tr><th>检查项</th><th>结果</th><th>详情</th></tr>{''.join(rows)}</table>
-<p>报告目录直出（/selfcheck/=本目录浏览；latest=最近一轮）。</p></body></html>"""
+<p>报告目录直出（/selfcheck/=本目录浏览；latest=最近一轮）。</p>
+<p>三标签（四门通用相对链接）：<a href="/">Home 门户</a> · <a href="/selfcheck/latest.html">质检中心</a> · <a href="/vpn/">VPN 管理</a> · <a href="/logs/">日志</a></p></body></html>"""
 
 
 def run_once():

@@ -33,11 +33,15 @@ VARS_SCRIPT := $(REPO)/scripts/gw-yaml-to-vars.py
 DEPLOY_CLI  := $(CURDIR)/cli.sh
 GW_CLI      := $(CURDIR)/cli.sh
 CERTGEN     := $(REPO)/docker/gateway/certgen.sh
+SECRETS_FILE ?= $(HOME)/.zeek/.secrets/gateway
+export SECRETS_FILE
 
 # ── M2 变量区（gateway.yaml 缺失时 up/certs 前置报错引导 make config）──
 GW_VARS := $(shell test -f $(CONFIG_YAML) && python3 $(VARS_SCRIPT) $(CONFIG_YAML) 2>/dev/null)
 var = $(subst $(1)=,,$(filter $(1)=%,$(GW_VARS)))
-yml = $(shell sed -n 's/^$(1):[[:space:]]*//p' $(CONFIG_YAML) 2>/dev/null | sed 's/[[:space:]]*#.*$$//' | head -n1)
+# 组件对象子键（components 组内缩进两格）同格式提取——取消注释即生效
+# 带缺省值提取（键缺省时取 $(2)；值尾随注释剥离）
+yml = $(shell v=$$(sed -n 's/^[[:space:]]*$(1):[[:space:]]*//p' $(CONFIG_YAML) 2>/dev/null | sed 's/[[:space:]]*#.*$$//' | head -n1); if [ -n "$$v" ]; then echo "$$v"; else echo '$(2)'; fi)
 IMAGE       ?= $(call var,IMAGE_REF)
 PORT        ?= $(call var,GW_HTTPS_PORT)
 PUID        ?= $(call var,PUID)
@@ -54,6 +58,20 @@ HTTPS_HOST_PORT ?= $(call yml,https_host_port,$(PORT))
 VPN_PUBLISH     ?= $(call yml,vpn_publish,false)
 VPN_HOST_PORT   ?= $(call yml,vpn_host_port,$(call var,VPN_PORT))
 GATEWAY_MDNS    ?= $(call yml,mdns,true)
+# 组件开关推导（v4 对象形态：引用键存在=启用；vpn 形态键缺省 none）
+TS_ON           := $(if $(call yml,authkey_ref),true,false)
+ET_ON           := $(if $(call yml,config),true,false)
+CF_ON           := $(if $(call yml,token_ref),true,false)
+VPN_MODE_RAW    ?= $(call yml,vpn,none)
+# v4 多门组件对象键（引用串 token_get:<名>——deploy 编排宿主解引用，零入库零回显）
+TS_AUTHKEY_REF  ?= $(call yml,authkey_ref)
+TS_API_KEY_REF  ?= $(call yml,api_key_ref)
+TS_NAME_REF     ?= $(call yml,name_ref)
+EASYTIER_TOML   ?= $(call yml,config)
+CF_KEY_REF      ?= $(call yml,token_ref)
+CF_HOSTNAME     ?= $(call yml,hostname)
+
+.DELETE_ON_ERROR:
 
 .PHONY: up down logs certs check reload config perm-check help
 
@@ -102,10 +120,20 @@ $(DEPLOY_CFG): $(CONFIG_YAML) $(VARS_SCRIPT)
 		|| printf 'vpn_port: 9999\n' >> $(RENDER_VARS)
 	@grep -q '^selfcheck_port:' $(RENDER_VARS) \
 		|| printf 'selfcheck_port: 9998\n' >> $(RENDER_VARS)
+	@grep -q '^https_port:' $(RENDER_VARS) \
+		|| printf 'https_port: 443\n' >> $(RENDER_VARS)
+	@grep -q '^sock_ro:' $(RENDER_VARS) \
+		|| printf 'sock_ro: true\n' >> $(RENDER_VARS)
+	@grep -qE '^[[:space:]]+tailscale:' $(RENDER_VARS) \
+		|| printf 'components:\n  tailscale: $(TS_ON)\n  easytier: $(ET_ON)\n  cloudflared: $(CF_ON)\n  vpn: $(VPN_MODE_RAW)\n' >> $(RENDER_VARS)
 	@python3 $(VARS_SCRIPT) $(RENDER_VARS) > $@
 	@printf 'HTTPS_PUBLISH=%s\nHTTPS_HOST_PORT=%s\nVPN_PUBLISH=%s\nVPN_HOST_PORT=%s\nGATEWAY_MDNS=%s\n' \
 		'$(HTTPS_PUBLISH)' '$(HTTPS_HOST_PORT)' '$(VPN_PUBLISH)' '$(VPN_HOST_PORT)' \
 		'$(GATEWAY_MDNS)' >> $@
+
+	@printf 'TS_AUTHKEY_REF=%s\nTS_API_KEY_REF=%s\nTS_NAME_REF=%s\nEASYTIER_TOML=%s\nCF_KEY_REF=%s\nCF_HOSTNAME=%s\nLAN_ADDR=%s\n' \
+		'$(TS_AUTHKEY_REF)' '$(TS_API_KEY_REF)' '$(TS_NAME_REF)' '$(EASYTIER_TOML)' \
+		'$(CF_KEY_REF)' '$(CF_HOSTNAME)' '$(shell hostname -I | awk '"'"'{print $$1}'"'"')' >> $@
 
 check: certs perm-check $(DEPLOY_CFG)
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
@@ -115,11 +143,16 @@ check: certs perm-check $(DEPLOY_CFG)
 		--skip-preflight=false
 
 up: certs perm-check $(DEPLOY_CFG)
+	@mkdir -p $(SOL_DIR)/logs
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
-		--config $(DEPLOY_CFG)
-	@echo "gateway 已部署（容器内 HTTPS:$(PORT)；宿主入口 https://127.0.0.1:$(HTTPS_HOST_PORT)/）"
+		--config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy.log 2>&1 \
+		|| { tail -12 $(SOL_DIR)/logs/deploy.log; exit 1; }
+	@echo "gateway 部署完成（verdict 见 output/reports/report.yaml；全量日志 output/logs/）"
+	@echo "── 四门地址清单 ──"
+	@python3 -c "import json,sys; d=json.load(sys.stdin); [print(f'  {k}: {v}') for k,v in d.items()]" $(SOL_DIR)/reports/vpn/addresses.json 2>/dev/null \
+		|| echo "  局域网: http://$(shell hostname -I | awk '{print $$1}'):$(HTTPS_HOST_PORT)/  （其余三门由组网件注册后以 /vpn/ 管理页为准）"
 
 down:
 	docker rm -f gateway 2>/dev/null || true

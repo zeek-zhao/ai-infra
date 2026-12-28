@@ -5,6 +5,10 @@
 # supervisor 归一编排（镜像 CI 层）或 exec caddy run 前台（兜底链）
 set -eu
 
+# v4 日志统一落盘（output/logs 挂载 /var/log/gateway；质检中心 /logs/ 查看）
+mkdir -p /var/log/gateway
+exec > >(tee -a /var/log/gateway/entrypoint.log) 2>&1
+
 CERT_DIR="${GW_CERT_DIR:-/etc/gateway/certs}"
 CADDYFILE="${GW_CADDYFILE:-/etc/caddy/Caddyfile}"
 
@@ -68,7 +72,7 @@ if [ "${GATEWAY_HOMEPAGE:-${HOMEPAGE_ENABLED_DEFAULT:-true}}" != "false" ] \
   ( while true; do
       if ! pgrep -f 'next-serv[e]r' >/dev/null 2>&1; then
         PORT=3000 HOSTNAME=0.0.0.0 NODE_ENV=production \
-          node "$HOMEPAGE_DIR/server.js" >> /var/log/homepage.log 2>&1 &
+          node "$HOMEPAGE_DIR/server.js" >> /var/log/gateway/homepage.log 2>&1 &
       fi
       sleep 10
     done ) &
@@ -85,7 +89,7 @@ if [ "${GATEWAY_MDNS:-true}" != "false" ]; then
     # gw-mdns-child=唯一 argv 标记（pgrep 只认子进程——看护串自身含同路径会自匹配）
     ( while true; do
         if ! pgrep -f 'gw-mdns-chil[d]' >/dev/null 2>&1; then
-          python3 /opt/ai-infra/mdns-announce.py gw-mdns-child >> /var/log/mdns-announce.log 2>&1 &
+          python3 /opt/ai-infra/mdns-announce.py gw-mdns-child >> /var/log/gateway/mdns-announce.log 2>&1 &
         fi
         sleep 10
       done ) &
@@ -94,11 +98,28 @@ if [ "${GATEWAY_MDNS:-true}" != "false" ]; then
   fi
 fi
 
+# 4.7) v4 多门组件接线（引用键存在才触发——凭据经部署编排宿主解引用 env 传导；
+#      tailscale=按名流程（下线→查→删→建→IPv4）；easytier=静态 IP 核验启动
+#      （dhcp=false 直接用；未配=报告+问需求方目标 IP）；cloudflared=API 程序化
+#      （tunnel 创建/获取 token/DNS CNAME——出站连接零入站端口））
+if [ "${TS_AUTHKEY:-}" != "" ] && [ "${TS_API_KEY:-}" != "" ]; then
+  echo "gateway-entrypoint: Tailscale 按名流程触发（TS_NAME=${TS_NAME:-gateway}）"
+  python3 /opt/ai-infra/tailscale-setup.py >> /var/log/gateway/tailscale-setup.log 2>&1 &
+fi
+if [ -f /etc/easytier/config.toml ]; then
+  echo "gateway-entrypoint: EasyTier 静态 IP 核验触发（dhcp=false 直接用；未配=报告）"
+  python3 /opt/ai-infra/easytier-setup.py >> /var/log/gateway/easytier-setup.log 2>&1 &
+fi
+if [ "${CF_HOSTNAME:-}" != "" ] && [ "${CF_API_TOKEN:-}${CF_KEY:-}" != "" ]; then
+  echo "gateway-entrypoint: cloudflared API 程序化配置触发（tunnel/DNS CNAME）"
+  python3 /opt/ai-infra/cloudflared-setup.py >> /var/log/gateway/cloudflared-setup.log 2>&1 &
+fi
+
 # 4) selfcheck-reporter（零端口周期质检→报告目录；v3 替代 9998 监听 daemon）
 #    + route-sync 后台（服务路由动态发现；静态/动态双轨之动态轨）
-python3 /opt/ai-infra/selfcheck-reporter.py >> /var/log/selfcheck-reporter.log 2>&1 &
+python3 /opt/ai-infra/selfcheck-reporter.py >> /var/log/gateway/selfcheck-reporter.log 2>&1 &
 SELFCHECK_PID=$!
-python3 /opt/ai-infra/route-sync.py >> /var/log/route-sync.log 2>&1 &
+python3 /opt/ai-infra/route-sync.py >> /var/log/gateway/route-sync.log 2>&1 &
 ROUTE_SYNC_PID=$!
 
 # 4.6) vpn-reporter（VPN 管理页生成；vpn 组件启用集非空才启动——关闭=零呈现/
@@ -106,7 +127,7 @@ ROUTE_SYNC_PID=$!
 if [ "${GATEWAY_VPN:-none}" != "none" ] || [ "${GATEWAY_TAILSCALE:-false}" = true ]    || [ "${GATEWAY_EASYTIER:-false}" = true ] || [ "${GATEWAY_CLOUDFLARED:-false}" = true ]; then
   if python3 -c 'import qrcode' >/dev/null 2>&1; then
     echo "gateway-entrypoint: 启动 vpn-reporter（/vpn/ 管理页生成）"
-    PYTHONPATH=/opt/ai-infra/pylibs python3 /opt/ai-infra/vpn-reporter.py       >> /var/log/vpn-reporter.log 2>&1 &
+    PYTHONPATH=/opt/ai-infra/pylibs python3 /opt/ai-infra/vpn-reporter.py       >> /var/log/gateway/vpn-reporter.log 2>&1 &
   else
     echo "gateway-entrypoint: qrcode 缺失——vpn-reporter 跳过（镜像 pip 层待 CI）"
   fi
