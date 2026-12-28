@@ -75,8 +75,9 @@ RUN mkdir -p /etc/mcp-gw /home/mcp /data \
 
 EXPOSE 8888
 
-# 入口脚本（PUID/PGID 归一 → gosu 降权；继承 docker/devbox-base/entrypoint.sh 模式）
-RUN chmod 0755 /usr/local/bin/entrypoint.sh
+# 入口脚本（PUID/PGID 归一 → gosu 降权；继承 docker/devbox-base/entrypoint.sh 模式）：
+# entrypoint.sh 不入镜像（运行态挂载接管——Makefile bind services/entrypoint.sh →
+# /usr/local/bin/entrypoint.sh 预置 0755，构建期无需 COPY/chmod）
 
 # 四站 sse 编排 conf（supervisor 四程序：8888 github/8890 gerrit/8891 atlassian/8892
 # jenkins——每站一个 sse 端点；选型与运行模型见 conf 头注与 USAGE §①）
