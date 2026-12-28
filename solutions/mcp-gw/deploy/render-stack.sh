@@ -44,6 +44,31 @@ def station_env(station, e):
     return env
 
 services = cfg.get("services") or {}
+
+# 扁平官方键名形态兼容（需求方 2026-12-28 拍板迁移形态）：无 services 矩阵但存在
+# 扁平官方键 → 每站渲染单实例（user=default 或顶层 user 键）；github 恒渲染
+# （token 空=公共只读子集）。矩阵形态优先（多用户多实例并存）。
+FLAT_KEYS = {
+    "github": ["GITHUB_PERSONAL_ACCESS_TOKEN"],
+    "jenkins": ["JENKINS_URL", "JENKINS_USER", "JENKINS_API_TOKEN"],
+    "gerrit": ["GERRIT_URL", "GERRIT_AUTH_TOKEN", "GERRIT_USERNAME"],
+    "atlassian": ["CONFLUENCE_URL", "CONFLUENCE_PERSONAL_TOKEN", "JIRA_URL", "JIRA_PERSONAL_TOKEN"],
+}
+if not services:
+    default_user = str(cfg.get("user") or "default")
+    built = {}
+    for st, keys in FLAT_KEYS.items():
+        e = {"user": default_user}
+        for k in keys:
+            v = str(cfg.get(k, "") or "")
+            if v:
+                e[k] = v
+        if st == "github" or any(k in e for k in keys):
+            built[st] = [e]
+    if built:
+        services = built
+        print("flat-form: 扁平官方键形态 → 每站单实例（user=%s）" % default_user)
+
 instances = []  # (station, user, port, env)
 port = 18001
 for station in ("github", "jenkins", "gerrit", "atlassian"):

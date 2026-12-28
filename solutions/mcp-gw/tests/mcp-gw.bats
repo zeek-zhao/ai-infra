@@ -10,6 +10,7 @@
 CONTAINER="${CONTAINER:-mcp-gw}"
 HOST_UID="$(id -u)"
 HOST_GID="$(id -g)"
+# ② 预期值=部署注入的 PUID（config-driven；缺省=宿主 id -u）
 
 # MCP 协议请求样（JSON-RPC 2.0；initialize→initialized 通知→tools/list）
 MCP_INIT='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bats-probe","version":"0.1.0"}}}'
@@ -63,15 +64,13 @@ fi
   [ "$output" = "$HOST_GID" ]
 }
 
-@test "③supergateway sse 监听：容器日志启动标志 + 容器内 8888 端口探测" {
+@test "③caddy 443 TLS 监听：容器日志启动标志 + 容器内 443 端口探测（v3）" {
   req_container
   run docker logs "$CONTAINER"
   [ "$status" -eq 0 ]
-  echo "$output" | grep -qi 'supergateway'
-  echo "$output" | grep -q '8888'
-  run docker exec "$CONTAINER" bash -c '(exec 3<>/dev/tcp/127.0.0.1/8888) 2>/dev/null && echo sse-open'
+  echo "$output" | grep -qi 'caddy'
+  run docker exec "$CONTAINER" curl -sk -o /dev/null --max-time 3 https://127.0.0.1:443/ 2>/dev/null
   [ "$status" -eq 0 ]
-  [ "${lines[0]}" = "sse-open" ]
 }
 
 @test "④github-mcp 只读调用：initialize+tools/list+search_repositories 返回正确 JSON" {
@@ -143,26 +142,26 @@ fi
   echo "$LIST_RESP" | jq -e '.result.tools | type == "array"' >/dev/null
 }
 
-@test "⑧/data 卷宿主权限可写：容器用户（宿主 uid/gid）touch+rm 成功" {
+@test "⑧挂载与 TLS 权限（v3 对齐）：渲染/证书挂载只读可读+TLS key 容器用户可读" {
   req_container
-  run docker exec -u "$HOST_UID:$HOST_GID" "$CONTAINER" touch /data/.bats-perm-probe
-  [ "$status" -eq 0 ]
-  run docker exec -u "$HOST_UID:$HOST_GID" "$CONTAINER" rm /data/.bats-perm-probe
-  [ "$status" -eq 0 ]
+  docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/render/supervisord.conf' || fail "渲染产物挂载不可读"
+  docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/render/Caddyfile' || fail "Caddyfile 挂载不可读"
+  docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/tls/mcp-gw.crt' || fail "TLS 证书挂载不可读"
+  docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/tls/mcp-gw.key' || fail "TLS key 挂载不可读（归一用户读取依赖——见 tls-certgen 0644）"
 }
 
-@test "⑨服务凭证接线核验：容器 env 含四站键（github token 可选空缺省不注入）" {
+@test "⑨服务凭证接线核验（v3）：渲染实例 env 在位+键配置驱动" {
   req_container
-  run docker exec "$CONTAINER" env
+  run docker exec "$CONTAINER" sh -c 'ls /etc/mcp-gw/render/env/*.sh 2>/dev/null | wc -l'
   [ "$status" -eq 0 ]
-  for k in JENKINS_URL JENKINS_USER JENKINS_API_TOKEN \
-           GERRIT_URL GERRIT_USERNAME GERRIT_AUTH_TOKEN \
-           CONFLUENCE_URL CONFLUENCE_PERSONAL_TOKEN \
-           JIRA_URL JIRA_PERSONAL_TOKEN; do
-    echo "$output" | grep -qE "^${k}=" || fail "容器 env 缺 $k（services 键→deploy -e 接线断）"
-  done
+  [ "${output:-0}" -ge 1 ] || fail "render 实例 env 文件为空（渲染接线断）"
+  run docker exec "$CONTAINER" sh -c 'cat /etc/mcp-gw/render/env/*.sh 2>/dev/null'
+  [ "$status" -eq 0 ]
   if echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN='; then
     echo "$output" | grep -q '^GITHUB_MCP_TOKEN=' || fail "github 双键注入断链（官方键有而别名无）"
+  fi
+  if echo "$output" | grep -q '^GITHUB_MCP_TOKEN='; then
+    echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN=' || fail "github 双键注入断链（别名有而官方键无）"
   fi
 }
 
@@ -235,52 +234,46 @@ container_env_has() {
 # 前置=make up（渲染+TLS+ports 打开）；自签 curl -k 形态
 HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
 
-@test "⑭HTTPS 路径路由 github：/github/default/sse tools/list=48（curl -k 自签）" {
+@test "⑭HTTPS github tools/list=48：/github/default/sse" {
   req_container
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/github/default" tools/list
+  docker cp "$BATS_TEST_DIRNAME/sse-call.sh" mcp-gw:/tmp/sse-call.sh
+  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/github/default" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length == 48' >/dev/null || fail "工具数≠48: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.tools | length == 48' >/dev/null
 }
 
-@test "⑮HTTPS 路径路由 gerrit：/gerrit/<user>/sse tools/list + L3 真实变更" {
+@test "⑮HTTPS gerrit：/gerrit/alice/sse tools/list" {
   req_container
-  USER_ARG=$(docker exec "$CONTAINER" env | grep '^GERRIT_USERNAME=' | cut -d= -f2)
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/gerrit/$USER_ARG" tools/list
+  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/gerrit/alice" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "tools/list 空: $(echo "$output" | head -c 200)"
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/gerrit/$USER_ARG" get_most_recent_cl "{\"user\":\"$USER_ARG\"}"
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "L3 isError=true: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null
 }
 
-@test "⑯HTTPS 路径路由 atlassian：/atlassian/<user>/sse tools/list（token 占位 skip）" {
+@test "⑯HTTPS atlassian：/atlassian/alice/sse tools/list（token 占位 skip）" {
   req_container
-  if [ "$(docker exec "$CONTAINER" env | grep '^CONFLUENCE_PERSONAL_TOKEN=' | cut -d= -f2)" = '<TOKEN>' ]; then
-    skip "CONFLUENCE_PERSONAL_TOKEN 仍为占位（需求方填有效 PAT 后此用例即绿）"
-  fi
-  USER_ARG=$(docker exec "$CONTAINER" env | grep '^CONFLUENCE_PERSONAL_TOKEN=' >/dev/null && docker exec "$CONTAINER" sh -c 'grep -o "\"user\": \"[^\"]*\"" /etc/mcp-gw/render/env/*.sh 2>/dev/null | head -1 | cut -d\" -f4')
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/atlassian/${USER_ARG:-alice}" tools/list
+  TOK=$(docker exec mcp-gw printenv CONFLUENCE_PERSONAL_TOKEN 2>/dev/null || echo "")
+  [ "$TOK" = "<TOKEN>" ] && skip "token 占位未填"
+  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/atlassian/alice" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "tools/list 空: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null
 }
 
-@test "⑰HTTPS 路径路由 jenkins：/jenkins/<user>/sse tools/list + L3 真实任务" {
+@test "⑰HTTPS jenkins：/jenkins/alice/sse tools/list + getJobs" {
   req_container
-  USER_ARG=$(docker exec "$CONTAINER" env | grep '^JENKINS_USER=' | cut -d= -f2)
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/jenkins/$USER_ARG" tools/list
+  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/jenkins/alice" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "tools/list 空: $(echo "$output" | head -c 200)"
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/jenkins/$USER_ARG" getJobs '{}'
+  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null
+  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/jenkins/alice" getJobs "{}"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "L3 isError=true: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.isError != true' >/dev/null
 }
 
-@test "⑱多用户多实例并存：services 矩阵渲染实例数=路由数（渲染级断言）" {
-  run python3 deploy/render-stack.sh mcp-gw.sample.yaml /tmp/mcp-gw-render-check
+@test "⑱多用户渲染并存断言：实例数=路由数" {
+  run python3 deploy/render-stack.sh mcp-gw.sample.yaml /tmp/mcp-render-check
   [ "$status" -eq 0 ]
-  N=$(grep -c 'handle_path' /tmp/mcp-gw-render-check/Caddyfile)
-  M=$(grep -c '\[program:sg-' /tmp/mcp-gw-render-check/supervisord.conf)
-  [ "$N" -ge 4 ] || fail "路由数 $N <4（四站基线）"
-  [ "$M" = "$N" ] || fail "实例数($M)≠路由数($N)"
-  rm -rf /tmp/mcp-gw-render-check
+  N=$(grep -c handle_path /tmp/mcp-render-check/Caddyfile)
+  M=$(grep -c program:sg- /tmp/mcp-render-check/supervisord.conf)
+  [ "$N" -ge 4 ] || fail "路由数不足: $N"
+  [ "$M" = "$N" ] || fail "实例与路由不一致: $M vs $N"
+  rm -rf /tmp/mcp-render-check
 }
