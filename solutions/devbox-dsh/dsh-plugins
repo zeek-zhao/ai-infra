@@ -1,16 +1,22 @@
 #!/bin/bash
-# dsh-plugins —— devbox-dsh 容器内插件管理脚本（需求方 2026-12-28 拍板）
-# 镜像=干净基座（默认仅烘焙 dshmarket 插件市场）；本脚本负责运行期插件生命周期：
+# dsh-plugins —— devbox-dsh 容器内插件管理脚本（需求方拍板；审查轮加固）
+# 镜像=干净基座（仅 dsh 应用本体）；本脚本负责运行期插件生命周期：
 #   dsh-plugins install <插件名>...   # 逐个安装（幂等：已装 SKIP；失败记入 FAILED 清单
 #                                     #   不阻塞退出——需求方可重跑本命令或手动装）
 #   dsh-plugins installed             # 已装插件清单（profile dependencies）
-#   dsh-plugins available             # 可装参考清单（镜像内置需求方清单 25 项）
+#   dsh-plugins available             # 可装参考清单（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml
+#                                     #   经 make up 挂载 /opt/dsh-sample.yaml；无挂载时用内置清单）
 #   dsh-plugins pending               # 插件激活状态取证：pending 插件与其等待的依赖
 #                                     #   服务（如实提示「依赖 X 服务未配置/未就绪」——
 #                                     #   真实部署配置 llm/credentials 后自动激活）
-#   dsh-plugins backup [目标目录]     # 备份插件清单/配置（默认 /work/dsh-backup/dsh-home；
-#                                     #   输出 .gitignore——node_modules 等不入库，git 备份自然适用）
+#   dsh-plugins backup [目标目录]     # 备份插件清单/配置（默认 /work/dsh-backup；git 友好）
+#     旗标（位置无关，须在目标目录前）：--exclude-config（只备清单，不备 cordis*.yml
+#     敏感配置）；--with-sessions（附带 DSH_HOME/sessions 会话数据——默认关，拍板后开）
 #   dsh-plugins restore [来源目录]    # 恢复清单并 pnpm install 重链（同源 store，插件回来）
+#                                     #   + 恢复完整性校验（备份依赖 vs 恢复后清单 diff 对照，
+#                                     #   不一致项明列；pnpm install 失败退出码非零）
+# 安全：须以容器 dev 用户执行（root 执行会产出 root 属主备份文件，宿主侧不可读——
+# 实测教训 2026-12-28）；非 dev 执行直接告警退出。
 # 环境: DSH_PROFILE（默认 web）、DSH_HOME（默认 $HOME/.dsh——make up 已 bind 宿主
 #       dsh_home 目录，插件持久化于宿主本地挂载目录）
 set -u
@@ -18,9 +24,19 @@ PROFILE="${DSH_PROFILE:-web}"
 DSH_HOME="${DSH_HOME:-$HOME/.dsh}"
 PROF="$DSH_HOME/profiles/$PROFILE"
 PKG="$PROF/package.json"
-# 可装参考清单（需求方清单 25 项内嵌——镜像零专属烘焙，脚本运行态挂载自足）
-REF_LIST=" @liustack/modlens @liustack/modsearch @michengai/dsh-agency-agents @michengai/dsh-automation @michengai/dsh-skills-manager @y1x1n/dsh-prompt-optimizer billion-context ds-harness-remote dsh-better-sidebar dsh-cnb dsh-config-sync-plugin dsh-context dsh-github-flow dsh-image-gen dsh-mermaid dsh-mnemon dsh-notify-me dsh-remote dsh-rtk-workbench dsh-search-index dsh-session-manager dsh-subagent-workspace-ui dsh-tool-manager dsh-voice-mode dshmarket"
 LOG=/tmp/devbox-logs/devbox-dsh.log
+
+# ── C3：非 dev 执行告警（root 产出 root 属主备份文件——宿主不可读实测教训） ──
+DEV_UID=$(id -u dev 2>/dev/null || echo "")
+if [ -n "$DEV_UID" ] && [ "$(id -u)" != "$DEV_UID" ]; then
+  echo "ERROR: 请以容器 dev 用户执行（docker exec -u dev ... dsh-plugins ...）——root 执行会产出 root 属主备份文件（宿主侧不可读，2026-12-28 实测教训）"
+  exit 3
+fi
+
+# 可装参考清单（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml dsh.plugins——
+# make up 挂载至 /opt/dsh-sample.yaml；SAMPLE_LIST 为无挂载时的兜底副本，注明非单源）
+SAMPLE_LIST_FILE=/opt/dsh-sample.yaml
+REF_LIST=" @liustack/modlens @liustack/modsearch @michengai/dsh-agency-agents @michengai/dsh-automation @michengai/dsh-skills-manager @y1x1n/dsh-prompt-optimizer billion-context ds-harness-remote dsh-better-sidebar dsh-cnb dsh-config-sync-plugin dsh-context dsh-github-flow dsh-image-gen dsh-mermaid dsh-mnemon dsh-notify-me dsh-remote dsh-rtk-workbench dsh-search-index dsh-session-manager dsh-subagent-workspace-ui dsh-tool-manager dsh-voice-mode dshmarket"
 
 dep_keys() {
   python3 -c "import json,sys
@@ -33,7 +49,7 @@ except Exception:
 dep_has() { dep_keys | grep -qxF "$1"; }
 
 usage() {
-  sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
 }
 
@@ -72,9 +88,17 @@ cmd_installed() {
 }
 
 cmd_available() {
-  echo "可装参考清单（逐个安装: dsh-plugins install <插件名>）:"
-  for p in $REF_LIST; do echo "  $p"; done
-  echo "可装总数: $(echo $REF_LIST | wc -w)"
+  echo "可装参考清单（逐个安装: dsh-plugins install <插件名>）："
+  if [ -f "$SAMPLE_LIST_FILE" ]; then
+    python3 -c "import re; t=open('$SAMPLE_LIST_FILE',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print('\n'.join('  '+x for x in re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M))) if m else print('  （sample 无 plugins 键）')" 2>/dev/null \
+      && echo "可装总数: $(python3 -c "import re; t=open('$SAMPLE_LIST_FILE',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print(len(re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M))) if m else 0" 2>/dev/null)" \
+      || { echo "  （sample 解析失败——用内置兜底清单）"; for p in $REF_LIST; do echo "  $p"; done; echo "可装总数: $(echo $REF_LIST | wc -w)"; }
+    echo "  （单源=solutions/devbox-dsh/devbox-dsh.sample.yaml——经 make up 挂载）"
+  else
+    echo "  （/opt/dsh-sample.yaml 未挂载——内置兜底清单，非单源）："
+    for p in $REF_LIST; do echo "  $p"; done
+    echo "可装总数: $(echo $REF_LIST | wc -w)"
+  fi
 }
 
 cmd_pending() {
@@ -87,30 +111,70 @@ cmd_pending() {
   echo "提示: 依赖服务多为 llm/credentials/mnemonMemory 等配置型——部署侧配置后插件自动激活；本脚本 install 重跑幂等"
 }
 
-cmd_backup() { DST="${1:-/work/dsh-backup}"
+cmd_backup() {
+  DST=""; EXCLUDE_CONFIG=0; WITH_SESSIONS=0
+  for a in "$@"; do
+    case "$a" in
+      --exclude-config) EXCLUDE_CONFIG=1 ;;
+      --with-sessions)  WITH_SESSIONS=1 ;;
+      *) DST="$a" ;;
+    esac
+  done
+  DST="${DST:-/work/dsh-backup}"
   [ -f "$PKG" ] || { echo "profile 不存在: $PROF"; exit 1; }
   mkdir -p "$DST/dsh-home"
-  for f in package.json pnpm-workspace.yaml cordis.yml cordis.patch.yml; do
-    [ -f "$PROF/$f" ] && cp "$PROF/$f" "$DST/dsh-home/$f"
+  FILES="package.json pnpm-lock.yaml pnpm-workspace.yaml cordis.yml cordis.patch.yml"
+  if [ "$EXCLUDE_CONFIG" = "1" ]; then
+    FILES="package.json pnpm-lock.yaml pnpm-workspace.yaml"
+    echo "（--exclude-config：跳过 cordis*.yml 敏感配置——只备清单）"
+  fi
+  for f in $FILES; do
+    [ -f "$PROF/$f" ] && cp -p "$PROF/$f" "$DST/dsh-home/$f"
   done
+  if [ "$WITH_SESSIONS" = "1" ]; then
+    [ -d "$DSH_HOME/sessions" ] && { mkdir -p "$DST/dsh-home/sessions"; cp -rp "$DSH_HOME/sessions/." "$DST/dsh-home/sessions/" 2>/dev/null || true; echo "（--with-sessions：会话数据已附带）"; }
+  fi
   printf 'node_modules/\n.plugin-manager/\n*.log\n.stores/\n' > "$DST/dsh-home/.gitignore"
-  echo "备份完成: $DST/dsh-home/（package.json/pnpm-workspace.yaml/cordis*.yml + .gitignore）"
+  cat >> "$DST/dsh-home/.gitignore" <<'GI'
+# 注意：cordis*.yml 为 DSH 配置（可能含部署侧敏感字段）——本仓必须保持私有
+GI
+  echo "备份完成: $DST/dsh-home/（清单+配置文件见上；node_modules 不入备份——恢复走 pnpm install 同源重链）"
   echo "git 备份: cd $DST/dsh-home && git init && git add -A && git commit -m 'dsh plugins snapshot'（node_modules 已排除）"
-  echo "恢复: dsh-plugins restore $DST"
+  echo "恢复: dsh-plugins restore $DST/dsh-home"
 }
 
 cmd_restore() { SRC="${1:-/work/dsh-backup/dsh-home}"
-  [ -f "$SRC/package.json" ] || [ -f "$SRC/dsh-home/package.json" ] && SRC="$SRC/dsh-home"
+  # 归一化（显式 if/elif——POSIX || && 左结合使单行复合式在扁平形态误改写 SRC，2026-12-28 实证）
+  if [ -f "$SRC/package.json" ]; then
+    : # 扁平形态（SRC 即 dsh-home 内容）——直接用
+  elif [ -f "$SRC/dsh-home/package.json" ]; then
+    SRC="$SRC/dsh-home"
+  else
+    echo "备份缺失: $SRC/package.json（也未找到 $SRC/dsh-home/package.json）"; exit 1
+  fi
   [ -f "$SRC/package.json" ] || { echo "备份缺失: $SRC/package.json"; exit 1; }
   mkdir -p "$PROF"
-  for f in package.json pnpm-workspace.yaml cordis.yml cordis.patch.yml; do
+  for f in package.json pnpm-lock.yaml pnpm-workspace.yaml cordis.yml cordis.patch.yml; do
     [ -f "$SRC/$f" ] && cp "$SRC/$f" "$PROF/$f"
   done
-  pnpm --dir "$PROF" install --no-frozen-lockfile >/dev/null 2>&1 \
-    && echo "恢复完成: 依赖已按清单重链（同源 store）" \
-    || { echo "pnpm install 失败——重试: dsh plugin --profile $PROFILE add <清单内插件>"; }
-  dsh plugin --profile "$PROFILE" why dsh-mnemon >/dev/null 2>&1 \
-    && echo "校验: dsh-mnemon 在位 ✓"
+  if ! pnpm --dir "$PROF" install --no-frozen-lockfile >/dev/null 2>&1; then
+    echo "ERROR: pnpm install 失败——依赖未重链。重试: cd $PROF && pnpm install --no-frozen-lockfile"
+    exit 1
+  fi
+  echo "恢复完成: 依赖已按清单重链（同源 store）"
+  # 恢复完整性校验（c：备份依赖 vs 恢复后清单 diff 对照——不一致项明列；pnpm 失败已非零退出）
+  BAK_DEPS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])).get('dependencies',{}); print('\n'.join(k for k in d if not k.startswith('@deepseek-ai/')))" "$SRC/package.json" 2>/dev/null | sort)
+  NOW_DEPS=$(dep_keys | grep -v '^@deepseek-ai/' | sort)
+  MISSING=$(comm -23 <(echo "$BAK_DEPS") <(echo "$NOW_DEPS"))
+  EXTRA=$(comm -13 <(echo "$BAK_DEPS") <(echo "$NOW_DEPS"))
+  if [ -n "$MISSING" ] || [ -n "$EXTRA" ]; then
+    echo "校验: 恢复后清单与备份不一致 ——"
+    [ -n "$MISSING" ] && echo "  缺失（快照有/当前无——pnpm install 未装上）: $(echo "$MISSING" | tr '\n' ' ')"
+    [ -n "$EXTRA" ] && echo "  多出（快照无/当前有）: $(echo "$EXTRA" | tr '\n' ' ')"
+    exit 1
+  fi
+  echo "校验: 恢复后清单与备份一致 ✓（$(echo "$BAK_DEPS" | grep -c . || echo 0) 项对照通过）"
+  echo "提示: 运行中的 dsh web 不感知新插件——需重启生效（make reload / supervisorctl restart dsh / 容器重启）"
 }
 
 case "${1:-}" in

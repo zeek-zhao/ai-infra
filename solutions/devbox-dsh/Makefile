@@ -39,7 +39,8 @@ help:
 	@echo "  make config  - 从 sample 生成 devbox-dsh.yaml（已存在则不覆盖）"
 	@echo "  make plugins - 容器内 dsh-plugins 脚本透传（ARGS=\"installed|available|pending|install <插件名>...|backup|restore\"）"
 	@echo "  make backup-push - dsh-plugins backup → git push CNB_BACK_GIT（凭证单源零明文）"
-	@echo "  make restore-pull - CNB_BACK_GIT 拉取 → dsh-plugins restore（插件/配置回来）"
+	@echo "  make restore-pull - CNB_BACK_GIT 拉取最新快照 → 自动备份当前态 → restore → 重启 dsh（生效）"
+	@echo "  make backup-push BACKUP_ARGS=--exclude-config  # 只备清单（不备 cordis 敏感配置）"
 	@echo "  make test    - bats 功能测试（tests/devbox-dsh.bats，20 测试块：①-⑮ 继承 devbox-ssh + ⑯a-e DSH 专属：安装/服务+token/插件装更/烘焙对照/store 同源）"
 
 config:
@@ -109,6 +110,13 @@ up: certs
 	set -- "$$@" -v "$(SOL_DIR)/services/supervisord-main.conf:/etc/supervisor/supervisord-dsh.conf:ro"; \
 	set -- "$$@" -v "$(SOL_DIR)/services/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
 	set -- "$$@" -v "$(SOL_DIR)/dsh-plugins:/usr/local/bin/dsh-plugins:ro"; \
+	set -- "$$@" -v "$(SOL_DIR)/devbox-dsh.sample.yaml:/opt/dsh-sample.yaml:ro"; \
+	if [ -n "$$(docker inspect -f '{{.Id}}' "$$CONTAINER" 2>/dev/null || true)" ] \
+		&& [ "$$(docker inspect -f '{{.Config.Image}}' "$$CONTAINER" 2>/dev/null)" != "$$IMAGE" ] \
+		&& docker exec "$$CONTAINER" test -f /home/dev/.dsh/profiles/web/package.json 2>/dev/null; then \
+		echo "[up] 检测到镜像变化——自动备份当前态（升级前留档）"; \
+		$(MAKE) --no-print-directory backup-push || echo "WARN: 自动备份失败（不阻塞升级；可手动 make backup-push）"; \
+	fi; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
 	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c /etc/supervisor/supervisord-dsh.conf; \
 	echo "[up] 镜像: $$IMAGE"; \
@@ -245,43 +253,66 @@ reload:
 plugins:
 	@set -eu; 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; 	docker exec "$$CONTAINER" dsh-plugins ${ARGS:-installed}
 
-# CNB 备份仓集成（需求方拍板）：dsh-plugins backup → git push CNB_BACK_GIT；
-# 仓地址/凭证单源=/home/jenkins/.zeek/.secrets/cnb（CNB_BACK_GIT 键，零明文——
-# shell 变量读取，不回显不入库）。宿主侧暂存克隆=.run/cnb-stage（gitignore 部署态；
-# bind 内备份文件属主=容器 dev——宿主 git 操作经暂存副本进行，避免跨 uid 写入）
+# CNB 备份仓集成（需求方拍板+审查轮加固）：
+# ① 自动备份钩子：up 检测镜像变化 → 自动 backup-push（升级前留档）
+# ② restore 前强制备份当前态（防覆盖丢失——pre-restore 子目录入仓）
+# ③ 快照时间戳子目录（dsh-backup/<ts>/ + 本地保留 5 份；远端 git 历史全量）
+# ④ C1 凭据形态：GIT_ASKPASS 指向读 .secrets 的一次性脚本（token 零落盘/零进程参数；
+#    暂存克隆 remote 仅存无凭据 URL）
+# ⑤ backup 以 dev 身份执行（root 产出 root 属主文件——宿主不可读实测教训）
+# ⑥ --exclude-config 透传（只备清单）；cordis*.yml 敏感声明见 USAGE.md
 CNB_SECRETS ?= /home/jenkins/.zeek/.secrets/cnb
+BACKUP_KEEP ?= 5
 
 backup-push:
 	@set -eu; \
 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
-	docker exec -u dev -e HOME=/home/dev -e DSH_HOME=/home/dev/.dsh "$$CONTAINER" dsh-plugins backup /work/dsh-backup; \
+	TS=$$(date +%Y%m%d-%H%M%S); \
+	BK=/work/dsh-backup/$$TS; \
+	docker exec -u dev -e HOME=/home/dev -e DSH_HOME=/home/dev/.dsh "$$CONTAINER" dsh-plugins backup $$BK $(BACKUP_ARGS); \
 	CNB_BACK_GIT=$$(awk -F'"' '/^CNB_BACK_GIT/{print $$2}' $(CNB_SECRETS)); \
 	[ -n "$$CNB_BACK_GIT" ] || { echo "ERROR: $(CNB_SECRETS) 缺 CNB_BACK_GIT"; exit 2; }; \
-	SRC=$(SOL_DIR)/dsh-backup/dsh-home; \
+	CLEAN_URL=$$(printf '%s' "$$CNB_BACK_GIT" | sed -E 's|https://cnb:[^@]+@|https://cnb@|'); \
+	SRC=$(SOL_DIR)/dsh-backup/$$TS/dsh-home; \
 	[ -f "$$SRC/package.json" ] || { echo "ERROR: 备份缺失 $$SRC/package.json"; exit 2; }; \
 	STAGE=$(SOL_DIR)/.run/cnb-stage; \
-	mkdir -p "$$STAGE"; \
-	cp -r "$$SRC/." "$$STAGE/"; \
-	if [ ! -d "$$STAGE/.git" ]; then git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CNB_BACK_GIT"; fi; \
+	mkdir -p "$$STAGE/snapshots/$$TS"; \
+	cp -r "$$SRC/." "$$STAGE/snapshots/$$TS/"; \
+	if [ ! -d "$$STAGE/.git" ]; then git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CLEAN_URL"; fi; \
 	git -C "$$STAGE" add -A; \
-	git -C "$$STAGE" -c user.name=devbox-dsh-backup -c user.email=devbox-dsh-backup@local commit -q -m "dsh plugins snapshot $$(date +%Y%m%d-%H%M%S)" || true; \
-	git -C "$$STAGE" push -u origin main; \
-	echo "[backup-push] 已推送 CNB_BACK_GIT（token 零明文——凭据仅经 git 凭据协议传输）"
+	git -C "$$STAGE" -c user.name=devbox-dsh-backup -c user.email=devbox-dsh-backup@local commit -q -m "dsh plugins snapshot $$TS" || true; \
+	CNB_SECRETS=$(CNB_SECRETS) git -C "$$STAGE" -c credential.helper= -c core.askPass=$(SOL_DIR)/deploy/cnb-askpass.sh push -u origin main; \
+	ls -1d $(SOL_DIR)/dsh-backup/* 2>/dev/null | sort | head -n -$(BACKUP_KEEP) | xargs -r rm -rf; \
+	echo "[backup-push] 快照 $$TS 已推送 CNB_BACK_GIT（GIT_ASKPASS 零落盘零进程参数；本地保留 $(BACKUP_KEEP) 份）"
 
 restore-pull:
 	@set -eu; \
 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
 	CNB_BACK_GIT=$$(awk -F'"' '/^CNB_BACK_GIT/{print $$2}' $(CNB_SECRETS)); \
 	[ -n "$$CNB_BACK_GIT" ] || { echo "ERROR: $(CNB_SECRETS) 缺 CNB_BACK_GIT"; exit 2; }; \
+	CLEAN_URL=$$(printf '%s' "$$CNB_BACK_GIT" | sed -E 's|https://cnb:[^@]+@|https://cnb@|'); \
 	STAGE=$(SOL_DIR)/.run/cnb-stage; \
-	if [ -d "$$STAGE/.git" ]; then git -C "$$STAGE" pull origin main; \
-	else mkdir -p "$$STAGE"; git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CNB_BACK_GIT"; \
-	git -C "$$STAGE" fetch origin main; git -C "$$STAGE" checkout -q -B main origin/main; fi; \
-	[ -f "$$STAGE/package.json" ] || { echo "ERROR: 拉取后备份缺失 $$STAGE/package.json"; exit 2; }; \
-	docker exec "$$CONTAINER" sh -c "rm -rf /work/dsh-backup && mkdir -p /work/dsh-backup/dsh-home"; \
-	docker cp "$$STAGE/." "$$CONTAINER:/work/dsh-backup/dsh-home/"; \
-	echo "[restore-pull] CNB 备份已就位容器 /work/dsh-backup"; \
-	docker exec -u dev -e HOME=/home/dev -e DSH_HOME=/home/dev/.dsh "$$CONTAINER" dsh-plugins restore /work/dsh-backup 2>&1 | tail -2
+	if [ ! -d "$$STAGE/.git" ]; then mkdir -p "$$STAGE"; git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CLEAN_URL"; fi; \
+	git -C "$$STAGE" fetch origin main; \
+	git -C "$$STAGE" checkout -q -B main origin/main; \
+	LATEST=$$(ls -1 "$$STAGE/snapshots" 2>/dev/null | sort | tail -1); \
+	[ -n "$$LATEST" ] && [ -f "$$STAGE/snapshots/$$LATEST/package.json" ] || { echo "ERROR: 远端无快照（snapshots/<ts>/package.json 缺失）——先 backup-push"; exit 2; }; \
+	echo "[restore-pull] 最新快照: $$LATEST"; \
+	if docker exec "$$CONTAINER" test -f /home/dev/.dsh/profiles/web/package.json 2>/dev/null; then \
+		PTS=$$(date +%Y%m%d-%H%M%S); \
+		docker exec -u dev -e HOME=/home/dev -e DSH_HOME=/home/dev/.dsh "$$CONTAINER" dsh-plugins backup /work/dsh-backup/pre-restore-$$PTS; \
+		mkdir -p "$$STAGE/pre-restore/$$PTS"; \
+		docker cp "$$CONTAINER:/work/dsh-backup/pre-restore-$$PTS/dsh-home/." "$$STAGE/pre-restore/$$PTS/"; \
+		git -C "$$STAGE" add -A; \
+		git -C "$$STAGE" -c user.name=devbox-dsh-backup -c user.email=devbox-dsh-backup@local commit -q -m "pre-restore snapshot $$PTS" || true; \
+		CNB_SECRETS=$(CNB_SECRETS) git -C "$$STAGE" -c credential.helper= -c core.askPass=$(SOL_DIR)/deploy/cnb-askpass.sh push origin main 2>&1 | tail -1; \
+		echo "[restore-pull] 恢复前已自动备份当前态（pre-restore/$$PTS 入仓）"; \
+	fi; \
+	docker exec "$$CONTAINER" sh -c "rm -rf /work/dsh-backup/restore && mkdir -p /work/dsh-backup/restore/dsh-home"; \
+	docker cp "$$STAGE/snapshots/$$LATEST/." "$$CONTAINER:/work/dsh-backup/restore/dsh-home/"; \
+	docker exec -u dev -e HOME=/home/dev -e DSH_HOME=/home/dev/.dsh "$$CONTAINER" dsh-plugins restore /work/dsh-backup/restore/dsh-home; \
+	docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf restart dsh; \
+	echo "[restore-pull] dsh web 已重启——插件/配置生效"
 
 
 test:
