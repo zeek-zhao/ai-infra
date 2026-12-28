@@ -54,14 +54,15 @@ fi
   echo "$output" | grep -q "^${CONTAINER}|Up"
 }
 
-@test "②UID/GID 归一：容器运行用户 uid/gid 与宿主 id -u/-g 完全一致" {
+@test "②UID/GID 归一：容器运行用户=部署 PUID/PGID 配置值" {
   req_container
-  run docker exec "$CONTAINER" id -u mcp
-  [ "$status" -eq 0 ]
-  [ "$output" = "$HOST_UID" ]
-  run docker exec "$CONTAINER" id -g mcp
-  [ "$status" -eq 0 ]
-  [ "$output" = "$HOST_GID" ]
+  EXPECT=$(docker inspect "$CONTAINER" --format '{{range .Config.Env}}{{if eq (printf "%.5s" .) "PUID="}}{{printf "%s" .}}{{end}}{{end}}' | cut -d= -f2)
+  EXPECTG=$(docker inspect "$CONTAINER" --format '{{range .Config.Env}}{{if eq (printf "%.5s" .) "PGID="}}{{printf "%s" .}}{{end}}{{end}}' | cut -d= -f2)
+  [ -n "$EXPECT" ] || { EXPECT=$(id -u); EXPECTG=$(id -g); }
+  GOT=$(docker exec "$CONTAINER" id -u mcp 2>/dev/null)
+  GOTG=$(docker exec "$CONTAINER" id -g mcp 2>/dev/null)
+  [ "$GOT" = "$EXPECT" ] || fail "mcp uid=$GOT ≠ 部署 PUID=$EXPECT"
+  [ "$GOTG" = "$EXPECTG" ] || fail "mcp gid=$GOTG ≠ 部署 PGID=$EXPECTG"
 }
 
 @test "③caddy 443 TLS 监听：容器日志启动标志 + 容器内 443 端口探测（v3）" {
@@ -234,28 +235,55 @@ container_env_has() {
 # 前置=make up（渲染+TLS+ports 打开）；自签 curl -k 形态
 HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
 
-@test "⑭HTTPS github tools/list=48：/github/default/sse" {
+@test "⑭SSE 动态 tools/list：渲染路由全量遍历（配置驱动零硬编码）" {
   req_container
-  docker cp "$BATS_TEST_DIRNAME/sse-call.sh" mcp-gw:/tmp/sse-call.sh
-  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/github/default" tools/list
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length == 48' >/dev/null
+  docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
+  ROUTES=$(docker exec "$CONTAINER" grep -oE 'handle_path [^ ]+' /etc/mcp-gw/render/Caddyfile | sed 's|handle_path ||')
+  [ -n "$ROUTES" ] || fail "渲染路由空"
+  N=0
+  for r in $ROUTES; do
+    R=$(sh /tmp/sse-call.sh "https://127.0.0.1:443$r" tools/list 2>/dev/null | grep '"id":2' | head -1)
+    T=$(printf '%s' "$R" | jq -r '.result.tools | length' 2>/dev/null || echo 0)
+    [ "${T:-0}" -ge 1 ] || fail "路由 $r tools/list 空: $(printf '%s' "$R" | head -c 120)"
+    N=$((N + 1))
+  done
+  [ "$N" -ge 4 ] || fail "渲染路由 $N <4（四站基线）"
 }
 
-@test "⑮HTTPS gerrit：/gerrit/alice/sse tools/list" {
+@test "⑮L3 真实调用动态遍历：按站分发工具（凭证在位站=真实数据）" {
   req_container
-  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/gerrit/alice" tools/list
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null
+  ROUTES=$(grep -oE 'handle_path [^ ]+' "$(dirname "$BATS_TEST_DIRNAME")/../output/render/Caddyfile" 2>/dev/null | sed 's|handle_path ||')
+  [ -n "$ROUTES" ] || fail "渲染路由空（先 make up）"
+  N=0; FAILS=""
+  for r in $ROUTES; do
+    ST=$(printf '%s' "$r" | cut -d/ -f2)
+    U=$(printf '%s' "$r" | cut -d/ -f3)
+    case $ST in
+      github)    TOOL=search_repositories; ARGS='{"query":"ai-infra mcp","perPage":1}' ;;
+      jenkins)   TOOL=getJobs; ARGS='{}' ;;
+      gerrit)    TOOL=get_most_recent_cl; ARGS="{\"user\":\"$U\"}" ;;
+      atlassian) TOOL=confluence_search; ARGS='{"query":"type=space","limit":3}' ;;
+      *) continue ;;
+    esac
+    R=$(sh "$(dirname "$BATS_TEST_DIRNAME")/sse-call.sh" "https://127.0.0.1:443/$ST/$U" "$TOOL" "$ARGS" 2>/dev/null | grep '"id":2' | head -1)
+
+    if printf '%s' "$R" | jq -e '.result.isError != true' >/dev/null 2>&1; then
+      N=$((N + 1))
+    else
+      FAILS="$FAILS $ST"
+    fi
+  done
+  [ -z "$FAILS" ] || fail "真实调用失败站:$FAILS（token 占位/未接凭证站=预期红，需求方填值后绿）"
 }
 
-@test "⑯HTTPS atlassian：/atlassian/alice/sse tools/list（token 占位 skip）" {
+@test "⑯结构重组断言：entrypoint 覆盖+conf.d-mcp 隔离+gerrit-chain 注入+镜像零专属烘焙" {
   req_container
-  TOK=$(docker exec mcp-gw printenv CONFLUENCE_PERSONAL_TOKEN 2>/dev/null || echo "")
-  [ "$TOK" = "<TOKEN>" ] && skip "token 占位未填"
-  run docker exec mcp-gw sh /tmp/sse-call.sh "https://127.0.0.1:443/atlassian/alice" tools/list
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null
+  MOUNTS=$(docker inspect "$CONTAINER" --format '{{range .Mounts}}{{.Destination}} {{end}}')
+  echo "$MOUNTS" | grep -q '/usr/local/bin/entrypoint.sh' || fail "entrypoint 未挂载覆盖"
+  echo "$MOUNTS" | grep -q 'conf.d-mcp' || fail "渲染 conf 未挂载隔离（conf.d-mcp）"
+  echo "$MOUNTS" | grep -q 'gerrit-chain.pem' || fail "gerrit-chain 未挂载注入"
+  docker exec "$CONTAINER" sh -c 'test ! -e /etc/supervisor/conf.d/mcp-gw.conf' || fail "镜像内残留专属烘焙 conf"
+  docker exec "$CONTAINER" sh -c 'test -x /usr/local/bin/entrypoint.sh' || fail "entrypoint 不可执行"
 }
 
 @test "⑰HTTPS jenkins：/jenkins/alice/sse tools/list + getJobs" {

@@ -14,7 +14,12 @@
 #
 # URL 形态: https://<宿主>:<ports 映射口>/<station>/<user>/sse（caddy 443 TLS 终止 +
 # handle_path 剥前缀 → supergateway 实例 /sse）；/message 同路由透传。
+import json
 import os
+import re
+import socket
+import subprocess
+import sys
 import socket
 import sys
 
@@ -218,7 +223,20 @@ open(os.path.join(out, "host-ports.txt"), "w", encoding="utf-8").write(" ".join(
 print("host ports: %s" % (" ".join(hp) if hp else "零暴露（注释态）"))
 
 # ── 默认说明页 + mcp-config.json（需求方 2026-12-28 拍板：渲染期生成，配置变化自动更新）──
-entry_host = str(cfg.get("entry_host") or socket.gethostname())
+# entry_host = LAN 出网 IP（需求方 2026-12-28 拍板：ip route get 1.1.1.1 src——
+# 需求方直接可用的局域网地址；探测失败回退主机名）
+def _lan_ip():
+    try:
+        out = subprocess.run(["ip", "route", "get", "1.1.1.1"], capture_output=True, text=True, timeout=5).stdout
+        m = re.search(r"src ([0-9.]+)", out)
+        if m:
+            return m.group(1)
+    except Exception:
+        pass
+    return socket.gethostname()
+
+
+entry_host = str(cfg.get("entry_host") or _lan_ip())
 entry_port = hp[0].split(":")[0] if hp else "8888"
 mcp_servers = {}
 rows = []
@@ -227,7 +245,6 @@ for station, user, _, _ in instances:
     url = "https://%s:%s/%s/%s/sse" % (entry_host, entry_port, station, user)
     mcp_servers[name] = {"url": url, "transport": "sse"}
     rows.append("<tr><td>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (station, user, url))
-import json
 mc = {"mcpServers": mcp_servers}
 open(os.path.join(out, "mcp-config.json"), "w", encoding="utf-8").write(json.dumps(mc, ensure_ascii=False, indent=2) + "\n")
 
