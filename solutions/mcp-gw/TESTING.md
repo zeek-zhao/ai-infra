@@ -30,28 +30,28 @@ make up
 
 | 键 | 站 | 必填 | 说明 |
 |---|---|---|---|
-| github_mcp_token | github | 否 | 空=公共只读子集；真实检索数据需有效 token |
-| jenkins_url / jenkins_username / jenkins_api_token | jenkins | 是 | getJobs 等真实调用依赖 |
-| gerrit_url / gerrit_username / gerrit_http_password | gerrit | 否 | url 经 entrypoint 生成官方配置；http_password 即 auth_token |
-| confluence_url / confluence_personal_token | confluence | 是 | token 须有效 PAT（无效则 L3 401） |
-| jira_url / jira_personal_token | jira | 是 | 同上 |
+| GITHUB_PERSONAL_ACCESS_TOKEN | github | 否 | 空=公共只读子集；真实检索数据需有效 token（别名 GITHUB_MCP_TOKEN 同值注入） |
+| JENKINS_URL / JENKINS_USER / JENKINS_API_TOKEN | jenkins | 是 | getJobs 等真实调用依赖（别名 JENKINS_USERNAME 同值注入） |
+| GERRIT_URL / GERRIT_USERNAME / GERRIT_AUTH_TOKEN | gerrit | 否 | URL 经 entrypoint 生成官方配置；AUTH_TOKEN 即 http_basic auth_token（别名 GERRIT_HTTP_PASSWORD 同值注入） |
+| CONFLUENCE_URL / CONFLUENCE_PERSONAL_TOKEN | confluence | 是 | token 须有效 PAT（无效则 L3 401） |
+| JIRA_URL / JIRA_PERSONAL_TOKEN | jira | 是 | 同上 |
 
 ## 3 部署
 
 ```bash
-make up       # 部署（输出精简：结果/入口/测试指引；全过程日志 output/deploy.log）
-make check    # 同 up 且强制 preflight
-make reload   # 凭证/配置改后热生效（容器 env 重读）
+make up       # 部署（直连 docker run；PROBE 就绪探针；凭证经 -e 注入零落盘）
+make check    # 预检（docker/yaml/镜像/ports 形态/network）
+make reload   # 凭证/配置改后热生效（=重新 make up 全链重建）
 make logs     # 容器日志
-make down     # 移除容器（output/ 产出保留）
+make down     # 移除容器
 ```
 
-输出收敛（拍板 5b）：`report.md`（部署报告，表格可读）/ `deploy.log`（全过程日志）/
-`certs/` / `state/` / `config.yaml`(0600) 统一落 **solutions/mcp-gw/output/**（不入库）。
+输出（直连 docker run 形态）：**零部署态文件落盘**——凭证经 -e 直接注入容器 env
+（不落盘，零入库红线更强）；部署结果=PROBE 就绪探针（90s 轮询容器内 8888）+
+终端摘要；容器日志=`make logs`。
 
-**生效保证**：改凭证/配置后 `make reload`（或重新 `make up`）——render-input 与
-answers 全链重合成、容器重启重读 env（deploy -e 重新传导）；排查：`grep 键名
-output/mcp-gw/config.yaml`（值已按需掩码核对存在性即可）。
+**生效保证**：改凭证/配置后 `make reload`（=重新 `make up` 全链重建，容器 env 重读）；
+排查：`docker exec mcp-gw env | grep -c 键名`（在场核验，不显值）。
 
 ## 4 测试
 
@@ -82,16 +82,18 @@ cd solutions/mcp-gw && bats tests/mcp-gw.bats
 ## 5 凭证管理
 
 - 唯一事实源=`/home/jenkins/.zeek/.secrets/mcp-gw.yaml`（仓外，零入库）；方案内
-  mcp-gw.yaml 被 .gitignore 拦截；落盘链路（render-input/answers/config）全 0600
-- 轮换：改 secrets 对应键 → `make reload` → 容器 env 重读即生效（生效保证见 §3）
+  mcp-gw.yaml 被 .gitignore 拦截；直连 docker run 形态凭证经 -e 注入容器 env——
+  **零落盘**（无 answers/中间文件）
+- 轮换：改 secrets 对应键 → `make reload`（=重建容器重读 env）→ 校验
 - 校验：`bats tests/mcp-gw.bats` ⑨（接线在场）+ ⑩-⑬（逐站真实调用）
-- 注意：gerrit 站 `gerrit_http_password` 即官方 http_basic 的 auth_token 字段
+- 注意：gerrit 站 `GERRIT_AUTH_TOKEN` 即官方 http_basic 的 auth_token 字段
+  （make up 同值注入 GERRIT_HTTP_PASSWORD 别名——镜像内 entrypoint 双名兼容）
 
 ## 6 访问入口
 
 - 默认：经 **gateway /mcp 反代**访问（容器内 8888，同网容器名解析；宿主不直连）
 - 局域网直连（可选）：sample `ports` 取消注释 `# ports: ["8888:8888"]` → 1:1 直映射
-  （生效需部署编排扩展——拍板在案；未生效前宿主端口不监听属预期）
+  （直连编排已支持——make up 按 ports 注入 -p，宿主 8888 即监听）
 
 ## 7 附注
 
