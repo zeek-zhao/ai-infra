@@ -76,3 +76,19 @@
   gerrit（AUTH_TOKEN+HTTP_PASSWORD——镜像内 entrypoint 双名兼容，重建部署即用）
 - 直连形态零部署态文件落盘（凭证 -e 注入零入库红线更强）；gateway 遗留键注入胶水/
   output 收敛目录随 deploy_suite_run 移除一并退役
+
+## 2026-12-28 单端口 HTTPS v3（需求方确认：caddy 443 TLS+services 矩阵路径路由）
+
+- 架构 v3：services 矩阵渲染 → supervisord（caddy + supergateway 实例×N 内网端口
+  自动分配，实例失败自动重启）+ caddy 443 TLS 终止（certgen 自签挂载）+ handle_path
+  路径路由（/<station>/<user>/* → 实例，flush_interval -1 SSE 不缓冲）
+- supervisor conf 由 services 矩阵渲染生成（render-stack.sh 配置驱动——静态 conf
+  缺失根除：第一轮 CI 根因=main squash 丢失 conf 文件而 Dockerfile COPY 引用必败，
+  v3 渲染形态根除该类根因）；静态 conf 文件与 COPY 删除
+- sample v3：ports 注释态 ["8888": 443] 预写（宿主 8888=容器 443 TLS 入口，验收手动
+  打开）；services 列表形态（每站多用户多凭证——官方 env 键名直读零翻译，user 字段=
+  接入 URL <user> 段）
+- Makefile certs 目标回归（方案内 deploy/tls-certgen.sh 自签 mcp-gw 域名 CN 825 天）
+- bats：HTTPS 路径路由逐站用例（sse-call.sh v3 URL 形态）+ 多用户多实例并存断言
+- USAGE/TESTING 同步 v3 形态（https://<IP>:8888/<station>/<user>/sse+certgen 自签
+  信任说明）

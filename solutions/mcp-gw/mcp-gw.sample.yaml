@@ -1,67 +1,76 @@
 # =====================================================================
-# mcp-gw.sample.yaml —— mcp-gw 正式配置样例（官方 env 键名扁平形态；需求方 2026-12-28 确认）
+# mcp-gw.sample.yaml —— mcp-gw 单端口 HTTPS v3 配置样例（需求方 2026-12-28 确认）
 # =====================================================================
+# 架构：caddy 443 TLS 终止 + services 矩阵路径路由（/<station>/<user>/sse）+
+#       supergateway 实例×N（内网端口自动分配，supervisord 编排自动重启）
 # 用法：
 #   1) make config（= cp mcp-gw.sample.yaml mcp-gw.yaml）
-#   2) 填写各项（语义/来源站/必填性见逐项注释）
-#   3) make up（读 mcp-gw.yaml 唯一源直连部署；改凭证后 make reload 热生效）
-# 备份：正式 mcp-gw.yaml 不入公开仓（.gitignore）——推送到私有备份仓；
-#       恢复=从备份仓拉回原位（solutions/mcp-gw/mcp-gw.yaml）。
+#   2) 填写 services 矩阵（每站多用户多凭证——列表形态，每条=一个独立实例+接入 URL）
+#   3) make up（渲染 supervisord+Caddyfile → 直连部署 caddy 443 TLS）
+# 接入：https://<宿主IP>:<宿主口>/<station>/<user>/sse（自签 curl -k；详见 USAGE §②）
+# =====================================================================
 # 说明：
-#   a) 值行禁加行内注释（解析器不剥离 # 后内容）——注释一律写在键的上一行。
-#   b) 键名=各站官方 env 键名扁平形态（直读零翻译）；服务端实际消费的别名/派生
-#      env（GITHUB_MCP_TOKEN/JENKINS_USERNAME/GERRIT_HTTP_PASSWORD）由 make up
-#      同值双键注入——见逐项注释。
+#   a) 值行禁加行内注释——注释一律写在键的上一行。
+#   b) 443 TLS 为镜像内置（caddy+certgen 证书自动挂载）——无需任何配置项；
+#      宿主入口由 ports 映射（默认注释态=零暴露，验收手动打开）。
+#   c) services 每站列表形态：每条=一个用户（user 字段=接入 URL 的 <user> 段 +
+#      该站凭证属主）；多条目=多用户多实例并存。
 # =====================================================================
 
 # ── 基础 ──
 # mcp-gw 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
-# 默认：ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable（需求方拍板 ORG 实值化）
 image: ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable
-# 容器内端口（supergateway sse 监听；经 gateway /mcp 反代或同网容器名访问）
-# 默认：8888；可取值：1024-65535
-container_port: 8888
-# 对外端口映射（1:1 直映射；默认注释态=零暴露——经 gateway /mcp 反代访问）
-# 需求方拍板：一律 1:1 端口对端口（内外端口一致——局域网直接用），禁回环前缀；
-# 取消下行注释即生效
-# 四站 sse 端点（需求方 2026-12-28 拍板）：8888 github / 8890 gerrit / 8891 atlassian /
-# 8892 jenkins——逐站接入 URL 与凭证键见 USAGE §②
-# ports: ["8888:8888", "8890:8890", "8891:8891", "8892:8892"]
+# 宿主入口端口映射（1:1 规则特例：宿主 8888 → 容器 443 TLS——单端口 HTTPS 入口）
+# 默认注释态=零暴露（验收手动打开：取消注释 → make up → https://<宿主IP>:8888/...）
+# 可取值：["8888": 443]（推荐形态）| 列表多映射
+# ports: ["8888": 443]
 # 容器内进程运行身份（entrypoint 继承式归一——与宿主挂载权限一致）
 # 默认：auto（=宿主 id -u/id -g）；可取值：auto | 数值
 puid: auto
 pgid: auto
-# 容器网络（与 gateway 同网=容器名解析互通）
+# 容器网络（与 gateway 同网=容器名解析互通；不经 gateway 亦可独立服务）
 # 默认：ai-infra-net；可取值：已存在或可自动创建的 docker 网络
 network: ai-infra-net
 
-# ── github 站 ──
-# Personal Access Token（官方消费键=v2.4.2 GITHUB_PERSONAL_ACCESS_TOKEN 实测；
-# make up 同值注入 GITHUB_MCP_TOKEN 别名——升级兼容）
-# 必填性：可选；来源：GitHub → Developer settings → Personal access tokens（repo 读权限）
-# 降级行为：空=公共只读子集（工具照常列出；真实检索数据需有效 token）
-GITHUB_PERSONAL_ACCESS_TOKEN: ""
+# ── services 矩阵（每站列表形态：每条=一个用户实例+独立 sse 端点）──
+# 接入 URL：https://<宿主IP>:<宿主口>/<station>/<user>/sse
+# 键名=各站官方 env 键名（直读零翻译注入实例）；逐项注释：语义/来源站/必填性
 
-# ── jenkins 站 ──
-# 必填性：三键齐=站启用（getJobs 等真实调用依赖）；来源：Jenkins → 个人 Security → API Token
-# 降级行为：缺任一键=进程启动校验失败即退出（握手 ⑦ 失败定位）
-JENKINS_URL: https://jenkins.example.com
-JENKINS_USER: <USERNAME>
-JENKINS_API_TOKEN: <TOKEN>
+# github 站（单实例聚合；token 可选——空=公共只读子集，真实检索数据需有效 token）
+# 来源：GitHub → Developer settings → Personal access tokens（repo 读权限）
+services:
+  github:
+    - user: default
+      GITHUB_PERSONAL_ACCESS_TOKEN: ""
 
-# ── gerrit 站 ──
-# URL 经 entrypoint 生成官方配置文件（GERRIT_CONFIG_PATH→/home/mcp/gerrit-config.json）；
-# AUTH_TOKEN 即官方 http_basic 的 auth_token 字段（make up 同值注入
-# GERRIT_HTTP_PASSWORD 别名）；来源：Gerrit → Settings → HTTP Credentials
-# 必填性：URL+AUTH_TOKEN+USERNAME 三键齐=真实调用（get_most_recent_cl）
-GERRIT_URL: https://gerrit.example.com
-GERRIT_AUTH_TOKEN: <TOKEN>
-GERRIT_USERNAME: <USERNAME>
+  # jenkins 站（多用户示例——每条=一个用户实例，URL /jenkins/<user>/sse）
+  # 必填性：三键齐=站实例启用；缺任一键=该实例不渲染
+  # 降级行为：凭证无效=该实例工具调用 401（握手仍通）
+  jenkins:
+    - user: alice
+      JENKINS_URL: https://jenkins.example.com
+      JENKINS_USER: alice
+      JENKINS_API_TOKEN: <TOKEN>
+    # 多用户并存示例（取消注释即第二实例——URL /jenkins/bob/sse）
+    # - user: bob
+    #   JENKINS_URL: https://jenkins.example.com
+    #   JENKINS_USER: bob
+    #   JENKINS_API_TOKEN: <TOKEN_BOB>
 
-# ── atlassian 站（Confluence/Jira）──
-# 官方键实证（0.25.1 wheel 源码在册）；来源：Atlassian Account → Security → API token
-# 必填性：各站 URL+TOKEN 齐=真实调用（confluence_search/jira_search）
-CONFLUENCE_URL: https://confluence.example.com
-CONFLUENCE_PERSONAL_TOKEN: <TOKEN>
-JIRA_URL: https://jira.example.com
-JIRA_PERSONAL_TOKEN: <TOKEN>
+  # gerrit 站（AUTH_TOKEN=官方 http_basic auth_token 字段；USER=属主与 URL 段）
+  # 必填性：url+auth_token+user 三键齐；降级行为：凭证无效=工具调用 401
+  gerrit:
+    - user: alice
+      GERRIT_URL: https://gerrit.example.com
+      GERRIT_AUTH_TOKEN: <TOKEN>
+      GERRIT_USERNAME: alice
+
+  # atlassian 站（Confluence/Jira 同实例双站能力——URL /atlassian/<user>/sse）
+  # 必填性：confluence/jira 各自 url+token 齐=对应站能力启用（可只配其一）
+  # 降级行为：token 无效=对应站工具调用 401
+  atlassian:
+    - user: alice
+      CONFLUENCE_URL: https://confluence.example.com
+      CONFLUENCE_PERSONAL_TOKEN: <TOKEN>
+      JIRA_URL: https://jira.example.com
+      JIRA_PERSONAL_TOKEN: <TOKEN>

@@ -82,7 +82,9 @@ RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
 # 四站 sse 编排 conf（supervisor 四程序：8888 github/8890 gerrit/8891 atlassian/8892
 # jenkins——每站一个 sse 端点；选型与运行模型见 conf 头注与 USAGE §①）
-COPY docker/mcp-gw/mcp-gw-supervisor.conf /etc/supervisor/conf.d/mcp-gw.conf
+# v3 渲染编排挂载点预建（部署侧 render-stack.sh 产物经 Makefile 挂载只读——配置驱动，
+# 静态 conf 缺失根除：需求方拍板——supervisor conf 由 services 矩阵渲染生成）
+RUN mkdir -p /etc/mcp-gw/render /etc/mcp-gw/tls /home/mcp /data
 
 # 冒烟自检（supergateway 版本 + 四站配置在位 + node/npm 在位 + tini/caddy/github-mcp 在位）
 RUN node --version && npm --version \

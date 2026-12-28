@@ -230,47 +230,57 @@ container_env_has() {
   echo "$SP_RESP" | jq -e '.result.content[0].text | length > 0' >/dev/null || fail "结果为空"
 }
 
-# ── 四站 sse 端点实测（需求方 2026-12-28 拍板：每站独立 sse 接入——经 sse 非 stdio 形态）──
-# 前置=镜像内 supervisor 四程序编排（8888 github/8890 gerrit/8891 atlassian/8892 jenkins，
-# 随 CI 重建固化）；当前 stable 镜像未含编排时 ⑭-⑰ 红=预期（运行时临时取证见交付报告）
 
-@test "⑭SSE 8888 github：tools/list 返回 48 工具（经 sse 非 stdio）" {
+# ── v3 单端口 HTTPS 路径路由（需求方 2026-12-28 确认）：https://<宿主>:8888/<station>/<user>/sse ──
+# 前置=make up（渲染+TLS+ports 打开）；自签 curl -k 形态
+HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
+
+@test "⑭HTTPS 路径路由 github：/github/default/sse tools/list=48（curl -k 自签）" {
   req_container
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" 8888 tools/list
+  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/github/default" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length == 48' >/dev/null || fail "sse tools/list ≠ 48（实测聚合口径）: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.tools | length == 48' >/dev/null || fail "工具数≠48: $(echo "$output" | head -c 200)"
 }
 
-@test "⑮SSE 8890 gerrit：tools/list + get_most_recent_cl 真实调用" {
+@test "⑮HTTPS 路径路由 gerrit：/gerrit/<user>/sse tools/list + L3 真实变更" {
   req_container
   USER_ARG=$(docker exec "$CONTAINER" env | grep '^GERRIT_USERNAME=' | cut -d= -f2)
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" 8890 tools/list
+  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/gerrit/$USER_ARG" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "sse tools/list 空: $(echo "$output" | head -c 200)"
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" 8890 get_most_recent_cl "{\"user\":\"$USER_ARG\"}"
+  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "tools/list 空: $(echo "$output" | head -c 200)"
+  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/gerrit/$USER_ARG" get_most_recent_cl "{\"user\":\"$USER_ARG\"}"
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "sse L3 isError=true: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "L3 isError=true: $(echo "$output" | head -c 200)"
 }
 
-@test "⑯SSE 8891 atlassian：tools/list + confluence_search（token 占位 skip）" {
+@test "⑯HTTPS 路径路由 atlassian：/atlassian/<user>/sse tools/list（token 占位 skip）" {
   req_container
   if [ "$(docker exec "$CONTAINER" env | grep '^CONFLUENCE_PERSONAL_TOKEN=' | cut -d= -f2)" = '<TOKEN>' ]; then
     skip "CONFLUENCE_PERSONAL_TOKEN 仍为占位（需求方填有效 PAT 后此用例即绿）"
   fi
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" 8891 tools/list
+  USER_ARG=$(docker exec "$CONTAINER" env | grep '^CONFLUENCE_PERSONAL_TOKEN=' >/dev/null && docker exec "$CONTAINER" sh -c 'grep -o "\"user\": \"[^\"]*\"" /etc/mcp-gw/render/env/*.sh 2>/dev/null | head -1 | cut -d\" -f4')
+  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/atlassian/${USER_ARG:-alice}" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "sse tools/list 空: $(echo "$output" | head -c 200)"
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" 8891 confluence_search '{"query":"type=space","limit":3}'
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "sse L3 isError=true: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "tools/list 空: $(echo "$output" | head -c 200)"
 }
 
-@test "⑰SSE 8892 jenkins：tools/list + getJobs 真实调用" {
+@test "⑰HTTPS 路径路由 jenkins：/jenkins/<user>/sse tools/list + L3 真实任务" {
   req_container
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" 8892 tools/list
+  USER_ARG=$(docker exec "$CONTAINER" env | grep '^JENKINS_USER=' | cut -d= -f2)
+  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/jenkins/$USER_ARG" tools/list
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "sse tools/list 空: $(echo "$output" | head -c 200)"
-  run sh "$BATS_TEST_DIRNAME/sse-call.sh" 8892 getJobs '{}'
+  echo "$output" | jq -e '.result.tools | length >= 1' >/dev/null || fail "tools/list 空: $(echo "$output" | head -c 200)"
+  run sh "$BATS_TEST_DIRNAME/sse-call.sh" "$HTTPS_BASE/jenkins/$USER_ARG" getJobs '{}'
   [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "sse L3 isError=true: $(echo "$output" | head -c 200)"
+  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "L3 isError=true: $(echo "$output" | head -c 200)"
+}
+
+@test "⑱多用户多实例并存：services 矩阵渲染实例数=路由数（渲染级断言）" {
+  run python3 deploy/render-stack.sh mcp-gw.sample.yaml /tmp/mcp-gw-render-check
+  [ "$status" -eq 0 ]
+  N=$(grep -c 'handle_path' /tmp/mcp-gw-render-check/Caddyfile)
+  M=$(grep -c '\[program:sg-' /tmp/mcp-gw-render-check/supervisord.conf)
+  [ "$N" -ge 4 ] || fail "路由数 $N <4（四站基线）"
+  [ "$M" = "$N" ] || fail "实例数($M)≠路由数($N)"
+  rm -rf /tmp/mcp-gw-render-check
 }

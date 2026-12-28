@@ -61,32 +61,16 @@ cd solutions/mcp-gw && bats tests/mcp-gw.bats
 # 新版 bats（可选）：BATS_BIN=$HOME/.local/bin/bats bats --tap tests/mcp-gw.bats
 ```
 
-**逐站可复制冒烟命令**（sse-call.sh 两阶段调用器——四站 sse 端点 8888 github/8890 gerrit/8891 atlassian/8892 jenkins）：
+**逐站可复制冒烟命令**（sse-call.sh 两阶段调用器——v3 单端口 HTTPS 路径路由，
+每用户一个接入 URL；curl -k=自签信任形态）：
 
 ```bash
 cd solutions/mcp-gw/tests
-CONTAINER=mcp-gw sh sse-call.sh 8888 tools/list                                # github 工具清单（48）
-CONTAINER=mcp-gw sh sse-call.sh 8888 search_repositories '{"query":"ai-infra mcp","perPage":1}'   # github 真实检索
-CONTAINER=mcp-gw sh sse-call.sh 8892 tools/list                                # jenkins 工具清单（12）
-CONTAINER=mcp-gw sh sse-call.sh 8892 getJobs '{}'                              # jenkins 真实任务
-CONTAINER=mcp-gw sh sse-call.sh 8890 get_most_recent_cl '{"user":"你的gerrit用户名"}'   # gerrit 真实变更
-CONTAINER=mcp-gw sh sse-call.sh 8891 confluence_search '{"query":"type=space","limit":3}'   # confluence 真实空间（token 须有效）
-```
-
-**stdio 形态（互补；无需端口暴露立即可用）**：
-
-```bash
-# github（真实公开仓检索）
-( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_repositories","arguments":{"query":"ai-infra mcp","perPage":1}}}'; sleep 8 ) | docker exec -i mcp-gw github-mcp-server stdio 2>/dev/null | tail -1
-
-# jenkins（真实任务列表；凭证经容器 env）
-( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"getJobs","arguments":{}}}'; sleep 8 ) | docker exec -i mcp-gw jenkins-mcp 2>/dev/null | tail -1
-
-# gerrit（真实变更查询；配置文件=entrypoint 由 services.gerrit_url 生成）
-( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_most_recent_cl","arguments":{"user":"你的gerrit用户名"}}}'; sleep 10 ) | docker exec -i -e GERRIT_CONFIG_PATH=/home/mcp/gerrit-config.json mcp-gw /opt/gerrit-mcp/bin/gerrit-mcp-server stdio 2>/dev/null | tail -1
-
-# atlassian（真实空间检索；token 须有效——401=token 失效）
-( printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}' '{"jsonrpc":"2.0","method":"notifications/initialized"}' '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"confluence_search","arguments":{"query":"type=space","limit":3}}}'; sleep 12 ) | docker exec -i mcp-gw /opt/atlassian-mcp/bin/mcp-atlassian 2>/dev/null | tail -1
+sh sse-call.sh https://127.0.0.1:8888/github/default tools/list                                # github 工具清单（48）
+sh sse-call.sh https://127.0.0.1:8888/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'   # github 真实检索
+sh sse-call.sh https://127.0.0.1:8888/jenkins/alice getJobs '{}'                               # jenkins 真实任务（<user>=部署配置用户）
+sh sse-call.sh https://127.0.0.1:8888/gerrit/alice get_most_recent_cl '{"user":"alice"}'       # gerrit 真实变更
+sh sse-call.sh https://127.0.0.1:8888/atlassian/alice confluence_search '{"query":"type=space","limit":3}'   # confluence 真实空间（token 须有效）
 ```
 
 **BDD 场景（可选）**：`BATS_BIN=$HOME/.local/bin/bats ./features/run.sh mcp`
