@@ -69,6 +69,7 @@ TS_API_KEY_REF  ?= $(call yml,api_key_ref)
 TS_NAME_REF     ?= $(call yml,name_ref)
 EASYTIER_TOML   ?= $(call yml,config)
 CF_KEY_REF      ?= $(call yml,token_ref)
+CF_EMAIL_REF    ?= $(call yml,email_ref)
 CF_HOSTNAME     ?= $(call yml,hostname)
 
 .DELETE_ON_ERROR:
@@ -131,9 +132,9 @@ $(DEPLOY_CFG): $(CONFIG_YAML) $(VARS_SCRIPT)
 		'$(HTTPS_PUBLISH)' '$(HTTPS_HOST_PORT)' '$(VPN_PUBLISH)' '$(VPN_HOST_PORT)' \
 		'$(GATEWAY_MDNS)' >> $@
 
-	@printf 'TS_AUTHKEY_REF=%s\nTS_API_KEY_REF=%s\nTS_NAME_REF=%s\nEASYTIER_TOML=%s\nCF_KEY_REF=%s\nCF_HOSTNAME=%s\nLAN_ADDR=%s\n' \
+	@printf 'TS_AUTHKEY_REF=%s\nTS_API_KEY_REF=%s\nTS_NAME_REF=%s\nEASYTIER_TOML=%s\nCF_KEY_REF=%s\nCF_HOSTNAME=%s\nCF_EMAIL_REF=%s\nLAN_ADDR=%s\n' \
 		'$(TS_AUTHKEY_REF)' '$(TS_API_KEY_REF)' '$(TS_NAME_REF)' '$(EASYTIER_TOML)' \
-		'$(CF_KEY_REF)' '$(CF_HOSTNAME)' '$(shell hostname -I | awk '"'"'{print $$1}'"'"')' >> $@
+		'$(CF_KEY_REF)' '$(CF_HOSTNAME)' '$(CF_EMAIL_REF)' '$(shell hostname -I | awk '"'"'{print $$1}'"'"')' >> $@
 
 check: certs perm-check $(DEPLOY_CFG)
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \

@@ -32,23 +32,25 @@ https_host_port: 8000
 # selfcheck-reporter 周期质检 → 报告写 output/reports/selfcheck/，caddy
 # /selfcheck/* 直出报告目录——无监听端口（9998 监听形态移除）
 
-# ── 多门组件对象（四门：局域网/Tailscale/EasyTier/cloudflared）──
+# ── 多门组件对象（四门：局域网/Tailscale/EasyTier/cloudflared——默认全启用）──
 # 局域网门=上方 https_host_port（默认门，常开）；三门组件凭据一律 token_get:<名>
 # 引用（.secrets/gateway 单源；部署编排宿主解引用，零入库零回显）。
-# 门地址清单：make up 终端输出 + /vpn/ 管理页四门节（周期刷新）。
+# 门地址清单：make up 终端输出 + /vpn/ 管理页四门节（周期刷新；未启用组件=标注行）。
+# VPN 管理页/Home 三标签：四门通用相对链接（默认可达）。
 components:
   # Tailscale 三键引用（按名流程：下线→查→删→建→IPv4——TS_NAME 设备名）
-  # authkey_ref: token_get:TS_AUTHKEY
-  # api_key_ref: token_get:TS_API_KEY
-  # name_ref: token_get:TS_NAME
+  authkey_ref: token_get:TS_AUTHKEY
+  api_key_ref: token_get:TS_API_KEY
+  name_ref: token_get:TS_NAME
   # EasyTier 配置路径引用（宿主 toml 挂载 /etc/easytier/config.toml；静态 IP
   # 核验：dhcp=false+IP 在位=直接用；未配=报告+问需求方目标 IP 代配）
-  # config: /home/<user>/.zeek/.secrets/easytier/<instance>.toml
-  # cloudflared tunnel token 引用 + 公网域名（需求方 CF 域名 zone 下指定；
-  # API 程序化：tunnel 创建/获取 token/DNS CNAME——出站连接零入站端口；
-  # CF_KEY 形态须为 CF API Token（Account Tunnel Edit + Zone DNS Edit））
-  # token_ref: token_get:CF_KEY
-  # hostname: vpn.<需求方域名>
+  config: /home/jenkins/.zeek/.secrets/easytier/d70beaae-0ee1-45c7-a2c6-7f4e3a587b97.toml
+  # cloudflared：Global API Key 双头认证（X-Auth-Email+X-Auth-Key）+ 公网域名
+  # （hostname 空=自动 vpn.<主 zone>；API 程序化：tunnel 创建/获取 token/DNS
+  # CNAME——出站连接零入站端口）
+  token_ref: token_get:CF_KEY
+  email_ref: token_get:CF_EMAIL
+  # hostname: vpn.<需求方域名>  # 空=自动 vpn.<主 zone>
 
 # ── DNS/mDNS（.local 域名解析）──
 # mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；

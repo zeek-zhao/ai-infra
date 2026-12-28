@@ -120,17 +120,19 @@ def render_homepage(services):
         "        href: /selfcheck/",
         "        description: 统一质检中心（周期质检报告直出）",
     ]
+    # v4.1：VPN 管理卡恒呈现（需求方拍板——VPN 入口默认可见；组件状态如实
+    # 展示，二维码按启用态生成——门控只管 QR 生成不管入口呈现）
     vpn_mode = os.environ.get("GATEWAY_VPN", "none").strip()
-    vpn_on = (vpn_mode not in ("", "none")
-              or any(os.environ.get(k, "").strip().lower() == "true"
-                     for k in ("GATEWAY_TAILSCALE", "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED")))
-    if vpn_on:
-        lines += [
-            "    - VPN 管理:",
-            "        icon: mdi-shield-vpn",
-            "        href: /vpn/",
-            "        description: VPN 状态/认证与连接二维码（组网件启用）",
-        ]
+    comps_on = [k for k in ("GATEWAY_TAILSCALE", "GATEWAY_EASYTIER", "GATEWAY_CLOUDFLARED")
+                if os.environ.get(k, "").strip().lower() == "true"]
+    vpn_state = "未启用" if (vpn_mode in ("", "none") and not comps_on) else \
+        " / ".join([c.replace("GATEWAY_", "") for c in comps_on] + ([f"vpn:{vpn_mode}"] if vpn_mode not in ("", "none") else []))
+    lines += [
+        "    - VPN 管理:",
+        "        icon: mdi-shield-vpn",
+        "        href: /vpn/",
+        f"        description: VPN 状态/认证与连接二维码（{vpn_state or '未启用'}）",
+    ]
     if services:
         lines.append("- 动态发现服务:")
         for svc in services:

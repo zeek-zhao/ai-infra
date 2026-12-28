@@ -105,32 +105,55 @@ def qr_svg(data, path):
 
 
 def four_gates():
-    """四门地址清单：局域网（默认门）/Tailscale/EasyTier/cloudflared。"""
+    """四门地址清单（v4.1 恒显四行：未启用组件=标注行；启用=可达地址）。"""
     lan_ip = os.environ.get("LAN_ADDR", "127.0.0.1")
     lan_port = os.environ.get("LAN_PORT", "8000")
     gates = {"局域网（默认门）": f"http://{lan_ip}:{lan_port}/"}
-    try:
-        with open(os.path.join(REPORT_DIR, "tailscale.json"), encoding="utf-8") as fh:
-            t = json.load(fh)
-        if t.get("ok") and t.get("ip4"):
-            gates["Tailscale"] = f"http://{t['ip4']}:443/"
-    except Exception:
-        pass
+    def _ts():
+        try:
+            with open(os.path.join(REPORT_DIR, "tailscale.json"), encoding="utf-8") as fh:
+                t = json.load(fh)
+            if t.get("ok") and t.get("ip4"):
+                return f"http://{t['ip4']}:443/"
+        except Exception:
+            pass
+        return ""
+    def _et():
+        try:
+            with open(os.path.join(REPORT_DIR, "easytier.json"), encoding="utf-8") as fh:
+                e = json.load(fh)
+            if e.get("ok") and e.get("ip4"):
+                return f"http://{e['ip4']}:443/"
+        except Exception:
+            pass
+        return ""
+    def _cf():
+        cfh = os.environ.get("CF_HOSTNAME", "").strip()
+        try:
+            with open(os.path.join(REPORT_DIR, "cloudflared.json"), encoding="utf-8") as fh:
+                c = json.load(fh)
+            if c.get("ok") and c.get("public"):
+                return c["public"] + "/"
+        except Exception:
+            pass
+        return (f"https://{cfh}/" if cfh else "")
+    ts_enabled = os.environ.get("GATEWAY_TAILSCALE", "").strip().lower() == "true"
+    et_enabled = os.environ.get("GATEWAY_EASYTIER", "").strip().lower() == "true"
+    cf_enabled = bool(os.environ.get("CF_EMAIL", "").strip()) and \
+        bool((os.environ.get("CF_API_TOKEN", "") or os.environ.get("CF_KEY", "")).strip())
+    gates["Tailscale"] = _ts() or ("未启用——gateway.yaml components.tailscale 启用" if not ts_enabled else "注册中…")
+    et_state = ""
     try:
         with open(os.path.join(REPORT_DIR, "easytier.json"), encoding="utf-8") as fh:
-            e = json.load(fh)
-        if e.get("ok") and e.get("ip4"):
-            gates["EasyTier"] = f"http://{e['ip4']}:443/"
+            et_state = json.load(fh).get("mode", "")
     except Exception:
         pass
+    gates["EasyTier"] = _et() or ("未启用——gateway.yaml components.easytier 启用" if not et_enabled
+                                  else ("运行中·等待 EasyTier 网络（toml 对端）" if "dhcp-auto" in et_state
+                                        else "等待静态 IP 核验（dhcp=true 自动分配亦可）"))
     cfh = os.environ.get("CF_HOSTNAME", "").strip()
-    try:
-        with open(os.path.join(REPORT_DIR, "cloudflared.json"), encoding="utf-8") as fh:
-            c = json.load(fh)
-        if c.get("ok") and c.get("public"):
-            gates["cloudflared"] = c["public"] + "/"
-    except Exception:
-        pass
+    gates["cloudflared"] = _cf() or (f"配置中…（{cfh}）" if cf_enabled and cfh else
+                                     ("未指定域名" if cf_enabled else "未启用——gateway.yaml components.cloudflared 启用"))
     return gates
 
 
@@ -155,7 +178,17 @@ def render_index(rows, qrs, gates):
 <style>body{{font-family:system-ui;margin:2rem}}table{{border-collapse:collapse;margin-bottom:1.5rem}}
 td,th{{border:1px solid #ccc;padding:.5rem;text-align:left}}th{{background:#f5f5f5}}
 .qr{{display:inline-block;margin:1rem;vertical-align:top}}.d{{max-width:200px;font-size:.8rem;color:#555}}</style></head><body>
-<h1>gateway VPN / 多门管理</h1><p>生成时间: {ts}（周期刷新；本页只读——开关经 gateway.yaml components.* 修改后 make up 重部署）</p>
+<h1>gateway VPN / 多门管理 <span id="gate-badge" style="background:#1e88e5;color:#fff;border-radius:6px;padding:2px 10px;font-size:.75em;vertical-align:middle">局域网</span></h1><p>生成时间: {ts}（周期刷新；本页只读——开关经 gateway.yaml components.* 修改后 make up 重部署）</p>
+<script>
+(function () {{
+  var qs = new URLSearchParams(location.search).get("gate");
+  var known = ["LAN", "Tailscale", "EasyTier", "cloudflared"];
+  var gate = known.indexOf(qs) >= 0 ? qs : (localStorage.getItem("gw-gate") || "LAN");
+  if (qs && known.indexOf(qs) >= 0) localStorage.setItem("gw-gate", qs);
+  var names = {{LAN: "局域网", Tailscale: "Tailscale", EasyTier: "EasyTier", cloudflared: "cloudflared"}};
+  document.getElementById("gate-badge").textContent = "门: " + (names[gate] || gate);
+}})();
+</script>
 <h2>四门地址清单</h2><table>{''.join(f'<tr><td>{html.escape(k)}</td><td><a href="{html.escape(v)}">{html.escape(v)}</a></td></tr>' for k, v in gates.items())}</table>
 <p>三标签（本页相对链接，四门通用）：<a href="/">Home 门户</a> · <a href="/selfcheck/">质检中心</a> · <a href="/vpn/">VPN 管理</a></p>
 <h2>组件开关/状态</h2>
