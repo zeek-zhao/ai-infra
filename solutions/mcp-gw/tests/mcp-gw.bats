@@ -155,14 +155,14 @@ fi
   req_container
   run docker exec "$CONTAINER" env
   [ "$status" -eq 0 ]
-  for k in JENKINS_URL JENKINS_USERNAME JENKINS_API_TOKEN \
-           GERRIT_URL GERRIT_USERNAME GERRIT_HTTP_PASSWORD \
+  for k in JENKINS_URL JENKINS_USER JENKINS_API_TOKEN \
+           GERRIT_URL GERRIT_USERNAME GERRIT_AUTH_TOKEN \
            CONFLUENCE_URL CONFLUENCE_PERSONAL_TOKEN \
            JIRA_URL JIRA_PERSONAL_TOKEN; do
-    echo "$output" | grep -qE "^${k}=" || fail "容器 env 缺 $k（services 节→deploy -e 接线断）"
+    echo "$output" | grep -qE "^${k}=" || fail "容器 env 缺 $k（services 键→deploy -e 接线断）"
   done
-  if echo "$output" | grep -q '^GITHUB_MCP_TOKEN='; then
-    echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN=' || fail "github 双键注入断链（MCP_TOKEN 有而官方键无）"
+  if echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN='; then
+    echo "$output" | grep -q '^GITHUB_MCP_TOKEN=' || fail "github 双键注入断链（官方键有而别名无）"
   fi
 }
 

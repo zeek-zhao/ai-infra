@@ -55,14 +55,19 @@ echo "[entrypoint] normalized: $(id "$RUN_USER" 2>/dev/null | head -c 60)"
 # 并导出官方键 GERRIT_CONFIG_PATH/GERRIT_BASE_URL；GERRIT_USERNAME/GERRIT_HTTP_PASSWORD
 # 该版本无消费字段，env 预留传导（版本升级即用））
 if [ -n "${GERRIT_URL:-}" ]; then
-  # 1.0.8 http_basic 消费字段实证：username + auth_token（探针 401 前置校验原文）
-  printf '{"default_gerrit_base_url":"%s","gerrit_hosts":[{"external_url":"%s","authentication":{"type":"http_basic","username":"%s","auth_token":"%s"}}]}' \
-    "$GERRIT_URL" "$GERRIT_URL" "$GERRIT_USERNAME" "$GERRIT_HTTP_PASSWORD" > "/home/$RUN_USER/gerrit-config.json"
+  # 1.0.8 http_basic 消费字段实证：username + auth_token（探针 401 前置校验原文）；
+  # 值来源双键兼容：GERRIT_AUTH_TOKEN（官方键名扁平形态，2026-12-28 拍板）为主，
+  # GERRIT_HTTP_PASSWORD 为旧名兜底
+  GERRIT_TOKEN_VAL="${GERRIT_AUTH_TOKEN:-${GERRIT_HTTP_PASSWORD:-}}"
+  if [ -n "$GERRIT_TOKEN_VAL" ]; then
+    printf '{"default_gerrit_base_url":"%s","gerrit_hosts":[{"external_url":"%s","authentication":{"type":"http_basic","username":"%s","auth_token":"%s"}}]}' \
+      "$GERRIT_URL" "$GERRIT_URL" "$GERRIT_USERNAME" "$GERRIT_TOKEN_VAL" > "/home/$RUN_USER/gerrit-config.json"
   chmod 0600 "/home/$RUN_USER/gerrit-config.json" 2>/dev/null || true
   chown "$PUID:$PGID" "/home/$RUN_USER/gerrit-config.json" 2>/dev/null || true
   export GERRIT_CONFIG_PATH="/home/$RUN_USER/gerrit-config.json"
   export GERRIT_BASE_URL="$GERRIT_URL"
   echo "[entrypoint] gerrit config generated: $GERRIT_CONFIG_PATH"
+  fi
 fi
 
 # 全部进程以宿主用户运行（无 CMD 形态防御=缺省 supergateway sse，与 Dockerfile CMD 同源）

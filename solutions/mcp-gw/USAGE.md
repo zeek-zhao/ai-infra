@@ -38,7 +38,7 @@ mcp-gw = MCP 聚合网关：一个容器聚合四站 MCP server，对客户端�
 | 形态 | 路径 | 状态 |
 |---|---|---|
 | ① gateway 反代（默认） | gateway 按 label 动态发现本容器，反代 `/mcp/*` → 容器 8888（同网容器名解析） | 部署即生效（label 已内置） |
-| ② ports 直连（可选） | sample 取消注释 `# ports: ["8888:8888"]` → 1:1 直映射（内外端口一致，局域网直接用） | **生效需部署编排扩展（拍板在案）**——未生效前宿主不监听属预期 |
+| ② ports 直连（可选） | sample 取消注释 `# ports: ["8888:8888"]` → 1:1 直映射（内外端口一致，局域网直接用——直连编排已支持，实测宿主 8888 SSE 可达） | 取消注释 + make up 即生效；默认注释态=零暴露 |
 
 ## ② URL 接入（任意 MCP 客户端通用形态）
 
@@ -46,7 +46,7 @@ mcp-gw = MCP 聚合网关：一个容器聚合四站 MCP server，对客户端�
 
 | 分支 | URL | 适用场景 | 实测状态 |
 |---|---|---|---|
-| a) ports 映射直连 | `http://<宿主IP>:8888/sse` | 局域网临时直连调试（1:1，内外端口一致） | **ports 生效需部署编排扩展（拍板在案）**——未生效前宿主 8888 不监听；**当前即可用替代=同网容器名 `http://mcp-gw:8888/sse`**（同网客户端/宿主经 docker exec 实测通） |
+| a) ports 映射直连 | `http://<宿主IP>:8888/sse` | 局域网临时直连调试（1:1，内外端口一致） | **直连编排已支持**——sample 取消注释 `ports` 行 → make up 即监听宿主 8888（实测 SSE 事件流可达）；同网容器名 `http://mcp-gw:8888/sse` 亦可 |
 | b) gateway 反代 | `https://<宿主IP>:8000/mcp/sse` | 零暴露默认形态（统一入口；TLS 由 gateway 终止） | gateway 8000 实测=**HTTPS**（需求方原文 http 按实测修正）；`/mcp/sse` 当前实测返回 HTML=**gateway route-sync 尚未渲染 mcp 路由段**——渲染就绪后形态即此（SSE 流形态已容器内实测，见 2.3） |
 
 > 聚合范围（重要实测口径）：URL/sse 暴露的工具=**github 站 48 个**（supergateway 以
@@ -263,18 +263,17 @@ container_port: 8888
 puid: auto
 pgid: auto
 network: ai-infra-net
-services:
-  github_mcp_token: ""
-  jenkins_url: https://jenkins.example.com
-  jenkins_username: <USERNAME>
-  jenkins_api_token: <TOKEN>
-  gerrit_url: https://gerrit.example.com
-  gerrit_username: <USERNAME>
-  gerrit_http_password: <TOKEN>
-  confluence_url: https://confluence.example.com
-  confluence_personal_token: <TOKEN>
-  jira_url: https://jira.example.com
-  jira_personal_token: <TOKEN>
+GITHUB_PERSONAL_ACCESS_TOKEN: ""
+JENKINS_URL: https://jenkins.example.com
+JENKINS_USER: <USERNAME>
+JENKINS_API_TOKEN: <TOKEN>
+GERRIT_URL: https://gerrit.example.com
+GERRIT_AUTH_TOKEN: <TOKEN>
+GERRIT_USERNAME: <USERNAME>
+CONFLUENCE_URL: https://confluence.example.com
+CONFLUENCE_PERSONAL_TOKEN: <TOKEN>
+JIRA_URL: https://jira.example.com
+JIRA_PERSONAL_TOKEN: <TOKEN>
 ```
 
 > 逐项语义/必填性/降级行为注释见 [mcp-gw.sample.yaml](mcp-gw.sample.yaml)（最全配置项版本）。
@@ -289,7 +288,7 @@ stdio 形态见 §③/§④；URL（sse）形态见 §②。
 |---|---|---|
 | 宿主端口 | 8000（HTTPS，gateway 终止 TLS） | 8888（1:1） |
 | 客户端可达 | 集群内经 gateway 统一入口（`https://<宿主>:8000/mcp/sse`） | 局域网直接 `http://<宿主>:8888/sse` |
-| 前置 | gateway 部署同网 + route-sync 渲染 mcp 路由段（label 已内置；渲染就绪状态实测见 §②） | 取消注释生效——**需部署编排扩展（拍板在案）** |
+| 前置 | gateway 部署同网 + route-sync 渲染 mcp 路由段（label 已内置；渲染就绪状态实测见 §②） | 取消注释生效——**直连编排已支持（make up 按 ports 注入 -p 1:1）** |
 | 适用 | 统一入口/审计/凭证不出容器 | 局域网内临时直连调试 |
 
 ## ⑥ FAQ
@@ -346,9 +345,9 @@ id -u/id -g）——与宿主挂载目录权限天然一致；⑧ 用例持续�
 
 | 站 | 获取方式（通用路径） | 落到 secrets 键 |
 |---|---|---|
-| github | GitHub → Settings → Developer settings → Personal access tokens（勾选 repo 读权限） | github_mcp_token |
-| jenkins | Jenkins → 个人 Security → API Token（新增） | jenkins_username + jenkins_api_token（URL=实例根地址） |
-| gerrit | Gerrit → Settings → HTTP Credentials（生成 HTTP 密码） | gerrit_url + gerrit_username + gerrit_http_password |
+| github | GitHub → Settings → Developer settings → Personal access tokens（勾选 repo 读权限） | GITHUB_PERSONAL_ACCESS_TOKEN |
+| jenkins | Jenkins → 个人 Security → API Token（新增） | JENKINS_URL + JENKINS_USER + JENKINS_API_TOKEN（URL=实例根地址） |
+| gerrit | Gerrit → Settings → HTTP Credentials（生成 HTTP 密码） | GERRIT_URL + GERRIT_USERNAME + GERRIT_AUTH_TOKEN |
 | confluence / jira | Atlassian Account → Security → API token（Cloud）；Server/DC 为个人设置 PAT | confluence_url + confluence_personal_token；jira_url + jira_personal_token |
 
 ### 7.2 轮换与生效保证
@@ -361,7 +360,7 @@ id -u/id -g）——与宿主挂载目录权限天然一致；⑧ 用例持续�
 
 ```bash
 grep -E '^GITHUB|^JENKINS|^GERRIT|^CONFLUENCE|^JIRA' /home/jenkins/.zeek/.secrets/mcp-gw.yaml | cut -d: -f1   # 键名在场核验（不显值）
-grep -cE '_TOKEN=\*\*\*|_PASSWORD=\*\*\*' solutions/mcp-gw/output/deploy.log                            # 日志掩码核验
+grep -cE '_TOKEN=\*\*\*|_PASSWORD=\*\*\*' <(docker logs mcp-gw 2>&1)                                    # 启动日志掩码核验（直连形态无日志落盘文件）
 bats solutions/mcp-gw/tests/mcp-gw.bats --filter '⑨'                                                     # 接线核验
 ```
 
@@ -370,11 +369,11 @@ bats solutions/mcp-gw/tests/mcp-gw.bats --filter '⑨'                          
 ### make 全目标（solutions/mcp-gw/）
 
 ```bash
-make up     # 部署（精简输出；产出收敛 output/）
+make up     # 部署（直连 docker run；PROBE 就绪探针；凭证 -e 注入零落盘）
 make check  # preflight+部署
 make reload # 凭证/配置热生效
 make logs   # 容器日志
-make down   # 移除容器（output/ 保留）
+make down   # 移除容器（按名过滤）
 make config # 生成 sample 副本
 make certs  # 自签证书生成
 ```
@@ -394,8 +393,7 @@ MCP_WAIT=20 bats tests/mcp-gw.bats --filter '⑫'   # 慢网络加长等待
 ### 日志排查
 
 ```bash
-tail -20 output/deploy.log                     # 部署全过程（凭证已掩码）
-grep -E 'PASS|FAIL' output/report.md           # 部署报告 verdict
-grep -m1 'summary' output/report.md            # 一行结论
-docker logs --tail 50 mcp-gw                   # 容器运行日志（supergateway/四站）
+docker logs --tail 50 mcp-gw                   # 部署/运行日志（直连形态零文件落盘）
+docker logs --tail 50 mcp-gw                   # 部署/运行日志（直连形态零文件落盘）
+docker exec mcp-gw sh -c 'curl -s http://127.0.0.1:8888/ -o /dev/null -w \"探针 %{http_code}\n\"'   # 服务探针
 ```

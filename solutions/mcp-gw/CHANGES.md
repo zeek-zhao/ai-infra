@@ -44,3 +44,22 @@
   config/日志统一落此，不入库）；make up 终端只留结果/入口/测试指引（全文日志
   output/deploy.log）；完成后提示逐站测试指引
 - TESTING.md 新增：配置→部署→测试→凭证管理全流程手册（含逐站可复制冒烟命令+生效保证）
+
+## 2026-12-28 完全自包含精简（需求方拍板：跨方案依赖移除/官方键名扁平/直连 docker run）
+
+- DEPLOY_CLI（gateway deploy_suite_run）跨方案依赖移除——up/check 改直连 docker run
+  （沿 devbox-ssh 最新实现：零暴露默认/ports 注释态 1:1（直连编排已支持）/env 注入/
+  ai-infra.service.* labels/PROBE 就绪探针 90s 轮询）
+- deploy/declaration.tpl 与 answers.env 删除（选型：labels/probe/env 并入 Makefile
+  变量区——直连形态无需声明模板）；certs 目标删除（mcp-gw 无 TLS 消费——certgen
+  跨方案引用消除，M1 例外注记）
+- sample 改官方 env 键名扁平形态（10 键：GITHUB_PERSONAL_ACCESS_TOKEN/JENKINS_URL/
+  JENKINS_USER/JENKINS_API_TOKEN/GERRIT_URL/GERRIT_AUTH_TOKEN/GERRIT_USERNAME/
+  CONFLUENCE_URL/CONFLUENCE_PERSONAL_TOKEN/JIRA_URL/JIRA_PERSONAL_TOKEN——直读零翻译）
+- yaml 解析=方案内 deploy/yaml-vars.sh（sh+awk 扁平解析，eval 安全单引号输出；
+  gw-yaml-to-vars.py 跨方案引用删除）
+- 范围外相对路径引用终态=0（完全自包含断言——方案目录内零跨目录路径引用）
+- 双键兼容注入：github（PERSONAL_ACCESS_TOKEN+MCP_TOKEN）/jenkins（USER+USERNAME）/
+  gerrit（AUTH_TOKEN+HTTP_PASSWORD——镜像内 entrypoint 双名兼容，重建部署即用）
+- 直连形态零部署态文件落盘（凭证 -e 注入零入库红线更强）；gateway 遗留键注入胶水/
+  output 收敛目录随 deploy_suite_run 移除一并退役
