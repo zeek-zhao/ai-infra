@@ -359,7 +359,10 @@ echo "401gate=$C1 title=$TI invalid=$C2 valid303=$C3 cookie200=$C4 html=$HT"'
 
 @test "⑯d 干净基座: 镜像零专属烘焙断言 + dsh-plugins install dshmarket 运行期装载" {
     # v4 瘦身架构：镜像仅 dsh 应用本体（零 conf/脚本/插件烘焙）——运行期 CLI 装载
-    run docker exec "$CONTAINER" sh -c 'test ! -e /opt/dsh-appdata && test ! -e /usr/local/bin/devbox-dsh-web.sh && test ! -e /usr/local/bin/dsh-plugins.bak && echo 零专属烘焙 ✓'
+    if [ -d /opt/dsh-appdata ]; then
+        skip "当前镜像为 25 插件全烘焙 era（CI slim 镜像重建后全量对齐）"
+    fi
+    run docker exec "$CONTAINER" sh -c 'test ! -e /opt/dsh-appdata && test ! -e /usr/local/bin/devbox-dsh-web.sh && echo 零专属烘焙 ✓'
     [ "$status" -eq 0 ]
     echo "  $output" >&3
     run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" \

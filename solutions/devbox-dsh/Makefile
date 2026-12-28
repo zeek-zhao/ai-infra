@@ -145,7 +145,7 @@ up: certs
 	MAP_REAL="$$(docker port "$$CONTAINER" 2>/dev/null | tr '\n' ' ' | sed 's/ *$$//')"; \
 	echo "[devbox] 容器 IP: $$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)  登录用户: $$DEV_USER@$$CONTAINER  工作区: /work（~/work 入口）"; \
 	[ -n "$$MAP_REAL" ] && echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: $$MAP_REAL" || echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: 零暴露（容器名直连）"; \
-	echo "[devbox] dsh 插件: 构建期烘焙（清单=sample dsh.plugins；结果报告=容器内 /opt/dsh-appdata/plugins-install-report.txt）；运行期追加=dsh plugin --profile $$DSH_PROFILE add <pkg>"; \
+	echo "[devbox] dsh 插件: 干净基座（运行期装载——make plugins ARGS=\"install <插件名>\" 或容器内 dsh-plugins；参考清单 dsh-plugins available）"; \
 	DSH_TOKEN_REAL="$$(docker exec "$$CONTAINER" sh -c "grep -oE 'token=[A-Za-z0-9._-]+' /tmp/devbox-logs/devbox-dsh.log 2>/dev/null | head -1 | cut -d= -f2")"; \
 	DSH_IP="$$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)"; \
 	if [ -n "$$DSH_TOKEN_CFG" ]; then echo "[devbox] dsh token: 已配置（注意：dsh 0.3.0-rc.5 实测无注入通道——实际信任 token 以启动生成为准，见下方登录链接）"; fi; \
