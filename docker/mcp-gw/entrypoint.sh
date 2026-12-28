@@ -18,8 +18,9 @@ echo "[entrypoint] start PUID=$PUID PGID=$PGID CMD=$*"
 if [ "$PUID" = "0" ]; then
   echo "[entrypoint] PUID=0 root 直跑（显式 root 语义）"
   if [ "$#" -eq 0 ]; then
-    set -- /usr/local/bin/supergateway --stdio github-mcp-server stdio --port 8888 \
-      --outputTransport sse --baseUrl http://localhost:8888
+    mkdir -p /tmp/mcp-gw-logs && chmod 0777 /tmp/mcp-gw-logs 2>/dev/null || true
+    echo "[entrypoint] supervisor 四站编排启动（sse: 8888 github/8890 gerrit/8891 atlassian/8892 jenkins）"
+    exec /usr/bin/supervisord -n -c /etc/supervisor/conf.d/mcp-gw.conf
   fi
   exec "$@"
 fi
@@ -70,9 +71,11 @@ if [ -n "${GERRIT_URL:-}" ]; then
   fi
 fi
 
-# 全部进程以宿主用户运行（无 CMD 形态防御=缺省 supergateway sse，与 Dockerfile CMD 同源）
+# 执行分流（四站 sse 编排为缺省：supervisord 四程序——8888 github/8890 gerrit/
+# 8891 atlassian/8892 jenkins；显式传参=自定义单进程 gosu 直跑形态）
 if [ "$#" -eq 0 ]; then
-  set -- /usr/local/bin/supergateway --stdio github-mcp-server stdio --port 8888 \
-    --outputTransport sse --baseUrl http://localhost:8888
+  mkdir -p /tmp/mcp-gw-logs && chmod 0777 /tmp/mcp-gw-logs 2>/dev/null || true
+  echo "[entrypoint] supervisor 四站编排启动（sse: 8888 github/8890 gerrit/8891 atlassian/8892 jenkins）"
+  exec gosu "$PUID:$PGID" /usr/bin/supervisord -n -c /etc/supervisor/conf.d/mcp-gw.conf
 fi
 exec gosu "$PUID:$PGID" "$@"

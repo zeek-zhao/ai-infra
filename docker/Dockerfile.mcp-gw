@@ -26,9 +26,10 @@ COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/node /usr/loca
 COPY --from=ghcr.io/zeek-zhao/ai-infra/node:stable /usr/local/bin/npm /usr/local/bin/npm
 ENV PATH=/usr/local/lib/nodejs/node-v24.11.0-linux-x64/bin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
-# python + venv 工具 + tini + gosu（PyPI 站点/入口；gosu=entrypoint 降权依赖——devbox-base 同款）
+# python + venv 工具 + tini + gosu + supervisor（四站 sse 编排进程管理——需求方
+# 2026-12-28 拍板：supervisor conf 四程序编排，非 daemon 单程序）
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends python3 python3-venv tini curl gosu \
+    && apt-get install -y --no-install-recommends python3 python3-venv tini curl gosu supervisor \
     && rm -rf /var/lib/apt/lists/*
 
 # supergateway（npm，streamableHttp 聚合入口；npm global bin 真实落点=
@@ -79,6 +80,10 @@ EXPOSE 8888
 COPY docker/mcp-gw/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 0755 /usr/local/bin/entrypoint.sh
 
+# 四站 sse 编排 conf（supervisor 四程序：8888 github/8890 gerrit/8891 atlassian/8892
+# jenkins——每站一个 sse 端点；选型与运行模型见 conf 头注与 USAGE §①）
+COPY docker/mcp-gw/mcp-gw-supervisor.conf /etc/supervisor/conf.d/mcp-gw.conf
+
 # 冒烟自检（supergateway 版本 + 四站配置在位 + node/npm 在位 + tini/caddy/github-mcp 在位）
 RUN node --version && npm --version \
     && supergateway --help 2>&1 | head -1 \
@@ -89,12 +94,11 @@ RUN node --version && npm --version \
     && caddy version \
     && test -x /usr/bin/tini \
     && gosu nobody true \
+    && supervisord --version \
     && echo mcp-gw-smoke-ok
 
-# CMD（R-a：tini 需显式 PROGRAM——选型记录：supergateway sse 输出三参启动形态
-# （streamableHttp 不在 supergateway choices 实证）；github stdio 子进程；
-# 四站聚合经 servers.yaml 为后续扩展）
-CMD ["/usr/local/bin/supergateway", "--stdio", "github-mcp-server stdio", "--port", "8888", "--outputTransport", "sse", "--baseUrl", "http://localhost:8888"]
+# 无 CMD——entrypoint 缺省=四站 sse 编排（supervisord 四程序）；自定义单进程形态经
+# docker run <cmd> 显式传参（entrypoint gosu 直跑）
 
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
 # USER 指令废止（原固定 USER 10001）：root 入口由 entrypoint.sh 归一后 gosu 降权——

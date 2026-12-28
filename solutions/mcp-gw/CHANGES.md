@@ -45,6 +45,19 @@
   output/deploy.log）；完成后提示逐站测试指引
 - TESTING.md 新增：配置→部署→测试→凭证管理全流程手册（含逐站可复制冒烟命令+生效保证）
 
+## 2026-12-28 四站 sse 接入修复（需求方实测反馈：仅 8888 聚合 github——三站未接 sse）
+
+- supervisor 四程序编排：supergateway ×4 实例（stdio→sse 转发）——8888 github/8890
+  gerrit/8891 atlassian/8892 jenkins，每站一个 sse 端点（端口形态选型：supergateway
+  单 --stdio 限制下多端口直观稳定，需求方确认；mcp-gw-supervisor.conf 镜像烘焙）
+- entrypoint 缺省=四站编排启动（supervisord -n，归一身份运行；显式传参=单进程 gosu
+  直跑兼容）；Dockerfile +supervisor 安装+conf COPY+CMD 移除
+- 聚合范围更新：8888=github 48/8890=gerrit 7/8891=atlassian 96/8892=jenkins 12
+  （round-8 前形态仅 8888 聚合 github——本轮修复取代）
+- bats 新增 ⑭-⑰ 四站 sse 用例（sse-call.sh 两阶段调用器随附——亦为用户侧工具）；
+  ports 注释态预写四端口（取消注释后 DSH/Magpie 逐站 URL 直连）
+- USAGE §① 端点表/§② 四端点接入 JSON/TESTING §4 sse-call 逐站命令同步
+
 ## 2026-12-28 完全自包含精简（需求方拍板：跨方案依赖移除/官方键名扁平/直连 docker run）
 
 - DEPLOY_CLI（gateway deploy_suite_run）跨方案依赖移除——up/check 改直连 docker run
