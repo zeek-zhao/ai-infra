@@ -163,10 +163,10 @@ cmd_restore() { SRC="${1:-/work/dsh-backup/dsh-home}"
   fi
   echo "恢复完成: 依赖已按清单重链（同源 store）"
   # 恢复完整性校验（c：备份依赖 vs 恢复后清单 diff 对照——不一致项明列；pnpm 失败已非零退出）
-  BAK_DEPS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])).get('dependencies',{}); print('\n'.join(k for k in d if not k.startswith('@deepseek-ai/')))" "$SRC/package.json" 2>/dev/null | sort)
-  NOW_DEPS=$(dep_keys | grep -v '^@deepseek-ai/' | sort)
-  MISSING=$(comm -23 <(echo "$BAK_DEPS") <(echo "$NOW_DEPS"))
-  EXTRA=$(comm -13 <(echo "$BAK_DEPS") <(echo "$NOW_DEPS"))
+  BAK_DEPS=$(python3 -c "import json,sys; d=json.load(open(sys.argv[1])).get('dependencies',{}); print('\n'.join(k for k in d if not k.startswith('@deepseek-ai/')))" "$SRC/package.json" 2>/dev/null | LC_ALL=C sort)
+  NOW_DEPS=$(dep_keys | grep -v '^@deepseek-ai/' | LC_ALL=C sort)
+  MISSING=$(LC_ALL=C comm -23 <(echo "$BAK_DEPS") <(echo "$NOW_DEPS"))
+  EXTRA=$(LC_ALL=C comm -13 <(echo "$BAK_DEPS") <(echo "$NOW_DEPS"))
   if [ -n "$MISSING" ] || [ -n "$EXTRA" ]; then
     echo "校验: 恢复后清单与备份不一致 ——"
     [ -n "$MISSING" ] && echo "  缺失（快照有/当前无——pnpm install 未装上）: $(echo "$MISSING" | tr '\n' ' ')"

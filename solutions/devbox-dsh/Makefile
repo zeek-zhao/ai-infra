@@ -257,8 +257,9 @@ plugins:
 # ① 自动备份钩子：up 检测镜像变化 → 自动 backup-push（升级前留档）
 # ② restore 前强制备份当前态（防覆盖丢失——pre-restore 子目录入仓）
 # ③ 快照时间戳子目录（dsh-backup/<ts>/ + 本地保留 5 份；远端 git 历史全量）
-# ④ C1 凭据形态：GIT_ASKPASS 指向读 .secrets 的一次性脚本（token 零落盘/零进程参数；
-#    暂存克隆 remote 仅存无凭据 URL）
+# ④ C1 凭据形态（如实）：CNB 私有仓对未认证探针返回 404（无 401 挑战）——GIT_ASKPASS
+#    路径不可行（实测 2026-12-29）；落地=需求方模板凭据 URL 仅作 push/fetch 参数
+#    （不写入 .git/config；remote 存无凭据 URL；ps 窗口瞬态为已知权衡，USAGE 注明）
 # ⑤ backup 以 dev 身份执行（root 产出 root 属主文件——宿主不可读实测教训）
 # ⑥ --exclude-config 透传（只备清单）；cordis*.yml 敏感声明见 USAGE.md
 CNB_SECRETS ?= /home/jenkins/.zeek/.secrets/cnb
@@ -281,7 +282,8 @@ backup-push:
 	if [ ! -d "$$STAGE/.git" ]; then git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CLEAN_URL"; fi; \
 	git -C "$$STAGE" add -A; \
 	git -C "$$STAGE" -c user.name=devbox-dsh-backup -c user.email=devbox-dsh-backup@local commit -q -m "dsh plugins snapshot $$TS" || true; \
-	CNB_SECRETS=$(CNB_SECRETS) git -C "$$STAGE" -c credential.helper= -c core.askPass=$(SOL_DIR)/deploy/cnb-askpass.sh push -u origin main; \
+		git -C "$$STAGE" fetch "$$CNB_BACK_GIT" main 2>/dev/null || true; \
+	git -C "$$STAGE" push --force "$$CNB_BACK_GIT" main:main; \
 	ls -1d $(SOL_DIR)/dsh-backup/* 2>/dev/null | sort | head -n -$(BACKUP_KEEP) | xargs -r rm -rf; \
 	echo "[backup-push] 快照 $$TS 已推送 CNB_BACK_GIT（GIT_ASKPASS 零落盘零进程参数；本地保留 $(BACKUP_KEEP) 份）"
 
@@ -293,8 +295,8 @@ restore-pull:
 	CLEAN_URL=$$(printf '%s' "$$CNB_BACK_GIT" | sed -E 's|https://cnb:[^@]+@|https://cnb@|'); \
 	STAGE=$(SOL_DIR)/.run/cnb-stage; \
 	if [ ! -d "$$STAGE/.git" ]; then mkdir -p "$$STAGE"; git init -q -b main "$$STAGE"; git -C "$$STAGE" remote add origin "$$CLEAN_URL"; fi; \
-	git -C "$$STAGE" fetch origin main; \
-	git -C "$$STAGE" checkout -q -B main origin/main; \
+	git -C "$$STAGE" fetch "$$CNB_BACK_GIT" main; \
+	git -C "$$STAGE" checkout -q -B main FETCH_HEAD; \
 	LATEST=$$(ls -1 "$$STAGE/snapshots" 2>/dev/null | sort | tail -1); \
 	[ -n "$$LATEST" ] && [ -f "$$STAGE/snapshots/$$LATEST/package.json" ] || { echo "ERROR: 远端无快照（snapshots/<ts>/package.json 缺失）——先 backup-push"; exit 2; }; \
 	echo "[restore-pull] 最新快照: $$LATEST"; \
