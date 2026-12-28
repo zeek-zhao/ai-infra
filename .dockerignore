@@ -1,0 +1,23 @@
+# gateway CI 构建上下文治理（v4.1.1 收尾）：gateway 镜像=纯环境层
+# （应用脚本/入口/conf/模板=运行态挂载 solutions/gateway/services/）——
+# 构建上下文仅需：docker/Dockerfile.gateway + docker/gateway/{checksums.txt,
+# Xray-linux-64.zip,sing-box-linux-amd64.tar.gz（CI preload.py 预下载件）}
+# 以下排除=非上下文噪音（体积/敏感面收敛；白名单式 COPY 不受影响）
+.git
+.github
+features
+solutions
+docs
+skills
+contracts
+config
+common
+scripts
+tests
+work-*
+*.md
+!README.md
+*.log
+*.json
+*.yaml
+!docker/gateway/checksums.txt
