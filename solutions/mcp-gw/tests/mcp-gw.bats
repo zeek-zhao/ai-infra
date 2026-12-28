@@ -160,8 +160,8 @@ fi
   if echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN='; then
     echo "$output" | grep -q '^GITHUB_MCP_TOKEN=' || fail "github 双键注入断链（官方键有而别名无）"
   fi
-  if echo "$output" | grep -q '^GITHUB_MCP_TOKEN='; then
-    echo "$output" | grep -q '^GITHUB_PERSONAL_ACCESS_TOKEN=' || fail "github 双键注入断链（别名有而官方键无）"
+  if echo "$output" | grep -qE '^GITHUB_PERSONAL_ACCESS_TOKEN=.+'; then
+    echo "$output" | grep -q '^GITHUB_MCP_TOKEN=' || fail "github 双键注入断链（官方键有值而别名无）"
   fi
 }
 
@@ -276,4 +276,21 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
   [ "$N" -ge 4 ] || fail "路由数不足: $N"
   [ "$M" = "$N" ] || fail "实例与路由不一致: $M vs $N"
   rm -rf /tmp/mcp-render-check
+}
+
+@test "⑲默认说明页：GET / 返回说明页 HTML（含逐站 URL 清单+下载链接）" {
+  req_container
+  run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/
+  [ "$status" -eq 0 ]
+  echo "$output" | grep -q 'mcp-gw MCP 聚合网关' || fail "说明页缺标题"
+  echo "$output" | grep -q 'mcp-config.json' || fail "说明页缺下载链接"
+  echo "$output" | grep -q '/github/' || fail "说明页缺逐站 URL 清单"
+}
+
+@test "⑳配置下载：/mcp-config.json 返回可导入 mcpServers JSON" {
+  req_container
+  run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/mcp-config.json
+  [ "$status" -eq 0 ]
+  echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "mcpServers 空"
+  echo "$output" | jq -e '[.mcpServers[] | select(.transport == "sse" and (.url | test("sse$")))] | length >= 1' >/dev/null || fail "条目缺 sse URL 形态"
 }

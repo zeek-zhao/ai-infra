@@ -59,6 +59,7 @@ up: render certs
 	docker rm -f mcp-gw >/dev/null 2>&1 || true; \
 	set --; \
 	set -- "$$@" --name mcp-gw --hostname mcp-gw --network "$$NETWORK" --restart unless-stopped; \
+	set -- "$$@" --sysctl net.ipv4.ip_unprivileged_port_start=0; \
 	set -- "$$@" -v "$(RENDER_DIR):/etc/mcp-gw/render:ro" -v "$(CERTS_DIR):/etc/mcp-gw/tls:ro"; \
 	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
 	set -- "$$@" -l "ai-infra.solution=mcp-gw" -l "ai-infra.service.name=mcp-gw"; \
