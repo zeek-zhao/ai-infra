@@ -9,6 +9,16 @@
 set -eu
 [ $# -ge 1 ] || { echo "usage: yaml-vars.sh <mcp-gw.yaml>" >&2; exit 2; }
 [ -f "$1" ] || { echo "mcp-gw.yaml 不存在: $1（make config 从 sample 生成后填写）" >&2; exit 2; }
+# 旧形态检测（需求方 2026-12-28 拍板：消静默忽略坑）——检测到 services: 嵌套形态
+# （round-11 前旧键名）→ 明确报错引导迁移至扁平官方键名（sample 为准）
+if grep -qE '^services:[[:space:]]*$' "$1"; then
+  echo "ERROR: 检测到旧 services.* 嵌套形态——本解析器仅支持扁平官方 env 键名形态。" >&2
+  echo "  请迁移: 以 mcp-gw.sample.yaml 为准（顶层官方键 GITHUB_PERSONAL_ACCESS_TOKEN/" >&2
+  echo "  JENKINS_URL/JENKINS_USER/JENKINS_API_TOKEN/GERRIT_URL/GERRIT_AUTH_TOKEN/" >&2
+  echo "  GERRIT_USERNAME/CONFLUENCE_URL/CONFLUENCE_PERSONAL_TOKEN/JIRA_URL/" >&2
+  echo "  JIRA_PERSONAL_TOKEN），值从旧文件对应项平移；迁移后重跑 make up。" >&2
+  exit 2
+fi
 
 awk -v Q="'" '
   /^[A-Za-z][A-Za-z0-9_]*:/ {
