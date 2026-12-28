@@ -107,21 +107,21 @@ up: certs
 	echo "[up] 登录密码: 已由 YAML user_password 注入（不回显）"; \
 	docker run -d "$$@" >/dev/null; \
 	i=0; ok=0; \
-	while [ $$i -lt 90 ]; do \
+	while [ $$i -lt 600 ]; do \
 		n=$$(docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
 		[ -z "$$n" ] && n=0 || true; \
 		[ "$$n" -ge 4 ] && { ok=1; break; } || true; \
 		i=$$((i + 1)); sleep 1; \
 	done; \
-	[ "$$ok" = "1" ] || { echo "ERROR: 四服务 90s 未全部 RUNNING（make logs 排查）"; docker logs --tail 50 "$$CONTAINER" || true; exit 1; }; \
+	[ "$$ok" = "1" ] || { echo "ERROR: 四服务 600s 未全部 RUNNING（首启播种 25 插件大 profile 数分钟属正常；make logs 排查）"; docker logs --tail 50 "$$CONTAINER" || true; exit 1; }; \
 	echo "[up] 四服务 supervisor 全 RUNNING（sshd/ttyd/filebrowser/dsh）"; \
 	i=0; http_ok=0; \
-	while [ $$i -lt 60 ]; do \
+	while [ $$i -lt 150 ]; do \
 		code=$$(docker exec "$$CONTAINER" sh -c "IP=\$$(hostname -i 2>/dev/null | awk '{print \$$1}' | head -1); curl -s -o /dev/null -w '%{http_code}' --max-time 3 \"http://\$$IP:$$DSH_WEB_PORT/\"" 2>/dev/null || echo 000); \
 		case "$$code" in 200|401) http_ok=1; break ;; esac; \
 		i=$$((i + 1)); sleep 2; \
 	done; \
-	[ "$$http_ok" = "1" ] || { echo "ERROR: DSH Web $$DSH_WEB_PORT 120s 未探活（make logs 排查）"; docker logs --tail 30 "$$CONTAINER" || true; docker exec "$$CONTAINER" tail -30 /tmp/devbox-logs/devbox-dsh.log 2>/dev/null || true; exit 1; }; \
+	[ "$$http_ok" = "1" ] || { echo "ERROR: DSH Web $$DSH_WEB_PORT 300s 未探活（make logs 排查）"; docker logs --tail 30 "$$CONTAINER" || true; docker exec "$$CONTAINER" tail -30 /tmp/devbox-logs/devbox-dsh.log 2>/dev/null || true; exit 1; }; \
 	echo "[up] DSH Web 探活通过（容器内 $$DSH_WEB_PORT；无 token=信任门页 401，带 token 进应用）"; \
 	echo "[up] devbox-dsh 就绪"; \
 	echo "[up] VER 探针:"; \
