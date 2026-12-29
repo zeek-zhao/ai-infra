@@ -47,6 +47,12 @@ config:
 
 certs:
 	@LAN_IP=$$(ip route get 1.1.1.1 2>/dev/null | grep -oE 'src [0-9.]+' | cut -d' ' -f2); \
+	@HTTP_HP=$$(cat $(RENDER_DIR)/host-ports.txt 2>/dev/null | tr ' ' '\n' | grep ':80$$' | cut -d: -f1 | head -1); \
+	if [ -n "$$HTTP_HP" ]; then \
+		TAKEN=$$(docker ps --format '{{{{.Names}}}} {{{{.Ports}}}}' | grep -E ':$$HTTP_HP(->|-)' | grep -v mcp-gw || true); \
+		[ -z "$$TAKEN" ] || { echo "[check] HTTP 口 $$HTTP_HP 已被其他容器占用: $$TAKEN——请改口（sample ports）"; exit 1; }; \
+		echo "[check] HTTP 口 $$HTTP_HP 空闲 ✓"; \
+	fi; \
 	bash $(TLS_CERTGEN) $(CERTS_DIR) mcp-gw.ai-infra.lan "$${LAN_IP:+IP:$$LAN_IP}"
 	@cp $(SERVICES_DIR)/gerrit-chain.pem $(CERTS_DIR)/gerrit-chain.pem
 	@echo "[certs] gerrit TLS 链已同步 output/certs/（随 /etc/mcp-gw/tls ro 挂载进入容器）"

@@ -99,4 +99,11 @@ ports:
     protocol: tcp
     published: false
     loopback: false
+  - solution: mcp-gw
+    service: http
+    port: 80
+    host_port: 8889
+    protocol: tcp
+    published: true
+    loopback: false
     note: MCP 网关（经 gateway 反代）
