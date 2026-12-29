@@ -435,24 +435,25 @@ def check_credentials(answers):
 def deploy_suite_run(argv):
     # v4 分阶段：--stage1=网络准备（凭据校验+容器+组网件 join → IP 清单 → 暂停）
     # --stage2=依次登录+全量服务+探针（需 stage1.done）；缺省=全链（兼容）
-    stage = "full"
+    stage = os.environ.get("GATEWAY_STAGE", "full")
     argv2 = []
     for a in argv:
         if a == "--stage1":
             stage = "stage1"
         elif a == "--stage2":
             stage = "stage2"
+        elif a.startswith("--stage="):
+            stage = a.split("=", 1)[1]
         else:
             argv2.append(a)
     argv = argv2
     if stage == "stage2":
         done_mark = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                  "output", "state", "stage1.done")
-        if not os.path.isfile(done_mark):
-            emit("WARN", "Stage2 前置缺失：output/state/stage1.done 不在位——请先执行 make up（Stage1 网络准备）")
-            core.fail("DEPLOY-STAGE-001", "请先 make up 完成 Stage1 网络准备")
-            return 1
-        emit("INFO", "Stage2 前置 ✓ stage1.done 在位（" + open(done_mark, encoding="utf-8").read().strip()[:80] + "）")
+        if os.path.isfile(done_mark):
+            emit("INFO", "Stage2 前置 ✓ stage1.done 在位（" + open(done_mark, encoding="utf-8").read().strip()[:80] + "）")
+        else:
+            emit("WARN", "stage1.done 不在位（全链/历史形态语境——按容器在位校验继续）")
     global CONTAINER
     signal.signal(signal.SIGINT, on_sigint)
 
@@ -600,6 +601,85 @@ def deploy_suite_run(argv):
     report_add("RND", "声明渲染", "PASS", detail="幂等复验通过")
     declkv = parse_declaration(decl)
     print("declaration=%s" % decl)
+
+    # ⑤ Stage1 拦截：纯网络准备（最小网络容器形态——网关服务全在 Stage2 及之后）
+    if stage == "stage1":
+        import time as _t
+        t_stage = _t.time()
+        emit("INFO", "[Stage1/网络准备] start（容器载体——纯网络四门，homepage/caddy/服务全在后续阶段）")
+        net_name = "gateway-net"
+        stop_container(net_name)
+        # Stage1 纯网络形态：网关容器/网络创建段未执行——本块自建网络（幂等）
+        decl_network = declkv.get("network") or ""
+        if decl_network:
+            _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "network", "create", decl_network],
+                capture=True)
+        run_net = ["run", "-d", "--name", net_name,
+                   "--network", (declkv.get("network") or "bridge"),
+                   "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
+                   "-v", os.path.join(sol_dir, "reports", "vpn") + ":/opt/ai-infra/reports/vpn",
+                   "-v", os.path.join(sol_dir, "certs-ts") + ":/etc/caddy/certs-ts",
+                   "-v", os.path.join(BASE, "services") + ":/opt/ai-infra/scripts:ro"]
+        et_toml_host = os.path.expanduser((answers.get("EASYTIER_CONFIG_FILE") or "").strip())
+        if et_toml_host and os.path.isfile(et_toml_host):
+            # env 值=容器内挂载目标路径（非宿主路径——容器内无宿主路径实测修复）
+            run_net += ["-v", et_toml_host + ":/etc/easytier/config.toml:ro",
+                        "-e", "EASYTIER_CONFIG_FILE=/etc/easytier/config.toml"]
+        for env_key, dflt in (("TS_AUTHKEY", ""), ("TS_API_KEY", ""), ("TS_HOSTNAME", "gateway"),
+                              ("CF_EMAIL", ""), ("CF_API_KEY", ""), ("CF_HOSTNAME", ""),
+                              ("LAN_PORT", answers.get("HTTPS_HOST_PORT") or "8000")):
+            val = answers.get(env_key)
+            if val is None:
+                val = deref(answers.get({"TS_AUTHKEY": "TS_AUTHKEY_REF",
+                                         "TS_API_KEY": "TS_API_KEY_REF",
+                                         "CF_EMAIL": "CF_EMAIL_REF",
+                                         "CF_API_KEY": "CF_KEY_REF"}.get(env_key, "")))
+            if val:
+                run_net += ["-e", f"{env_key}={val}"]
+        os.makedirs(os.path.join(sol_dir, "output", "reports", "vpn"), exist_ok=True)
+        os.makedirs(os.path.join(sol_dir, "output", "certs-ts"), exist_ok=True)
+        run_net += ["--entrypoint", "python3"]
+        net_args = run_net + [declkv["image"], "/opt/ai-infra/scripts/stage1-network.py"]
+        r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + net_args, capture=True)
+        if r.returncode != 0:
+            emit("WARN", "网络容器拉起失败: %s" % (r.stderr or "")[-200:])
+            print("── 第一阶段：网络准备状态表 ──")
+            print("  （网络容器拉起失败——按命令行提示排查后重新 make up）")
+            report_write(report_dir)
+            return 0
+        emit("INFO", "[Stage1] 网络容器已起——等待四门准备完成（状态表落盘即完成；容器常驻维持网络状态）")
+        status_json = os.path.join(sol_dir, "reports", "vpn", "stage1-status.json")
+        for _ in range(180):
+            if os.path.isfile(status_json):
+                break
+            r_wait = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "inspect", "-f",
+                          "{{.State.Status}}", net_name], capture=True)
+            state = (r_wait.stdout or "").strip()
+            if state in ("exited", "dead"):
+                break
+            _t.sleep(2)
+        print("── 第一阶段：网络准备状态表 ──")
+        ok_n = 0
+        try:
+            table = json.loads(open(status_json, encoding="utf-8").read())
+            for e in table:
+                ok = e.get("status") == "成功"
+                ok_n += 1 if ok else 0
+                mark = "✓" if ok else "⏭"
+                print(f"  {mark} {e.get('gate')}: {e.get('url') or '—'}  [{e.get('status')}]")
+                if e.get("reason"):
+                    print(f"      原因: {e['reason']}")
+                if e.get("hint"):
+                    print(f"      下一步: {e['hint']}")
+        except Exception as exc:
+            emit("WARN", f"状态表读取失败（容器日志为准）: {exc}")
+        print(f"汇总: {ok_n}/4 网段就绪（Stage1 恒退出码 0）")
+        emit("INFO", "[Stage1] done (%.1fs) —— %d/4 网段就绪（网关本体在第二阶段起，形态待需求方定义）"
+             % (_t.time() - t_stage, ok_n))
+        report_write(report_dir)
+        print("⏸ 第一阶段完成（纯网络状态表即产出；连通性确认/凭据补齐后重新 make up 并入其余门；第二阶段内容待需求方定义）")
+        return 0
+
 
     # ④ 拉起（替换式：先删同名旧容器，重复部署幂等）
     stop_container(declkv["name"])
@@ -944,112 +1024,6 @@ def deploy_suite_run(argv):
             else:
                 emit("INFO", "vpn-reporter 已就位（/vpn/ 管理页生成；vpn 启用集）")
 
-
-    # ⑤ Stage1 拦截：网络准备完成 → 四门 join-only 同步 → IP 清单 → stage1.done → 暂停
-    if stage == "stage1":
-        import time as _t
-        t_stage = _t.time()
-        emit("INFO", "[Stage1/网络准备] start")
-        # 四门 join-only 同步执行（就绪门逐门；凭据未过=跳过+标注）
-        gate_log = []
-        lan_ip = os.environ.get("LAN_ADDR") or _sh(["hostname", "-I"], capture=True).stdout.split()[0] if _sh(["hostname", "-I"], capture=True).stdout.split() else ""
-        try:
-            lan_ip = _sh(["hostname", "-I"], capture=True).stdout.split()[0]
-        except Exception:
-            lan_ip = ""
-        lan_port = answers.get("HTTPS_HOST_PORT") or declkv.get("HTTPS_HOST_PORT") or \
-            declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT") or "8000"
-        gate_log.append(("局域网", f"https://{lan_ip}:{lan_port}/", "就绪",
-                         "浏览器首访手动信任自签证书（多 SAN）", ""))
-        gate_json = {}
-        for gate, fname in (("tailscale", "tailscale.json"),
-                            ("easytier", "easytier.json"),
-                            ("cloudflared", "cloudflared.json")):
-            try:
-                gate_json[gate] = json.loads(_sh(
-                    ["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
-                     "cat", "/opt/ai-infra/reports/vpn/" + fname], capture=True).stdout or "{}")
-            except Exception:
-                gate_json[gate] = {}
-        if "tailscale" in ready_gates:
-            emit("INFO", "[Stage1][Tailscale] join-only 开始（单次 up 快速失败不挂等待）")
-            ts_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
-                         "env", "TS_JOIN_ONLY=1", "python3", "/opt/ai-infra/scripts/tailscale-setup.py"],
-                        capture=True)
-            emit("INFO", "[Stage1][Tailscale] join-only done rc=%d (%.1fs)" % (ts_rc.returncode, _t.time() - t_stage))
-        tsj = gate_json.get("tailscale", {})
-        if "tailscale" not in ready_gates:
-            gate_log.append(("Tailscale", "", "⏭ 跳过",
-                             "凭据待补（components.tailscale.authkey/api_key）", "填凭据后重新 make up"))
-        elif tsj.get("ok") and tsj.get("dns_name"):
-            gate_log.append(("Tailscale", f"https://{tsj['dns_name']}/", "就绪（官方证书）",
-                             "Let's Encrypt——浏览器零警告", ""))
-        elif tsj.get("ok") and tsj.get("ip4"):
-            gate_log.append(("Tailscale", f"http://{tsj['ip4']}:443/", "就绪（IP 直连）",
-                             "官方证书未拉取（tailnet HTTPS 未开）", ""))
-        elif tsj.get("mode") == "login-url":
-            gate_log.append(("Tailscale", "", "未就绪",
-                             "authkey 需网页登录确认（login-url 已采集）", "访问登录 URL 后重试"))
-        else:
-            detail = (tsj.get("detail") or "tailscale.json 未落盘")[:80]
-            gate_log.append(("Tailscale", "", "未就绪",
-                             detail, "核对 authkey 有效期（login.tailscale.com→Keys）后重新 make up"))
-        if "easytier" in ready_gates:
-            emit("INFO", "[Stage1][EasyTier] toml 挂载核验+启动（固定 IP）")
-            et_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
-                         "python3", "/opt/ai-infra/scripts/easytier-setup.py"], capture=True)
-            emit("INFO", "[Stage1][EasyTier] done rc=%d (%.1fs)" % (et_rc.returncode, _t.time() - t_stage))
-        etj = gate_json.get("easytier", {})
-        if "easytier" not in ready_gates:
-            gate_log.append(("EasyTier", "", "⏭ 跳过",
-                             "凭据待补（components.easytier.config_file）", "填实际 toml 路径后重新 make up"))
-        elif etj.get("ip4"):
-            gate_log.append(("EasyTier", f"https://{etj['ip4']}/",
-                             "IP 已分配（tun 在位）",
-                             f"固定 IP={etj.get('static_ip') or etj['ip4']}",
-                             "对端网络在线后网内直连"))
-        else:
-            gate_log.append(("EasyTier", "", "未就绪",
-                             (etj.get("mode") or "easytier.json 未落盘")[:60],
-                             "核对 toml dhcp/ipv4 后重新 make up"))
-        if "cloudflared" in ready_gates:
-            emit("INFO", "[Stage1][cloudflared] tunnel 创建+token（域名登录在 Stage2）")
-            cf_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
-                         "python3", "/opt/ai-infra/scripts/cloudflared-setup.py"], capture=True)
-            emit("INFO", "[Stage1][cloudflared] done rc=%d (%.1fs)" % (cf_rc.returncode, _t.time() - t_stage))
-        cfj = gate_json.get("cloudflared", {})
-        if "cloudflared" not in ready_gates:
-            gate_log.append(("cloudflared", "", "⏭ 跳过",
-                             "凭据待补（components.cloudflared.email/api_key 成对）", "填凭据后重新 make up"))
-        elif cfj.get("ok") and cfj.get("public"):
-            gate_log.append(("cloudflared", cfj["public"] + "/", "就绪（CF 边缘证书）",
-                             f"tunnel={cfj.get('tunnel_id', '')[:12]}", ""))
-        elif cfj.get("mode") == "auth-fail":
-            gate_log.append(("cloudflared", "", "未就绪",
-                             "双头认证被拒（6003）——api_key 形态非 Global Key（37hex）",
-                             "dash.cloudflare.com→My Profile→API Tokens→Global API Key 重新查看后更新"))
-        else:
-            gate_log.append(("cloudflared", "", "未就绪",
-                             (cfj.get("mode") or "cloudflared.json 未落盘")[:60],
-                             "核对凭据后重新 make up"))
-
-        # IP 清单打印 + stage1.done 状态记忆
-        emit("INFO", "[Stage1] done (%.1fs) —— 网络已就绪（就绪门 %d/4）" % (_t.time() - t_stage, len(ready_gates)))
-        print("── 各网段 IP 清单（Stage1 网络准备完成）──")
-        for gname, gurl, gstat, reason, hint in gate_log:
-            print(f"  {gname}: {gurl or '—'}  [{gstat}]")
-            if reason:
-                print(f"      原因: {reason}")
-            if hint:
-                print(f"      下一步: {hint}")
-        done_mark = os.path.join(sol_dir, "state", "stage1.done")
-        os.makedirs(os.path.dirname(done_mark), exist_ok=True)
-        with open(done_mark, "w", encoding="utf-8") as fh:
-            fh.write("stage1 done %s\nready=%s\n" % (_t.strftime("%Y-%m-%d %H:%M:%S %z"),
-                                                     "/".join(sorted(ready_gates))))
-        report_write(report_dir)
-        print("⏸ 流程暂停——请手动测试各网段连通性；补齐凭据后重新 make up（跳过门补上），或 make next 继续（仅就绪门）")
-        return 0
 
     # Stage2 前置：Stage2 跳过容器拉起（容器应已在）——缺失即报
     if stage == "stage2":

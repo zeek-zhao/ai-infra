@@ -28,6 +28,7 @@ SAMPLE      := $(CURDIR)/gateway.sample.yaml
 # CONFIG_YAML 解析链（v4.2.1 强化）：①显式传入（env/参数）②$(CURDIR)/gateway.yaml
 # ③需求方惯例路径 ~/.zeek/config/gateway.yaml——全无=make up/config 明确报出
 # （消静默空缺省——外部路径配置未消费即三网段跳过的实测根因）
+STAGE          ?= stage1
 CONFIG_YAML ?= $(firstword $(wildcard $(CURDIR)/gateway.yaml) $(wildcard $(HOME)/.zeek/config/gateway.yaml) config-missing)
 DEPLOY_CFG  := $(SOL_DIR)/config.yaml
 RENDER_VARS := $(SOL_DIR)/state/render-vars.yaml
@@ -80,14 +81,26 @@ CF_HOSTNAME     ?= $(call yml,hostname)
 # Stage2 依次登录+全量服务+探针（前置=Stage1 网络准备完成——人工连通确认后执行）
 .PHONY: next
 next: $(DEPLOY_CFG)
-	@test -f $(SOL_DIR)/state/stage1.done || { echo "⏸ 前置缺失：stage1.done 不在位——请先 make up（Stage1 网络准备+连通确认）"; exit 1; }
+	@echo "⏸ 第二阶段内容待需求方定义——当前 next=历史形态（依次登录+网关本体+探针）"
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
 		--stage2 \
 		--config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy-next.log 2>&1 \
 		|| { tail -12 $(SOL_DIR)/logs/deploy-next.log; exit 1; }
-	@echo "gateway Stage2 完成（四门终清单见终端/VPN 管理页）"
+	@echo "gateway Stage2（历史形态）完成——第二阶段正式形态待需求方定义"
+
+# 全链形态（Stage1 网络+网关本体+探针——bats ①~⑫ 断言对象；字面量零变量依赖）
+.PHONY: full
+full: certs $(DEPLOY_CFG)
+	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/output/state
+	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
+		--deploy-root $(DEPLOY_ROOT) \
+		--solution $(SOLUTION) \
+		--stage full \
+		--config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy-full.log 2>&1 \
+		|| { tail -12 $(SOL_DIR)/logs/deploy-full.log; exit 1; }
+	@echo "gateway 全链部署完成（verdict 见 output/reports/report.yaml）"
 .DELETE_ON_ERROR:
 
 .PHONY: up down logs certs check reload config perm-check help
@@ -168,20 +181,20 @@ up: certs perm-check $(DEPLOY_CFG)
 		echo "❌ 未找到 gateway.yaml——请 make config 生成副本并填写，或显式指定 CONFIG_YAML=/path/to/gateway.yaml"; \
 		exit 1; fi
 	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/output/state
-	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
+	@GATEWAY_STAGE=$(STAGE) /bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
-		--stage1 \
-		--config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy.log 2>&1 \
+		--stage1 --config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy.log 2>&1 \
 		|| { tail -12 $(SOL_DIR)/logs/deploy.log; exit 1; }
-	@echo "── Stage1 网络准备完成——各网段 IP 清单 ──"
-	@grep -A6 "各网段 IP 清单" $(SOL_DIR)/logs/deploy.log 2>/dev/null | head -6 \
-		|| echo "  （IP 清单见 $(SOL_DIR)/logs/deploy.log）"
-	@echo "⏸ 流程暂停——请手动测试各网段连通性；补齐凭据后重新 make up，或 make next 继续（仅就绪门）"
+	@echo "── 第一阶段：网络准备状态表 ──"
+	@python3 $(SOL_DIR)/../services/stage1-report.py $(SOL_DIR)/reports/vpn/stage1-status.json 2>/dev/null \
+		|| echo "  （状态表未落盘——网络容器日志见 $(SOL_DIR)/logs/deploy.log）"
+	@echo "⏸ 第一阶段完成（恒退出码 0）——手动测试各网段连通性；补齐凭据后重新 make up，或 make next 继续（仅就绪门；第二阶段内容待需求方定义）"
 
 down:
-	docker rm -f gateway 2>/dev/null || true
-	@echo "gateway 容器已移除（output/ 保留）"
+	docker rm -f gateway gateway-net 2>/dev/null || true
+	@rm -f $(SOL_DIR)/state/stage1.done $(SOL_DIR)/output/state/stage1.done 2>/dev/null || true
+	@echo "gateway/gateway-net 容器与 stage1 状态已清（output/ 保留）"
 
 logs:
 	docker logs -f gateway
