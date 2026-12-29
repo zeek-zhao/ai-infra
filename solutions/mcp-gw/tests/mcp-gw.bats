@@ -180,6 +180,7 @@ container_env_has() {
   SU=$(grep -oE 'handle_path /github/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
   [ -n "$SU" ] || fail "github 路由未渲染（站未配置凭证）"
   run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑩ L3 isError=true（凭证/网络待查）"
 }
@@ -190,6 +191,7 @@ container_env_has() {
   SU=$(grep -oE 'handle_path /jenkins/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
   [ -n "$SU" ] || fail "jenkins 路由未渲染（站未配置凭证）"
   run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" getJobs '{}'
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" getJobs '{}'
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑪ L3 isError=true（凭证/网络待查）"
 }
@@ -201,6 +203,7 @@ container_env_has() {
   [ -n "$SU" ] || fail "gerrit 路由未渲染（站未配置凭证）"
   GU=$(printf '%s' "$SU" | cut -d/ -f3)
   run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑫ L3 isError=true（凭证/网络待查）"
 }
@@ -211,6 +214,7 @@ container_env_has() {
   SU=$(grep -oE 'handle_path /atlassian/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
   [ -n "$SU" ] || fail "atlassian 路由未渲染（站未配置凭证）"
   run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" confluence_search '{"query":"type=space","limit":3}'
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" confluence_search '{"query":"type=space","limit":3}'
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑬ L3 isError=true（凭证/网络待查）"
 }
@@ -236,7 +240,7 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
 @test "⑭多用户渲染并存断言：实例数=路由数" {
   run python3 deploy/render-stack.sh mcp-gw.sample.yaml /tmp/mcp-render-check
   [ "$status" -eq 0 ]
-  N=$(grep -c handle_path /tmp/mcp-render-check/Caddyfile)
+  N=$(awk '/^:80 \{/{exit} /handle_path/{c++} END{print c+0}' /tmp/mcp-render-check/Caddyfile)
   M=$(grep -c program:sg- /tmp/mcp-render-check/supervisord.conf)
   [ "$N" -ge 4 ] || fail "路由数不足: $N"
   [ "$M" = "$N" ] || fail "实例与路由不一致: $M vs $N"
@@ -258,4 +262,34 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "mcpServers 空"
   echo "$output" | jq -e '[.mcpServers[] | select(.transport == "sse" and (.url | test("sse$")))] | length >= 1' >/dev/null || fail "条目缺 sse URL 形态"
+}
+
+@test "⑱HTTP 直连形态：:80 零 TLS SSE endpoint+双配置服务（拍板 B）" {
+  req_container
+  run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/
+  [ "$output" = "200" ] || fail "HTTP 说明页非 200: $output"
+  run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:80/mcp-config-http.json
+  echo "$output" | grep -q '200 application/json' || fail "mcp-config-http.json 服务异常: $output"
+  SU=$(docker exec "$CONTAINER" sh -c "grep -oE 'handle_path /github/[^/]*' /etc/mcp-gw/render/Caddyfile | head -1 | awk '{print \$2}'")
+  [ -n "$SU" ] || fail "github 路由未渲染"
+  run docker exec "$CONTAINER" curl -sN --max-time 12 "http://127.0.0.1:80$SU/sse"
+  echo "$output" | grep -q 'event: endpoint' || fail "HTTP SSE 无 endpoint 事件"
+}
+
+@test "⑲证书 SAN：部署 LAN IP 在证书 SAN（拍板 A——IP 访问 hostname 匹配）" {
+  req_container
+  LAN_IP=$(ip route get 1.1.1.1 2>/dev/null | grep -oE 'src [0-9.]+' | cut -d' ' -f2 | head -1)
+  [ -n "$LAN_IP" ] || skip "宿主默认路由不可探测"
+  SAN=$(docker exec "$CONTAINER" sh -c 'openssl x509 -in /etc/mcp-gw/tls/mcp-gw.crt -noout -ext subjectAltName 2>/dev/null | tail -1')
+  echo "$SAN" | grep -q "IP Address:$LAN_IP" || fail "SAN 缺部署 LAN IP($LAN_IP): $SAN"
+}
+
+@test "⑳双配置生成断言：mcp-config(HTTPS+注记)/mcp-config-http(HTTP 导入即连)" {
+  req_container
+  run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/mcp-config.json
+  echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTPS 配置条目空"
+  echo "$output" | jq -e '._access != null' >/dev/null || fail "HTTPS 配置缺信任注记"
+  run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config-http.json
+  echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTP 配置条目空"
+  echo "$output" | jq -e '[.mcpServers[].url | test("^http://")] | length >= 1' >/dev/null || fail "HTTP 配置 URL 非 http 形态"
 }

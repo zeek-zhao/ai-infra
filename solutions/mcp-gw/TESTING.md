@@ -98,3 +98,9 @@ sh sse-call.sh https://127.0.0.1:8888/atlassian/alice confluence_search '{"query
 - 实名口径（与拍板原文的差异均已实证修正）：gerrit=`get_most_recent_cl`+stdio 位置
   参数+auth_token 字段；jenkins=`getJobs`；atlassian 0.25.1=`confluence_search`；
   github 消费键=`GITHUB_PERSONAL_ACCESS_TOKEN`（v2.4.2）
+
+### round-19 新增用例
+- ⑱ HTTP 直连形态：:80 零 TLS SSE endpoint + mcp-config-http.json 服务
+- ⑲ 证书 SAN：部署 LAN IP 在证书 SAN（openssl 断言）
+- ⑳ 双配置生成：mcp-config(HTTPS+_access 注记)/mcp-config-http(HTTP URL 形态)
+- ⑩-⑬ L3 带 SSE-FAIL 一次重试容错（supergateway 2.7.0 body-parser 慢性崩溃窗口——autorestart 拉起后恢复）

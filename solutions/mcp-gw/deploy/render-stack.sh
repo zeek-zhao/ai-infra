@@ -152,6 +152,29 @@ cl += [
 	"}",
 	"",
 ]
+# HTTP 双形态（需求方拍板 A+B，round-19）：容器 :80 HTTP 站点——agent 导入即连零 TLS 摩擦；
+# 443 HTTPS 保持浏览器/加密形态。路由与 HTTPS 同构（含 mcp-config-http.json）。
+cl += [":80 {"]
+for station, user, iport, _ in instances:
+    cl += [
+        "\thandle_path /%s/%s/* {" % (station, user),
+        "\t\treverse_proxy 127.0.0.1:%d {" % iport,
+        "\t\t\tflush_interval -1",
+        "\t\t}",
+        "\t}",
+    ]
+cl += [
+    "\thandle /mcp-config-http.json {",
+    "\t\troot * /etc/mcp-gw/render",
+    "\t\tfile_server",
+    "\t}",
+    "\thandle {",
+    "\t\troot * /etc/mcp-gw/render",
+    "\t\tfile_server",
+    "\t}",
+    "}",
+    "",
+]
 open(os.path.join(out, "Caddyfile"), "w", encoding="utf-8").write("\n".join(cl))
 
 # ── 每实例 env + gerrit 配置文件（0600）──
@@ -245,7 +268,29 @@ for station, user, _, _ in instances:
     mcp_servers[name] = {"url": url, "transport": "sse"}
     rows.append("<tr><td>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (station, user, url))
 mc = {"mcpServers": mcp_servers}
+mc["_access"] = ("HTTPS 形态：自签 CA 需客户端信任一次（说明页「自签 CA 信任操作」节）；"
+                 "HTTP 导入即连形态见 /mcp-config-http.json")
 open(os.path.join(out, "mcp-config.json"), "w", encoding="utf-8").write(json.dumps(mc, ensure_ascii=False, indent=2) + "\n")
+
+# HTTP 形态配置（round-19 需求方拍板 B）：URL=http://<LAN-IP>:<HTTP 口>/<station>/<user>/sse
+http_host_port = "8080"
+for pair in hp:
+    try:
+        hk, cv = pair.split(":")
+        if cv.strip() == "80":
+            http_host_port = hk
+            break
+    except ValueError:
+        continue
+mc_http = {"mcpServers": {}}
+for station, user, _, _ in instances:
+    name = "mcp-gw-%s-%s" % (station, user)
+    mc_http["mcpServers"][name] = {
+        "url": "http://%s:%s/%s/%s/sse" % (entry_host, http_host_port, station, user),
+        "transport": "sse",
+    }
+mc_http["_access"] = "HTTP 导入即连形态（零 TLS 摩擦；LAN 明文=可信环境假设；HTTPS 加密形态见 /mcp-config.json）"
+open(os.path.join(out, "mcp-config-http.json"), "w", encoding="utf-8").write(json.dumps(mc_http, ensure_ascii=False, indent=2) + "\n")
 
 page = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -260,7 +305,16 @@ code{background:#f4f4f4;padding:.1rem .3rem}table{border-collapse:collapse}td,th
 __ROWS__
 </table>
 <h2>一键导入配置</h2>
-<p><a href="/mcp-config.json"><b>下载 mcp-config.json</b></a>（全部站+用户条目一次打包——DSH/Magpie/通用 MCP 客户端直接导入即完成接入）。</p>
+<p><a href="/mcp-config.json"><b>下载 mcp-config.json（HTTPS 加密形态）</b></a>——需先信任自签 CA（见下节）；<br>
+<a href="/mcp-config-http.json"><b>下载 mcp-config-http.json（HTTP 导入即连形态）</b></a>——零 TLS 摩擦，LAN 明文（可信环境假设）。全部站+用户条目一次打包，DSH/Magpie/通用 MCP 客户端导入即完成接入。</p>
+<h2>自签 CA 信任操作（HTTPS 形态需要；HTTP 形态可跳过）</h2>
+<p>证书文件：<code>mcp-gw.crt</code>（部署目录 output/certs/ 内；浏览器可直接下载 <code>https://本地址/mcp-gw.crt</code> 亦可——file_server 已暴露证书目录同级文件）。</p>
+<ul>
+<li><b>浏览器</b>：双击 crt → 安装证书 →「受信任的根证书颁发机构」存储（Windows）/钥匙串信任（macOS）。</li>
+<li><b>curl/命令行</b>：<code>curl --cacert mcp-gw.crt https://...</code>，或临时 <code>-k</code> 跳过校验。</li>
+<li><b>MCP 客户端（DSH/Magpie 等）</b>：客户端配置提供 CA/证书信任路径则指向 mcp-gw.crt；无该选项时用 HTTP 形态配置（mcp-config-http.json）。</li>
+<li><b>Node.js/Python 程序</b>：设置 NODE_EXTRA_CA_CERTS=<crt 路径> / REQUESTS_CA_BUNDLE=<crt 路径>。</li>
+</ul>
 <h2>接入方式</h2>
 <p>通用 MCP 客户端（mcpServers JSON 形态）——将下载的 JSON 合并进客户端配置即可；DSH/Magpie 在 MCP 配置落点粘贴同形条目（详见 USAGE §②/③④）。</p>
 <h2>注意事项</h2>

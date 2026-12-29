@@ -5,6 +5,16 @@
 > 本手册聚焦「接入」：URL/stdio 两种接入形态怎么配、怎么验证、出问题怎么查。
 > 内容纪律：全部条目来自 round-1~8 实测（镜像内组件/工具清单/键名/错误形态/SSE 流形态均为实证），标注「实测」的字样均有对应验证记录。
 
+
+## 接入形态（round-19 拍板 A+B）
+
+| 形态 | URL | 配置文件 | 适用 |
+|---|---|---|---|
+| HTTPS 加密 | `https://<LAN-IP>:8888/<station>/<user>/sse` | `/mcp-config.json`（附 _access 注记） | 浏览器/信任后 agent（需一次自签 CA 信任——证书=mcp-gw.crt，SAN 含部署 LAN IP） |
+| HTTP 导入即连 | `http://<LAN-IP>:8080/<station>/<user>/sse` | `/mcp-config-http.json` | agent 零 TLS 摩擦（LAN 明文=可信环境假设；8080 口=sample 占位注释态，验收手动打开） |
+
+证书 SAN 含部署 LAN IP（渲染期 ip route 探测注入）——IP 访问 hostname 匹配 ✓；CA 信任操作逐类要点见说明页（/ → 「自签 CA 信任操作」节）。
+
 ## 目录
 
 - [① mcp-gw 基本说明](#①-mcp-gw-基本说明)
