@@ -1,0 +1,49 @@
+# docker-compose.yml —— devbox-dsh compose 样本（草稿：需求方确认后实施）
+# 全参数 env 化（零硬编码）；配置唯一源=.env（gitignore；模板=compose/.env.example）
+# 选型记录：.env 由 `make env` 从 devbox-dsh.yaml 经 yaml-vars 渲染生成（同源渲染
+# 零漂移——sample yaml 仍为人工编辑唯一事实源，.env=渲染产物不入库）
+# 网络名定版 ai-infra-net（compose mapping key 不支持变量插值——自定义网络名走 make
+# 链或改本文件）
+name: ${COMPOSE_PROJECT_NAME:-devbox-dsh}
+
+services:
+  devbox-dsh:
+    image: ${IMAGE:-ghcr.io/ORG/ai-infra/devbox-dsh:stable}
+    container_name: ${CONTAINER:-devbox-dsh}
+    hostname: ${CONTAINER:-devbox-dsh}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    networks:
+      - ai-infra-net
+    entrypoint: /usr/local/bin/entrypoint.sh
+    command: ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/supervisord-dsh.conf"]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      DEV_USER: ${DEV_USER:-dev}
+      TZ: ${TZ:-Asia/Shanghai}
+      DEVBOX_SSH_PUBKEY: ${SSH_PUBKEY}
+      DEVBOX_USER_PASSWORD: ${USER_PASSWORD}
+      DEVBOX_FB_ROOT: ${FB_ROOT:-/work}
+      DEVBOX_FB_EXTRA: ${FB_EXTRA:-work:/work}
+      DSH_WEB_PORT: ${DSH_WEB_PORT:-8080}
+      DSH_PROFILE: ${DSH_PROFILE:-web}
+      DSH_HOME: /home/${DEV_USER:-dev}/.dsh
+      DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS}
+    ports:
+      - "${PORTS:-18080:8080}"          # 单映射形态；多映射用 override 文件列表
+    volumes:
+      - ${WORK_DIR:-./runtime/work}:${WORK_DIR:-./runtime/work}
+      - ${WORK_DIR:-./runtime/work}:/work
+      - ${HOME_DIR:-./runtime/dev-home}:/home/${DEV_USER:-dev}
+      - ${DSH_HOME_HOST:-./runtime/dsh-home}:/home/${DEV_USER:-dev}/.dsh
+      - ../services:/etc/supervisor/conf.d-dsh:ro
+      - ../services/supervisord-main.conf:/etc/supervisor/supervisord-dsh.conf:ro
+      - ../services/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
+      - ../dsh-plugins:/usr/local/bin/dsh-plugins:ro
+      - ../devbox-dsh.sample.yaml:/opt/dsh-sample.yaml:ro
+    expose:
+      - "${DSH_WEB_PORT:-8080}"
+
+networks:
+  ai-infra-net:
+    external: true

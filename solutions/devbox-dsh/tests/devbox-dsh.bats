@@ -208,24 +208,16 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
 }
 
 # ── 特性门（旧镜像未含特性时 skip，CI 重建镜像后自动全量）────────────
-feature_ready() {
-    docker exec "$CONTAINER" sh -c "grep -q 'devbox-welcome' /etc/zsh/zprofile 2>/dev/null || grep -q '工作区 /work' /usr/local/bin/entrypoint.sh" >/dev/null 2>&1
-}
-
 @test "⑫ work 工作区: /work dev 可读写（touch+rm）+ ~/work 入口" {
     run helper_ssh 'touch /work/.devbox-work-probe && rm /work/.devbox-work-probe && echo work-ok'
     [ "$status" -eq 0 ]
     [[ "$output" == *work-ok* ]]
     echo "  /work 可创建可删除（dev 用户，work bind 挂载）" >&3
-    if feature_ready; then
-        run helper_ssh 'readlink ~/work'
-        [ "$status" -eq 0 ]
-        last=$(echo "$output" | tail -1)
-        echo "  ~/work → $last" >&3
-        [ "$last" = "/work" ]
-    else
-        skip "~/work 入口为镜像内 entrypoint 特性（CI 重建后生效）"
-    fi
+    run helper_ssh 'readlink ~/work'
+    [ "$status" -eq 0 ]
+    last=$(echo "$output" | tail -1)
+    echo "  ~/work → $last" >&3
+    [ "$last" = "/work" ]
 }
 
 @test "⑬ ttyd 启动目录=/work（登录即工作区——非仅回显）" {
@@ -241,7 +233,6 @@ feature_ready() {
 
 @test "⑭ FileBrowser 多目录 symlink 农场: DEVBOX_FB_EXTRA 配置项并入根内" {
     [ -n "${DEVBOX_FB_EXTRA:-}" ] || skip "当前配置为单根（filebrowser_root 列表形态才触发多目录）"
-    feature_ready || skip "镜像未含多目录特性（CI 重建后生效）"
     for spec in $DEVBOX_FB_EXTRA; do
         name="${spec%%:*}"
         run docker exec "$CONTAINER" sh -c "ls -ld /home/$DEV_USER/$name 2>/dev/null"
@@ -263,7 +254,6 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
 }
 
 @test "⑮ 容器 IP 运行态解析: entrypoint 状态行（docker logs 排查通道；用户横幅在宿主侧 make up）" {
-    docker logs "$CONTAINER" 2>&1 | grep -q '容器 IP' || skip "镜像未含 IP 提示特性（CI 重建后生效）"
     run docker logs "$CONTAINER" 2>&1
     ip_line=$(echo "$output" | grep -m1 '容器 IP')
     echo "  状态行: $ip_line" >&3
@@ -359,9 +349,6 @@ echo "401gate=$C1 title=$TI invalid=$C2 valid303=$C3 cookie200=$C4 html=$HT"'
 
 @test "⑯d 干净基座: 镜像零专属烘焙断言 + dsh-plugins install dshmarket 运行期装载" {
     # v4 瘦身架构：镜像仅 dsh 应用本体（零 conf/脚本/插件烘焙）——运行期 CLI 装载
-    if [ -d /opt/dsh-appdata ]; then
-        skip "当前镜像为 25 插件全烘焙 era（CI slim 镜像重建后全量对齐）"
-    fi
     run docker exec "$CONTAINER" sh -c 'test ! -e /opt/dsh-appdata && test ! -e /usr/local/bin/devbox-dsh-web.sh && echo 零专属烘焙 ✓'
     [ "$status" -eq 0 ]
     echo "  $output" >&3

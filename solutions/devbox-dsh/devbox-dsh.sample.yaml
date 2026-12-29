@@ -75,14 +75,14 @@ volumes:
   # 用户数据 bind mount（D25：宿主↔容器同路径挂载 + 容器内固定 /work 工作区双映射，
   # 权限一致可创建可删除——entrypoint 启动归一 + make up 预创建兜底）
   # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（同路径可见 + 容器内 /work 可见）
-  work: .
+  work: runtime/work
   # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件、authorized_keys
   # 与 DSH 数据目录 ~/.dsh——profiles/已装插件随卷持久，升级镜像不丢插件）
   # 默认：devbox-dsh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
   # 用户 HOME 宿主目录（纯本地化拍板：命名卷退役→bind——/home/dev 整体落宿主本地
   # 目录：omz/lazyvim/ssh/环境随目录持久；volume-init 铺入语义由 entrypoint 运行时
   # 链覆盖）。**git 自管 ~/.dsh 时注意**：本目录下 dsh-home/ 即 DSH 数据目录
-  home: dev-home
+  home: runtime/dev-home
 
 # ── FileBrowser 挂载根（配置化；支持多目录）─────────────────────────
 # filebrowser 数据视图根（容器内路径）。形态一=单根（字符串）：
@@ -120,7 +120,7 @@ dsh:
   # /home/dev/.dsh——插件清单/配置持久化于宿主本地目录，git 备份自然适用（node_modules
   # 由 dsh-home/.gitignore 排除）；Makefile up 自动预创建+PUID:PGID chown+权限一致硬检测
   # 默认：dsh-home（=本方案目录下 dsh-home/）；可取值：相对（方案目录下）或宿主绝对路径
-  dsh_home: dsh-home
+  dsh_home: runtime/dsh-home
   # 访问信任白名单（authority=Host 头字面值 **host:port 形态**）：空列表=渲染期自动
   # 推导 localhost/127.0.0.1/LAN_IP × 客户端可见端口（ports 映射宿主端口优先）+
   # gateway_authority（如配置，自动补 :443）；手配条目**必须带端口**——裸主机名条目
@@ -145,30 +145,30 @@ dsh:
   # make plugins ARGS="install <插件名>..."；幂等、失败清单不阻塞、pending 场景
   # 如实提示依赖服务）。逐项用途可后补：
   plugins:
-    - "@liustack/modlens"                       # （用途后补）
-    - "@liustack/modsearch"                     # （用途后补）
-    - "@michengai/dsh-agency-agents"            # （用途后补）
-    - "@michengai/dsh-automation"               # （用途后补）
-    - "@michengai/dsh-skills-manager"           # （用途后补）
-    - "@y1x1n/dsh-prompt-optimizer"             # （用途后补）
-    - "billion-context"                         # （用途后补）
-    - "ds-harness-remote"                       # （用途后补）
-    - "dsh-better-sidebar"                      # （用途后补）
+    - "@liustack/modlens"                       # 图像/截图理解
+    - "@liustack/modsearch"                     # 联网搜索
+    - "@michengai/dsh-agency-agents"            # 领域专家团队委派
+    - "@michengai/dsh-automation"               # 自动化任务编排
+    - "@michengai/dsh-skills-manager"           # 技能包管理
+    - "@y1x1n/dsh-prompt-optimizer"             # 提示词优化
+    - "billion-context"                         # 超长上下文扩展
+    - "ds-harness-remote"                       # 远程会话接入
+    - "dsh-better-sidebar"                      # 侧栏增强
     - "dsh-cnb"                                 # CNB 账号/仓库/云环境工具组
-    - "dsh-config-sync-plugin"                  # （用途后补）
-    - "dsh-context"                             # （用途后补）
+    - "dsh-config-sync-plugin"                  # 配置跨机同步（git）
+    - "dsh-context"                             # 上下文管理
     - "dsh-github-flow"                         # GitHub PR/Issue 协作流程
-    - "dsh-image-gen"                           # （用途后补）
-    - "dsh-mermaid"                             # （用途后补）
+    - "dsh-image-gen"                           # 图像生成
+    - "dsh-mermaid"                             # Mermaid 图表渲染
     - "dsh-mnemon"                              # 记忆中心（runtime/project 记忆）
-    - "dsh-notify-me"                           # （用途后补）
-    - "dsh-remote"                              # （用途后补）
-    - "dsh-rtk-workbench"                       # （用途后补）
-    - "dsh-search-index"                        # （用途后补）
-    - "dsh-session-manager"                     # （用途后补）
-    - "dsh-subagent-workspace-ui"               # （用途后补）
-    - "dsh-tool-manager"                        # （用途后补）
-    - "dsh-voice-mode"                          # （用途后补）
-    - "dshmarket"                               # （用途后补；社区插件市场）
+    - "dsh-notify-me"                           # 消息通知
+    - "dsh-remote" # 远程桌面/控制
+    - "dsh-rtk-workbench"                       # RTK 工作台
+    - "dsh-search-index"                        # 本地搜索索引
+    - "dsh-session-manager"                     # 会话管理
+    - "dsh-subagent-workspace-ui"               # 子代理工作区 UI
+    - "dsh-tool-manager"                        # 工具管理面板
+    - "dsh-voice-mode"                          # 语音交互
+    - "dshmarket"                               # 社区插件市场（核心）
     # 访问认证插件（推荐）：远程访问用户名/密码认证+会话管理（首装后重启 dsh web 生效）
     - "dsh-web-startup-auth"                    # 远程访问认证（用户名/密码+会话+限流）

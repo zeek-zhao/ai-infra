@@ -17,6 +17,13 @@
 2. `make up` → 预期横幅：四服务端口+带 token 登录链接+「干净基座」插件行（首次约 1-3 分钟）
 3. `make check` → 预期 `[check] 全部通过`（含 dsh_home 权限一致硬检测）→ 浏览器打开横幅链接 → `<title>DeepSeek Harness`
 
+## 1b. compose 形态（可选——与 make 链等价）
+
+- `make env`：devbox-dsh.yaml → .env 同源渲染（compose 环境配置；0600 不入库）
+- `docker compose --env-file .env up -d`：compose 部署（等价 make up；配置目录 runtime/ 自动创建）
+- `docker compose --env-file .env down` / `logs -f devbox-dsh`：下线/日志
+- Makefile up/down/logs/reload 已是 compose 薄层包装——日常用 make 目标即可
+
 ## 2. 插件安装与使用
 
 1. `make plugins ARGS="available"` → 25 项参考清单（单源=sample）；`make plugins ARGS="pending"` → 依赖服务等待形态取证
