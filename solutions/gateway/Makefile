@@ -73,6 +73,18 @@ CF_API_KEY      ?= $(call yml,api_key)
 CF_EMAIL        ?= $(call yml,email)
 CF_HOSTNAME     ?= $(call yml,hostname)
 
+
+# Stage2 依次登录+全量服务+探针（前置=Stage1 网络准备完成——人工连通确认后执行）
+.PHONY: next
+next: $(DEPLOY_CFG)
+	@test -f $(SOL_DIR)/state/stage1.done || { echo "⏸ 前置缺失：stage1.done 不在位——请先 make up（Stage1 网络准备+连通确认）"; exit 1; }
+	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
+		--deploy-root $(DEPLOY_ROOT) \
+		--solution $(SOLUTION) \
+		--stage2 \
+		--config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy-next.log 2>&1 \
+		|| { tail -12 $(SOL_DIR)/logs/deploy-next.log; exit 1; }
+	@echo "gateway Stage2 完成（四门终清单见终端/VPN 管理页）"
 .DELETE_ON_ERROR:
 
 .PHONY: up down logs certs check reload config perm-check help
@@ -149,16 +161,17 @@ check: certs perm-check $(DEPLOY_CFG)
 		--skip-preflight=false
 
 up: certs perm-check $(DEPLOY_CFG)
-	@mkdir -p $(SOL_DIR)/logs
+	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/output/state
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
+		--stage1 \
 		--config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy.log 2>&1 \
 		|| { tail -12 $(SOL_DIR)/logs/deploy.log; exit 1; }
-	@echo "gateway 部署完成（verdict 见 output/reports/report.yaml；全量日志 output/logs/）"
-	@echo "── 四门地址清单 ──"
-	@python3 -c "import json,sys; d=json.load(sys.stdin); [print(f'  {k}: {v}') for k,v in d.items()]" $(SOL_DIR)/reports/vpn/addresses.json 2>/dev/null \
-		|| echo "  局域网: http://$(shell hostname -I | awk '{print $$1}'):$(HTTPS_HOST_PORT)/  （其余三门由组网件注册后以 /vpn/ 管理页为准）"
+	@echo "── Stage1 网络准备完成——各网段 IP 清单 ──"
+	@grep -A6 "各网段 IP 清单" $(SOL_DIR)/logs/deploy.log 2>/dev/null | head -6 \
+		|| echo "  （IP 清单见 $(SOL_DIR)/logs/deploy.log）"
+	@echo "⏸ 流程暂停——请手动测试各网段连通性；补齐凭据后重新 make up，或 make next 继续（仅就绪门）"
 
 down:
 	docker rm -f gateway 2>/dev/null || true

@@ -25,11 +25,7 @@ MAPPING = {
     "image": "IMAGE_REF",
     "tls_cert": "TLS_CERT",
     "tls_key": "TLS_KEY",
-    # components.* 子键 → 组网件 env（deploy_suite_run -e 传导）
-    "components.tailscale": "GATEWAY_TAILSCALE",
-    "components.easytier": "GATEWAY_EASYTIER",
-    "components.cloudflared": "GATEWAY_CLOUDFLARED",
-    "components.vpn": "GATEWAY_VPN",
+    # （v4.2：components 组件对象形态——布尔由后置推导，见 GW_COMPONENTS 段）
 }
 
 # OPTIONAL MAPPING（需求方 2026-12-27 拍板：MAPPING 扩展 services.* 站点凭证键→
@@ -52,24 +48,39 @@ OPTIONAL_MAPPING = {
 
 
 def parse_yaml_flat(path):
-    """极简双层 YAML 读取（顶层键 + components 子键；无第三方依赖）。"""
+    """极简 YAML 读取（顶层键 + components 三层子键 components.<comp>.<key>；零依赖）。
+
+    v4.2 直接值形态：components 组件对象三层嵌套（tailscale.authkey 等）；
+    兼容 v4.1 布尔形态（components.tailscale: false）。
+    """
     out = {}
     cur_top = None
+    cur_sub = None
     with open(path, encoding="utf-8") as fh:
         for line in fh:
             line = line.rstrip("\n")
             if not line.strip() or line.strip().startswith("#"):
                 continue
+            indent = len(line) - len(line.lstrip(" "))
             m = re.match(r"^(\w+):\s*(.*)$", line)
-            if m:
+            if m and indent == 0:
                 cur_top = m.group(1)
-                val = m.group(2).strip()
+                cur_sub = None
+                val = m.group(2).strip().strip(chr(34)).strip(chr(39))
                 if val:
                     out[cur_top] = val
                 continue
             m = re.match(r"^\s+(\w+):\s*(.*)$", line)
             if m and cur_top:
-                out[f"{cur_top}.{m.group(1)}"] = m.group(2).strip()
+                val = m.group(2).strip().strip(chr(34)).strip(chr(39))
+                if indent >= 4 and cur_sub and cur_top == "components":
+                    # v4.2 三层：components.<comp>.<key>（直接值/文件路径形态）
+                    out[f"components.{cur_sub}.{m.group(1)}"] = val
+                    continue
+                cur_sub = m.group(1)
+                if val:
+                    out[f"{cur_top}.{cur_sub}"] = val
+                continue
     return out
 
 
@@ -98,6 +109,25 @@ def main():
     # PUID/PGID auto → 宿主探测（部署语境）
     if src.get("puid") in (None, "", "auto"):
         lines.append(f"PUID_AUTO={src.get('puid', 'auto')}")
+    # v4.2 组件对象形态：components.<comp> 在场=组网件 env true（兼容布尔形态）；
+    # 凭据/配置三层键 → env 直出（deploy.py answers 消费——直接值/文件路径形态）
+    for comp in ("tailscale", "easytier", "cloudflared"):
+        # v4.2 对象形态：任一三层键在场=启用；兼容布尔形态（false=关）
+        comp_on = any(k.startswith(f"components.{comp}.") for k in src) or \
+            src.get(f"components.{comp}") not in (None, "false", "", "none")
+        lines.append(f"GATEWAY_{comp.upper()}={'true' if comp_on else 'false'}")
+    lines.append(f"GATEWAY_VPN={src.get('components.vpn', 'none')}")
+    for sem, var in (("components.tailscale.authkey", "TS_AUTHKEY"),
+                     ("components.tailscale.api_key", "TS_API_KEY"),
+                     ("components.tailscale.hostname", "TS_HOSTNAME"),
+                     ("components.easytier.config_file", "EASYTIER_CONFIG_FILE"),
+                     ("components.easytier.gate_ip", "EASYTIER_GATE_IP"),
+                     ("components.cloudflared.email", "CF_EMAIL"),
+                     ("components.cloudflared.api_key", "CF_API_KEY"),
+                     ("components.cloudflared.hostname", "CF_HOSTNAME")):
+        val = src.get(sem)
+        if val:
+            lines.append(f"{var}={val}")
     if missing:
         print("缺失语义键: " + " ".join(missing), file=sys.stderr)
         return 1
