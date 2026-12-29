@@ -38,7 +38,9 @@ setup_file() {
   sed -i 's/^https_host_port: 8000$/https_host_port: 18000/' "$CFG"
   LAN_PORT=18000
   make -C "$SOL" certs DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-certs.log 2>&1
-  make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-up.log 2>&1
+  # ①~⑫ 断言对象=网关本体形态（STAGE=full 全链：Stage1 网络+网关容器+探针）
+  make -C "$SOL" full DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-up.log 2>&1
+  make -C "$SOL" next DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >>/tmp/gw-bats-up.log 2>&1
 }
 
 teardown_file() {
