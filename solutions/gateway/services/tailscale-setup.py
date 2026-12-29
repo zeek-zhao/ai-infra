@@ -97,9 +97,30 @@ def main():
             write_state({"ok": False, "mode": "login-url", "url": url})
             return 0
         # Stage1 join-only 模式：单次 up 快速失败不挂等待（IP 清单即时如实标注）
-        if os.environ.get("TS_JOIN_ONLY") == "1":
+        if os.environ.get("TS_JOIN_ONLY") == "1" and r.returncode != 0:
             log(f"join-only: tailscale up 失败 rc={r.returncode}: {(r.stderr or '')[-160:]}（单次快速失败——凭据核验后重试）")
             write_state({"ok": False, "mode": "error", "detail": (r.stderr or "")[-160:]})
+            return 0
+        if os.environ.get("TS_JOIN_ONLY") == "1" and r.returncode == 0:
+            # join 成功：ip4/MagicDNS 域名探测+官方证书拉取+落盘（Stage1 产物）
+            ip4 = sh(["tailscale"] + sock + ["ip", "-4"]).stdout.strip()
+            st, d = api("GET", "/tailnet/-/devices")
+            dns_name = ""
+            for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
+                if (x.get("hostname") or x.get("name", "")).split(".")[0] == TS_NAME.split(".")[0]:
+                    dns_name = (x.get("name") or x.get("hostname") or "").rstrip(".")
+                    break
+            cdir = os.environ.get("TS_CERT_DIR", "/etc/caddy/certs-ts")
+            if dns_name:
+                try:
+                    os.makedirs(cdir, exist_ok=True)
+                    sh(["tailscale"] + sock + ["cert", "--cert-file", os.path.join(cdir, "ts.crt"),
+                        "--key-file", os.path.join(cdir, "ts.key"), dns_name], timeout=180)
+                    log(f"官方证书拉取成功: {dns_name}")
+                except Exception as exc:
+                    log(f"cert 拉取失败（不影响 IP 清单）: {exc}")
+            write_state({"ok": True, "ip4": ip4, "name": TS_NAME,
+                         "dns_name": dns_name, "tls": bool(dns_name)})
             return 0
         # up 失败重试（reusable key 连续删建存在服务端频控/时序——冷却 60s 一次重试）
         log(f"tailscale up 失败 rc={r.returncode}: {(r.stderr or '')[-160:]}（冷却递增重试 60/90/120s——reusable key 连续删建频控）")

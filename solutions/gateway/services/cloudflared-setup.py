@@ -36,11 +36,26 @@ def log(msg):
     print("cloudflared-setup: %s" % msg, flush=True)
 
 
+AUTH_MODE = "global-key"
+
+
+def _headers():
+    """认证头（按探测定的形态：global-key=双头 / api-token=Bearer）。"""
+    req = urllib.request.Request(API)
+    if AUTH_MODE == "api-token":
+        req.add_header("Authorization", f"Bearer {CF_API_KEY}")
+    else:
+        req.add_header("X-Auth-Email", CF_EMAIL)
+        req.add_header("X-Auth-Key", CF_API_KEY)
+    return req
+
+
 def api(method, path, body=None):
     data = json.dumps(body).encode() if body else None
+    req = _headers()
     req = urllib.request.Request(API + path, data=data, method=method)
-    req.add_header("X-Auth-Email", CF_EMAIL)
-    req.add_header("X-Auth-Key", CF_API_KEY)
+    for hk, hv in (_headers().headers or []):
+        req.add_header(hk, hv)
     if body:
         req.add_header("Content-Type", "application/json")
     try:
@@ -50,6 +65,30 @@ def api(method, path, body=None):
         return e.code, json.loads(e.read().decode())
     except Exception as e:
         return 0, {"errors": [{"message": str(e)}]}
+
+
+def detect_auth_mode():
+    """双形态探测：Global Key 双头（/user）→6003 自动切 Bearer API Token 重试。
+
+    需求方 api_key 形态不定（Global Key 37hex=双头 / API Token 40+ch=Bearer）——
+    两形态各探测一次，命中即锁定 AUTH_MODE（零手动区分）。
+    """
+    global AUTH_MODE
+    st, d = api("GET", "/user")
+    res = d.get("result") or {}
+    if st == 200 and res.get("id"):
+        return True
+    if st in (400, 403) or any(e.get("code") == 6003 for e in d.get("errors", [])):
+        log("Global Key 双头被拒（6003）——自动尝试 Bearer API Token 形态")
+        AUTH_MODE = "api-token"
+        st, d = api("GET", "/user/tokens/verify")
+        res = d.get("result") or {}
+        if st == 200 and (res.get("status") == "active" or res.get("id")):
+            log("API Token 形态核验通过（Bearer）")
+            return True
+        for e in d.get("errors", [])[:2]:
+            log(f"  API errors: {e.get('code')} {e.get('message', '')[:70]}")
+    return False
 
 
 def write_state(st):
@@ -64,13 +103,10 @@ def main():
         log("CF 双头凭据缺失（CF_EMAIL/CF_API_TOKEN）——cloudflared 门跳过")
         write_state({"ok": False, "mode": "no-credential"})
         return 0
-    # ① 认证核验（Global API Key 形态=GET /user）
-    st, d = api("GET", "/user")
-    res = d.get("result") or {}
-    if st != 200 or not res.get("id"):
-        log("认证核验失败——检查 CF_EMAIL/CF_API_KEY（X-Auth 双头）")
-        for e in d.get("errors", [])[:2]:
-            log(f"  API errors: {e.get('code')} {e.get('message', '')[:70]}")
+    # ① 认证核验（双形态自动探测：Global Key 双头 / API Token Bearer）
+    if not detect_auth_mode():
+        log("认证核验失败——两种形态均被拒：Global Key 需 37hex（X-Auth-Email+X-Auth-Key 双头）/"
+            "API Token 需 40 位+（Bearer）——核对 email+key 配对")
         write_state({"ok": False, "mode": "auth-fail"})
         return 0
     log(f"认证核验通过（账户 {str(res.get('id', ''))[:12]}…）")

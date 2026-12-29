@@ -957,53 +957,91 @@ def deploy_suite_run(argv):
             lan_ip = _sh(["hostname", "-I"], capture=True).stdout.split()[0]
         except Exception:
             lan_ip = ""
-        lan_port = declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT") or "8000"
-        gate_log.append(("局域网", f"https://{lan_ip}:{lan_port}/", "就绪"))
+        lan_port = answers.get("HTTPS_HOST_PORT") or declkv.get("HTTPS_HOST_PORT") or \
+            declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT") or "8000"
+        gate_log.append(("局域网", f"https://{lan_ip}:{lan_port}/", "就绪",
+                         "浏览器首访手动信任自签证书（多 SAN）", ""))
+        gate_json = {}
+        for gate, fname in (("tailscale", "tailscale.json"),
+                            ("easytier", "easytier.json"),
+                            ("cloudflared", "cloudflared.json")):
+            try:
+                gate_json[gate] = json.loads(_sh(
+                    ["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                     "cat", "/opt/ai-infra/reports/vpn/" + fname], capture=True).stdout or "{}")
+            except Exception:
+                gate_json[gate] = {}
         if "tailscale" in ready_gates:
             emit("INFO", "[Stage1][Tailscale] join-only 开始（单次 up 快速失败不挂等待）")
             ts_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
                          "env", "TS_JOIN_ONLY=1", "python3", "/opt/ai-infra/scripts/tailscale-setup.py"],
                         capture=True)
             emit("INFO", "[Stage1][Tailscale] join-only done rc=%d (%.1fs)" % (ts_rc.returncode, _t.time() - t_stage))
-            try:
-                tsj = json.loads(_sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
-                                      "cat", "/opt/ai-infra/reports/vpn/tailscale.json"], capture=True).stdout or "{}")
-                ts_ip = tsj.get("ip4") or ""
-                ts_dns = tsj.get("dns_name") or ""
-                gate_log.append(("Tailscale", (f"https://{ts_dns}/" if ts_dns else f"http://{ts_ip}:443/"),
-                                 "就绪" if tsj.get("ok") else "up 失败（凭据/网络核验）"))
-            except Exception:
-                gate_log.append(("Tailscale", "", "状态未就绪（tailscale.json 未落盘）"))
+        tsj = gate_json.get("tailscale", {})
+        if "tailscale" not in ready_gates:
+            gate_log.append(("Tailscale", "", "⏭ 跳过",
+                             "凭据待补（components.tailscale.authkey/api_key）", "填凭据后重新 make up"))
+        elif tsj.get("ok") and tsj.get("dns_name"):
+            gate_log.append(("Tailscale", f"https://{tsj['dns_name']}/", "就绪（官方证书）",
+                             "Let's Encrypt——浏览器零警告", ""))
+        elif tsj.get("ok") and tsj.get("ip4"):
+            gate_log.append(("Tailscale", f"http://{tsj['ip4']}:443/", "就绪（IP 直连）",
+                             "官方证书未拉取（tailnet HTTPS 未开）", ""))
+        elif tsj.get("mode") == "login-url":
+            gate_log.append(("Tailscale", "", "未就绪",
+                             "authkey 需网页登录确认（login-url 已采集）", "访问登录 URL 后重试"))
         else:
-            gate_log.append(("Tailscale", "", "⏭ 跳过（凭据待补）"))
+            detail = (tsj.get("detail") or "tailscale.json 未落盘")[:80]
+            gate_log.append(("Tailscale", "", "未就绪",
+                             detail, "核对 authkey 有效期（login.tailscale.com→Keys）后重新 make up"))
         if "easytier" in ready_gates:
             emit("INFO", "[Stage1][EasyTier] toml 挂载核验+启动（固定 IP）")
             et_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
                          "python3", "/opt/ai-infra/scripts/easytier-setup.py"], capture=True)
             emit("INFO", "[Stage1][EasyTier] done rc=%d (%.1fs)" % (et_rc.returncode, _t.time() - t_stage))
-            try:
-                etj = json.loads(_sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
-                                      "cat", "/opt/ai-infra/reports/vpn/easytier.json"], capture=True).stdout or "{}")
-                gate_log.append(("EasyTier", (f"https://{etj.get('ip4')}/" if etj.get("ip4") else ""),
-                                 ("就绪（固定）" if etj.get("ok") else "启动异常")))
-            except Exception:
-                gate_log.append(("EasyTier", "", "状态未就绪"))
+        etj = gate_json.get("easytier", {})
+        if "easytier" not in ready_gates:
+            gate_log.append(("EasyTier", "", "⏭ 跳过",
+                             "凭据待补（components.easytier.config_file）", "填实际 toml 路径后重新 make up"))
+        elif etj.get("ip4"):
+            gate_log.append(("EasyTier", f"https://{etj['ip4']}/",
+                             "IP 已分配（tun 在位）",
+                             f"固定 IP={etj.get('static_ip') or etj['ip4']}",
+                             "对端网络在线后网内直连"))
         else:
-            gate_log.append(("EasyTier", "", "⏭ 跳过（凭据待补）"))
+            gate_log.append(("EasyTier", "", "未就绪",
+                             (etj.get("mode") or "easytier.json 未落盘")[:60],
+                             "核对 toml dhcp/ipv4 后重新 make up"))
         if "cloudflared" in ready_gates:
             emit("INFO", "[Stage1][cloudflared] tunnel 创建+token（域名登录在 Stage2）")
             cf_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
                          "python3", "/opt/ai-infra/scripts/cloudflared-setup.py"], capture=True)
             emit("INFO", "[Stage1][cloudflared] done rc=%d (%.1fs)" % (cf_rc.returncode, _t.time() - t_stage))
-            gate_log.append(("cloudflared", "", "tunnel 已创建（域名登录在 Stage2）"))
+        cfj = gate_json.get("cloudflared", {})
+        if "cloudflared" not in ready_gates:
+            gate_log.append(("cloudflared", "", "⏭ 跳过",
+                             "凭据待补（components.cloudflared.email/api_key 成对）", "填凭据后重新 make up"))
+        elif cfj.get("ok") and cfj.get("public"):
+            gate_log.append(("cloudflared", cfj["public"] + "/", "就绪（CF 边缘证书）",
+                             f"tunnel={cfj.get('tunnel_id', '')[:12]}", ""))
+        elif cfj.get("mode") == "auth-fail":
+            gate_log.append(("cloudflared", "", "未就绪",
+                             "双头认证被拒（6003）——api_key 形态非 Global Key（37hex）",
+                             "dash.cloudflare.com→My Profile→API Tokens→Global API Key 重新查看后更新"))
         else:
-            gate_log.append(("cloudflared", "", "⏭ 跳过（凭据待补）"))
+            gate_log.append(("cloudflared", "", "未就绪",
+                             (cfj.get("mode") or "cloudflared.json 未落盘")[:60],
+                             "核对凭据后重新 make up"))
 
         # IP 清单打印 + stage1.done 状态记忆
         emit("INFO", "[Stage1] done (%.1fs) —— 网络已就绪（就绪门 %d/4）" % (_t.time() - t_stage, len(ready_gates)))
         print("── 各网段 IP 清单（Stage1 网络准备完成）──")
-        for gname, gurl, gstat in gate_log:
+        for gname, gurl, gstat, reason, hint in gate_log:
             print(f"  {gname}: {gurl or '—'}  [{gstat}]")
+            if reason:
+                print(f"      原因: {reason}")
+            if hint:
+                print(f"      下一步: {hint}")
         done_mark = os.path.join(sol_dir, "state", "stage1.done")
         os.makedirs(os.path.dirname(done_mark), exist_ok=True)
         with open(done_mark, "w", encoding="utf-8") as fh:
