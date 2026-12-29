@@ -19,7 +19,7 @@ if [ "$PUID" = "0" ]; then
   echo "[entrypoint] PUID=0 root 直跑（显式 root 语义）"
   if [ "$#" -eq 0 ]; then
     mkdir -p /tmp/mcp-gw-logs && chmod 0777 /tmp/mcp-gw-logs 2>/dev/null || true
-    echo "[entrypoint] supervisor 四站编排启动（sse: 8888 github/8890 gerrit/8891 atlassian/8892 jenkins）"
+    echo "[entrypoint] supervisor 四站编排启动（内网口自 18001 起顺序分配——详见渲染 Caddyfile/supervisord conf）"
     exec /usr/bin/supervisord -n -c /etc/supervisor/conf.d/mcp-gw.conf
   fi
   exec "$@"
@@ -97,11 +97,11 @@ if [ -f /etc/supervisor/conf.d-mcp/supervisord.conf ]; then
 exec gosu "${PUID}:${PGID}" /usr/bin/supervisord -n -c /etc/supervisor/conf.d-mcp/supervisord.conf
 fi
 
-# 执行分流（四站 sse 编排为缺省：supervisord 四程序——8888 github/8890 gerrit/
+# 执行分流（四站 sse 编排为缺省：supervisord 程序×N——内网口自 18001 起顺序分配
 # 8891 atlassian/8892 jenkins；显式传参=自定义单进程 gosu 直跑形态）
 if [ "$#" -eq 0 ]; then
   mkdir -p /tmp/mcp-gw-logs && chmod 0777 /tmp/mcp-gw-logs 2>/dev/null || true
-  echo "[entrypoint] supervisor 四站编排启动（sse: 8888 github/8890 gerrit/8891 atlassian/8892 jenkins）"
+  echo "[entrypoint] supervisor 四站编排启动（内网口自 18001 起顺序分配——详见渲染 Caddyfile/supervisord conf）"
   exec gosu "$PUID:$PGID" /usr/bin/supervisord -n -c /etc/supervisor/conf.d/mcp-gw.conf
 fi
 exec gosu "$PUID:$PGID" "$@"

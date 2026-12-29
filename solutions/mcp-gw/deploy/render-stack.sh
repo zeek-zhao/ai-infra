@@ -1,18 +1,18 @@
 #!/usr/bin/env python3
 # solutions/mcp-gw/deploy/render-stack.sh —— mcp-gw.yaml（services 矩阵）→ 部署栈渲染
-# 需求方 2026-12-28 拍板 v3：单端口 HTTPS（caddy 443 TLS 终止+路径路由+SSE 透传）+
+# 需求方 2026-12-28 拍板 v3：单端口 HTTPS（caddy :80 HTTP+路径路由+SSE 透传）+
 # supergateway 实例×N（内网端口自动分配）+ supervisor conf 由 services 矩阵渲染生成
 # （配置驱动——静态 conf 缺失根除）。
 #
 # 用法: render-stack.sh <mcp-gw.yaml> <渲染输出目录>
 # 产物:
 #   <out>/supervisord.conf          caddy + supergateway×N 编排（容器内 /etc/mcp-gw/render/ 挂载）
-#   <out>/Caddyfile                 :443 TLS + handle_path /<station>/<user>/* 路径路由
+#   <out>/Caddyfile                 :80 HTTP + handle_path /<station>/<user>/* 路径路由
 #   <out>/env/<station>-<user>.sh   每实例凭证 env（sh 可 source；宿主侧 0600）
 #   <out>/gerrit/<user>.json        gerrit 官方配置文件（0600）
 # 依赖: python3 + PyYAML（宿主侧工具）
 #
-# URL 形态: https://<宿主>:<ports 映射口>/<station>/<user>/sse（caddy 443 TLS 终止 +
+# URL 形态: http://<宿主>:<ports 映射口>/<station>/<user>/sse（caddy :80 HTTP +
 # handle_path 剥前缀 → supergateway 实例 /sse）；/message 同路由透传。
 import json
 import os
@@ -124,13 +124,12 @@ for station, user, iport, _ in instances:
     ]
 open(os.path.join(out, "supervisord.conf"), "w", encoding="utf-8").write("\n".join(lines) + "\n")
 
-# ── Caddyfile（:443 TLS + handle_path 路径路由，flush_interval -1=SSE 不缓冲）──
+# ── Caddyfile（:80 HTTP + handle_path 路径路由，flush_interval -1=SSE 不缓冲）──
 cl = [
     "{",
     "\tauto_https off",
     "}",
-    ":443 {",
-    "\ttls /etc/mcp-gw/tls/mcp-gw.crt /etc/mcp-gw/tls/mcp-gw.key",
+    ":80 {",
 ]
 for station, user, iport, _ in instances:
     cl += [
@@ -151,29 +150,6 @@ cl += [
 	"\t}",
 	"}",
 	"",
-]
-# HTTP 双形态（需求方拍板 A+B，round-19）：容器 :80 HTTP 站点——agent 导入即连零 TLS 摩擦；
-# 443 HTTPS 保持浏览器/加密形态。路由与 HTTPS 同构（含 mcp-config-http.json）。
-cl += [":80 {"]
-for station, user, iport, _ in instances:
-    cl += [
-        "\thandle_path /%s/%s/* {" % (station, user),
-        "\t\treverse_proxy 127.0.0.1:%d {" % iport,
-        "\t\t\tflush_interval -1",
-        "\t\t}",
-        "\t}",
-    ]
-cl += [
-    "\thandle /mcp-config-http.json {",
-    "\t\troot * /etc/mcp-gw/render",
-    "\t\tfile_server",
-    "\t}",
-    "\thandle {",
-    "\t\troot * /etc/mcp-gw/render",
-    "\t\tfile_server",
-    "\t}",
-    "}",
-    "",
 ]
 open(os.path.join(out, "Caddyfile"), "w", encoding="utf-8").write("\n".join(cl))
 
@@ -259,42 +235,24 @@ def _lan_ip():
 
 
 entry_host = str(cfg.get("entry_host") or _lan_ip())
-entry_port = hp[0].split(":")[0] if hp else "8888"
+entry_port = None
+for pair in hp:
+    try:
+            entry_port = hk
+            break
+    except ValueError:
+        continue
+entry_port = entry_port or "8889"
 mcp_servers = {}
 rows = []
 for station, user, _, _ in instances:
     name = "mcp-gw-%s-%s" % (station, user)
-    url = "https://%s:%s/%s/%s/sse" % (entry_host, entry_port, station, user)
+    url = "http://%s:%s/%s/%s/sse" % (entry_host, entry_port, station, user)
     mcp_servers[name] = {"url": url, "transport": "sse"}
     rows.append("<tr><td>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (station, user, url))
 mc = {"mcpServers": mcp_servers}
 open(os.path.join(out, "mcp-config.json"), "w", encoding="utf-8").write(json.dumps(mc, ensure_ascii=False, indent=2) + "\n")
 
-# HTTP 形态配置（round-19 需求方拍板 B）：URL=http://<LAN-IP>:<HTTP 口>/<station>/<user>/sse
-# HTTP 口推导=按 ports 实际（配啥用啥零硬编码）；无 :80 映射 → 不生成
-# mcp-config-http.json（降级明确：不产出误导性文件，说明页标注未启用+启用步骤）
-http_host_port = None
-for pair in hp:
-    try:
-        hk, cv = pair.split(":")
-        if cv.strip() == "80":
-            http_host_port = hk
-            break
-    except ValueError:
-        continue
-if http_host_port:
-    mc_http = {"mcpServers": {}}
-    for station, user, _, _ in instances:
-        name = "mcp-gw-%s-%s" % (station, user)
-        mc_http["mcpServers"][name] = {
-            "url": "http://%s:%s/%s/%s/sse" % (entry_host, http_host_port, station, user),
-            "transport": "sse",
-        }
-    open(os.path.join(out, "mcp-config-http.json"), "w", encoding="utf-8").write(json.dumps(mc_http, ensure_ascii=False, indent=2) + "\n")
-    http_enabled = True
-else:
-    http_enabled = False
-    print("HTTP 口未启用（ports 无 \"8889\": 80 形态映射）——mcp-config-http.json 不生成")
 
 page = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -303,39 +261,24 @@ page = """<!DOCTYPE html>
 code{background:#f4f4f4;padding:.1rem .3rem}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.3rem .6rem}
 .note{background:#fff8e1;padding:.6rem 1rem;border-left:4px solid #f0ad4e}</style></head><body>
 <h1>mcp-gw MCP 聚合网关</h1>
-<p>本服务将 github / jenkins / gerrit / atlassian 四站 MCP server 聚合为统一 SSE 接入点（单端口 HTTPS，TLS 终止于本网关）。</p>
+<p>本服务将 github / jenkins / gerrit / atlassian 四站 MCP server 聚合为统一 SSE 接入点（单端口 HTTP，round-22 拍板 HTTPS 移除）。</p>
 <h2>接入 URL（逐站清单——复制即用）</h2>
 <table><tr><th>站</th><th>用户</th><th>SSE URL</th></tr>
 __ROWS__
 </table>
 <h2>一键导入配置</h2>
-<p><a href="/mcp-config.json"><b>下载 mcp-config.json（HTTPS 加密形态）</b></a>——需先信任自签 CA（见下节）；<br>
-__HTTP_SECTION__全部站+用户条目一次打包，DSH/Magpie/通用 MCP 客户端导入即完成接入。</p>
-<h2>自签 CA 信任操作（HTTPS 形态需要；HTTP 形态可跳过）</h2>
-<p>证书文件：<code>mcp-gw.crt</code>（部署目录 output/certs/ 内；浏览器可直接下载 <code>https://本地址/mcp-gw.crt</code> 亦可——file_server 已暴露证书目录同级文件）。</p>
-<ul>
-<li><b>浏览器</b>：双击 crt → 安装证书 →「受信任的根证书颁发机构」存储（Windows）/钥匙串信任（macOS）。</li>
-<li><b>curl/命令行</b>：<code>curl --cacert mcp-gw.crt https://...</code>，或临时 <code>-k</code> 跳过校验。</li>
-<li><b>MCP 客户端（DSH/Magpie 等）</b>：客户端配置提供 CA/证书信任路径则指向 mcp-gw.crt；无该选项时用 HTTP 形态配置（mcp-config-http.json）。</li>
-<li><b>Node.js/Python 程序</b>：设置 NODE_EXTRA_CA_CERTS=<crt 路径> / REQUESTS_CA_BUNDLE=<crt 路径>。</li>
-</ul>
+<p><a href="/mcp-config.json"><b>下载 mcp-config.json（HTTP 导入即连形态）</b></a>——全部站+用户条目一次打包。
 <h2>HTTP 导入即连形态启用步骤</h2>
-<p>部署配置 ports 取消注释并含 <code>"8889": 80</code>（如 <code>["8888": 443, "8889": 80]</code>）→ <code>make reload</code> → 客户端导入 <a href="/mcp-config-http.json">mcp-config-http.json</a> 即连（零登录零 TLS）。口占用由 make check/up 预检拦截（撞车即报错引导改口）。</p>
+<p>部署配置 ports 取消注释并含 <code>["8889": 80]</code> → <code>make reload</code> → 客户端导入 <a href="/mcp-config.json">mcp-config.json</a> 即连（零登录零 TLS）。口占用由 make check/up 预检拦截（撞车即报错引导改口）。</p>
 <h2>接入方式</h2>
 <p>通用 MCP 客户端（mcpServers JSON 形态）——将下载的 JSON 合并进客户端配置即可；DSH/Magpie 在 MCP 配置落点粘贴同形条目（详见 USAGE §②/③④）。</p>
 <h2>注意事项</h2>
 <ul>
-<li>HTTPS 为<b>自签证书</b>：首次接入请信任 <code>mcp-gw.crt</code>（或客户端临时跳过校验）。</li>
 <li>凭证轮换：修改部署配置后 <code>make reload</code> 即热生效。</li>
-<li>零暴露默认：未开启 ports 映射时仅同网容器名 <code>https://mcp-gw:443</code> 可达。</li>
+<li>零暴露默认：未开启 ports 映射时仅同网容器名 <code>http://mcp-gw:80</code> 可达。</li>
 </ul>
 </body></html>
 """
-if http_enabled:
-    http_sec = '<a href="/mcp-config-http.json"><b>下载 mcp-config-http.json（HTTP 导入即连形态）</b></a>——零 TLS 摩擦，LAN 明文（可信环境假设）。\n<p>'
-else:
-    http_sec = '<p>【HTTP 导入即连形态未启用】部署配置 ports 增加 <code>"8889": 80</code> 映射 → <code>make reload</code> 后本页将出现 HTTP 配置下载。\n<p>'
-page = page.replace("__HTTP_SECTION__", http_sec)
 page = page.replace("__ROWS__", "\n".join(rows))
 open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(page)
 print("说明页/配置 JSON 生成: index.html + mcp-config.json（实例 %d 个）" % len(instances))

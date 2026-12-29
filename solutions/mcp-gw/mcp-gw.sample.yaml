@@ -1,17 +1,17 @@
 # =====================================================================
 # mcp-gw.sample.yaml —— mcp-gw 单端口 HTTPS v3 配置样例（需求方 2026-12-28 确认）
 # =====================================================================
-# 架构：caddy 443 TLS 终止 + services 矩阵路径路由（/<station>/<user>/sse）+
+# 架构：caddy :80 HTTP + services 矩阵路径路由（/<station>/<user>/sse）+
 #       supergateway 实例×N（内网端口自动分配，supervisord 编排自动重启）
 # 用法：
 #   1) make config（= cp mcp-gw.sample.yaml mcp-gw.yaml）
 #   2) 填写 services 矩阵（每站多用户多凭证——列表形态，每条=一个独立实例+接入 URL）
-#   3) make up（渲染 supervisord+Caddyfile → 直连部署 caddy 443 TLS）
-# 接入：https://<宿主IP>:<宿主口>/<station>/<user>/sse（自签 curl -k；详见 USAGE §②）
+#   3) make up（渲染 supervisord+Caddyfile → 直连部署 caddy :80 HTTP）
+# 接入：http://<宿主IP>:<宿主口>/<station>/<user>/sse（HTTP 导入即连；详见 USAGE §②）
 # =====================================================================
 # 说明：
 #   a) 值行禁加行内注释——注释一律写在键的上一行。
-#   b) 443 TLS 为镜像内置（caddy+certgen 证书自动挂载）——无需任何配置项；
+#   b) :80 HTTP 为镜像内置（caddy 监听）——无需任何配置项；
 #      宿主入口由 ports 映射（默认注释态=零暴露，验收手动打开）。
 #   c) services 每站列表形态：每条=一个用户（user 字段=接入 URL 的 <user> 段 +
 #      该站凭证属主）；多条目=多用户多实例并存。
@@ -20,12 +20,9 @@
 # ── 基础 ──
 # mcp-gw 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
 image: ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable
-# 宿主入口端口映射（1:1 规则特例：宿主 8888 → 容器 443 TLS——单端口 HTTPS 入口）
-# 默认注释态=零暴露（验收手动打开：取消注释 → make up → https://<宿主IP>:8888/...）
-# 可取值：["8888": 443]（HTTPS 形态——浏览器/信任后 agent）| ["8888": 443, "8889": 80]
-# （A+B 双形态——8080=HTTP 导入即连口，mcp-config-http.json URL 同步；LAN 明文=可信环境假设）
-# ports: ["8888": 443]
-# ports: ["8888": 443, "8889": 80]
+# 宿主入口端口映射（1:1 规则特例：宿主 8889 → 容器 80 HTTP——单端口 HTTP 入口）
+# 默认注释态=零暴露（验收手动打开：取消注释 → make up → http://<宿主IP>:8889/...）
+# ports: ["8889": 80]
 # 容器内进程运行身份（entrypoint 继承式归一——与宿主挂载权限一致）
 # 默认：auto（=宿主 id -u/id -g）；可取值：auto | 数值
 puid: auto
@@ -35,7 +32,7 @@ pgid: auto
 network: ai-infra-net
 
 # ── services 矩阵（每站列表形态：每条=一个用户实例+独立 sse 端点）──
-# 接入 URL：https://<宿主IP>:<宿主口>/<station>/<user>/sse
+# 接入 URL：http://<宿主IP>:<宿主口>/<station>/<user>/sse
 # 键名=各站官方 env 键名（直读零翻译注入实例）；逐项注释：语义/来源站/必填性
 
 # github 站（单实例聚合；token 可选——空=公共只读子集，真实检索数据需有效 token）

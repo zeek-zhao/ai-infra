@@ -47,7 +47,7 @@ make down     # 移除容器
 ```
 
 输出（直连 docker run 形态）：**零部署态文件落盘**——凭证经 -e 直接注入容器 env
-（不落盘，零入库红线更强）；部署结果=PROBE 就绪探针（90s 轮询容器内 8888）+
+（不落盘，零入库红线更强）；部署结果=PROBE 就绪探针（90s 轮询容器内 8889）+
 终端摘要；容器日志=`make logs`。
 
 **生效保证**：改凭证/配置后 `make reload`（=重新 `make up` 全链重建，容器 env 重读）；
@@ -61,16 +61,16 @@ cd solutions/mcp-gw && bats tests/mcp-gw.bats
 # 新版 bats（可选）：BATS_BIN=$HOME/.local/bin/bats bats --tap tests/mcp-gw.bats
 ```
 
-**逐站可复制冒烟命令**（sse-call.sh 两阶段调用器——v3 单端口 HTTPS 路径路由，
-每用户一个接入 URL；curl -k=自签信任形态）：
+**逐站可复制冒烟命令**（sse-call.sh 两阶段调用器——v3 单端口 HTTP 路径路由，
+每用户一个接入 URL；HTTP 导入即连形态）：
 
 ```bash
 cd solutions/mcp-gw/tests
-sh sse-call.sh https://127.0.0.1:8888/github/default tools/list                                # github 工具清单（48）
-sh sse-call.sh https://127.0.0.1:8888/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'   # github 真实检索
-sh sse-call.sh https://127.0.0.1:8888/jenkins/alice getJobs '{}'                               # jenkins 真实任务（<user>=部署配置用户）
-sh sse-call.sh https://127.0.0.1:8888/gerrit/alice get_most_recent_cl '{"user":"alice"}'       # gerrit 真实变更
-sh sse-call.sh https://127.0.0.1:8888/atlassian/alice confluence_search '{"query":"type=space","limit":3}'   # confluence 真实空间（token 须有效）
+sh sse-call.sh http://127.0.0.1:8889/github/default tools/list                                # github 工具清单（48）
+sh sse-call.sh http://127.0.0.1:8889/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'   # github 真实检索
+sh sse-call.sh http://127.0.0.1:8889/jenkins/alice getJobs '{}'                               # jenkins 真实任务（<user>=部署配置用户）
+sh sse-call.sh http://127.0.0.1:8889/gerrit/alice get_most_recent_cl '{"user":"alice"}'       # gerrit 真实变更
+sh sse-call.sh http://127.0.0.1:8889/atlassian/alice confluence_search '{"query":"type=space","limit":3}'   # confluence 真实空间（token 须有效）
 ```
 
 **BDD 场景（可选）**：`BATS_BIN=$HOME/.local/bin/bats ./features/run.sh mcp`
@@ -87,9 +87,9 @@ sh sse-call.sh https://127.0.0.1:8888/atlassian/alice confluence_search '{"query
 
 ## 6 访问入口
 
-- 默认：经 **gateway /mcp 反代**访问（容器内 8888，同网容器名解析；宿主不直连）
-- 局域网直连（可选）：sample `ports` 取消注释 `# ports: ["8888:8888"]` → 1:1 直映射
-  （直连编排已支持——make up 按 ports 注入 -p，宿主 8888 即监听）
+- 默认：经 **gateway /mcp 反代**访问（容器内 8889，同网容器名解析；宿主不直连）
+- 局域网直连（可选）：sample `ports` 取消注释 `# ports: ["8889:8889"]` → 1:1 直映射
+  （直连编排已支持——make up 按 ports 注入 -p，宿主 8889 即监听）
 
 ## 7 附注
 
@@ -100,7 +100,7 @@ sh sse-call.sh https://127.0.0.1:8888/atlassian/alice confluence_search '{"query
   github 消费键=`GITHUB_PERSONAL_ACCESS_TOKEN`（v2.4.2）
 
 ### round-19 新增用例
-- ⑱ HTTP 直连形态：:80 零 TLS SSE endpoint + mcp-config-http.json 服务
+- ⑱ HTTP 直连形态：:80 零 TLS SSE endpoint + mcp-config.json 服务（round-22 起单文件形态）
 - ⑲ 证书 SAN：部署 LAN IP 在证书 SAN（openssl 断言）
-- ⑳ 双配置生成：mcp-config(HTTPS+_access 注记)/mcp-config-http(HTTP URL 形态)
+- ⑰ 单配置纯 JSON：mcp-config.json=HTTP 形态（顶层键=mcpServers only+8889 URL；round-20 _access 移除+round-22 双文件退役）
 - ⑩-⑬ L3 带 SSE-FAIL 一次重试容错（supergateway 2.7.0 body-parser 慢性崩溃窗口——autorestart 拉起后恢复）
