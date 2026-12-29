@@ -90,6 +90,10 @@ env_dir = os.path.join(out, "env")
 gerrit_dir = os.path.join(out, "gerrit")
 os.makedirs(env_dir, exist_ok=True)
 os.makedirs(gerrit_dir, exist_ok=True)
+# 渲染前清理陈旧 env（配置代次演进后的旧文件堆积防——渲染完整性=env 数==实例数）
+for stale in os.listdir(env_dir):
+    if stale.endswith(".sh"):
+        os.remove(os.path.join(env_dir, stale))
 
 # ── supervisord.conf（caddy + supergateway×N）──
 lines = [

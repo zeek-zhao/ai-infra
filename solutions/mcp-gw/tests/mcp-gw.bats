@@ -290,3 +290,30 @@ HTTPS_BASE="${HTTPS_BASE:-http://127.0.0.1:8889}"
   V=$(docker exec "$CONTAINER" sh -c 'npm list -g supergateway 2>/dev/null | grep -oE "supergateway@[0-9.]+" | cut -d@ -f2')
   [ "$V" = "4.5.0" ] || fail "supergateway 版本=$V ≠ 4.5.0（CI 重建镜像后本例绿）"
 }
+
+@test "㉒渲染完整性断言：配置条目数==路由数==实例数（逐条不漏防再漏）" {
+  req_container
+  CN=$(python3 -c "
+import yaml
+d = yaml.safe_load(open('$(dirname "$BATS_TEST_DIRNAME")/../../mcp-gw.yaml', encoding='utf-8') if False else None
+" 2>/dev/null || echo 0)
+  CONF="${DEPLOY_CONFIG_YAML:-$(dirname "$BATS_TEST_DIRNAME")/mcp-gw.yaml}"
+  [ -f "$CONF" ] || CONF=$(dirname "$BATS_TEST_DIRNAME")/mcp-gw.sample.yaml
+  CNT=$(python3 -c "
+import yaml, sys
+d = yaml.safe_load(open('$CONF', encoding='utf-8')) or {}
+svc = d.get('services') or {}
+n = 0
+for st, entries in svc.items():
+    if isinstance(entries, dict): entries = [entries]
+    for e in entries:
+        if isinstance(e, dict): n += 1
+print(n)" 2>/dev/null || echo 0)
+  R=$(grep -c handle_path "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null || echo 0)
+  S=$(grep -c 'program:sg-' "$BATS_TEST_DIRNAME/../output/render/supervisord.conf" 2>/dev/null || echo 0)
+  E=$(ls "$BATS_TEST_DIRNAME/../output/render/env/" 2>/dev/null | wc -l)
+  [ "$CNT" = "$R" ] || fail "配置条目($CNT)≠路由($R)"
+  [ "$R" = "$S" ] || fail "路由($R)≠实例($S)"
+  [ "$S" = "$E" ] || fail "实例($S)≠env 文件($E)"
+  echo "渲染完整性: 配置 $CNT = 路由 $R = 实例 $S = env $E ✓"
+}
