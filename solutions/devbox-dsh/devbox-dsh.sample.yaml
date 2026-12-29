@@ -118,6 +118,15 @@ dsh:
   # 由 dsh-home/.gitignore 排除）；Makefile up 自动预创建+PUID:PGID chown+权限一致硬检测
   # 默认：dsh-home（=本方案目录下 dsh-home/）；可取值：相对（方案目录下）或宿主绝对路径
   dsh_home: dsh-home
+  # 访问信任白名单（需求方拍板——dsh web /api 围栏按 authority+token 双条件放行；
+  # 实测机制：bind 地址恒放行，未列 authority 即 forbidden——请求 Host 头字面值形态
+  # host:port）。空列表=渲染期自动推导：localhost/127.0.0.1/LAN_IP × 客户端可见端口
+  # （ports 有映射用宿主端口，否则 web_port）+gateway_authority（如配置）；可配置增删
+  trusted_hosts: []
+  # gateway 反代 authority（Host 头形态，如 gw.example.com:443）——gateway /devbox/
+  # 路由经 caddy 反代透传 Host。**严格一致性**：authority 必须与 gateway 实际 Host
+  # 配置一致（防 Host 伪造绕过——网关侧固定 Host 或校验）；留空=推导不含 gateway 项
+  gateway_authority: ""
   # Web 访问信任 token（声明式预留）。实测口径（2026-12-27，dsh 0.3.0-rc.5）：dsh web
   # 无 token 注入通道——无 --token 旗标（web --help 全量核对）/DSH_WEB_TOKEN、DSH_TOKEN
   # 环境变量被忽略（容器实测）/profile 配置与 dump-config-schema 均无 token 键/
