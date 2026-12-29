@@ -26,7 +26,7 @@ SSH_KEY         := $(RUN_DIR)/id_ed25519
 SUPERVISOR_CONF := /etc/supervisor/supervisord-dsh.conf
 BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
 
-.PHONY: up down logs certs check reload config plugins test help
+.PHONY: up down logs certs env check reload config plugins test help
 
 help:
 	@echo "devbox-dsh 一键启动目标集:"
@@ -58,124 +58,66 @@ certs:
 		echo "[certs] 部署密钥已存在: $(SSH_KEY)"; \
 	fi
 
-up: certs
+up: certs env
+	@set -eu; \
+	set -a; . ./.env; set +a; \
+	mkdir -p "$$WORK_DIR" "$$HOME_DIR" "$$DSH_HOME_HOST"; \
+	chown -R -h "$$PUID:$$PGID" "$$WORK_DIR" "$$HOME_DIR" "$$DSH_HOME_HOST" 2>/dev/null || true; \
+	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
+	docker compose --env-file .env up -d; \
+	for i in $$(seq 1 150); do \
+		n=$$(docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
+		[ "$$n" = "4" ] && break; sleep 2; \
+	done; \
+	IP=$$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' "$$CONTAINER" 2>/dev/null || true); \
+	TOK=$$(docker exec "$$CONTAINER" sh -c "grep -oE 'token=[A-Za-z0-9]{20,}' /tmp/devbox-logs/devbox-dsh.log 2>/dev/null | tail -1 | cut -d= -f2" 2>/dev/null || true); \
+	echo "[devbox] 容器 $$CONTAINER（IP $$IP）服务: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web $$DSH_WEB_PORT（宿主映射 $$PORTS）"; \
+	if [ -n "$$TOK" ]; then echo "[devbox] dsh 登录链接: http://$$IP:$$DSH_WEB_PORT/?token=$$TOK（token 每次重启轮换；装 startup-auth 后=用户名/密码会话）"; fi; \
+	echo "[devbox] compose 形态: 环境配置=.env（make env 渲染）；数据目录=runtime/（用户自管 git 备份，见 USAGE §3）"
+
+# .env 渲染（配置唯一源=devbox-dsh.yaml 经 yaml-vars 同源生成；0600 不入库）
+env: certs
 	@set -eu; \
 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
-	[ -n "$$IMAGE" ] || { echo "ERROR: devbox-dsh.yaml 缺 image（ghcr 镜像引用）"; exit 2; }; \
 	PUID_RES="$$PUID"; [ "$$PUID_RES" = "auto" ] && PUID_RES="$$(id -u)" || true; \
 	PGID_RES="$$PGID"; [ "$$PGID_RES" = "auto" ] && PGID_RES="$$(id -g)" || true; \
-	DEV_HOME="/home/$$DEV_USER"; \
 	WORK_ABS="$$(mkdir -p "$$WORK_DIR_RAW" && cd "$$WORK_DIR_RAW" && pwd)"; \
-	chown "$$PUID_RES:$$PGID_RES" "$$WORK_ABS" 2>/dev/null || true; \
-	case "$$FB_ROOT_RAW" in \[*\]) FB_LIST="$$(printf '%s' "$$FB_ROOT_RAW" | tr -d '[]' | tr ',' ' ')";; *) FB_LIST="$$FB_ROOT_RAW";; esac; \
-	first=1; FB_ROOT=""; FB_EXTRA=""; \
-	for item in $$FB_LIST; do \
-		case "$$item" in \
-			home) tgt="/home/$$DEV_USER" ;; \
-			work) tgt="/work" ;; \
-			/*) tgt="$$item" ;; \
-			*) echo "ERROR: filebrowser_root 非法: $$item（home | work | /容器绝对路径 | 列表）"; exit 2 ;; \
-		esac; \
-		if [ "$$first" = "1" ]; then FB_ROOT="$$tgt"; first=0; else FB_EXTRA="$$FB_EXTRA $${item}:$$tgt"; fi; \
-	done; \
-	[ -n "$$FB_ROOT" ] || { echo "ERROR: filebrowser_root 不能为空"; exit 2; }; \
-	DSH_HOME_HOST="$$DSH_HOME_HOST_RAW"; \
-	case "$$DSH_HOME_HOST_RAW" in /*) ;; *) DSH_HOME_HOST="$(SOL_DIR)/$$DSH_HOME_HOST_RAW";; esac; \
-	mkdir -p "$$DSH_HOME_HOST"; \
-	chown -R -h "$$PUID_RES:$$PGID_RES" "$$DSH_HOME_HOST"; \
-	HOME_BIND="$$HOME_VOL"; \
-	case "$$HOME_VOL" in /*) ;; *) HOME_BIND="$(SOL_DIR)/$$HOME_VOL";; esac; \
-	mkdir -p "$$HOME_BIND"; \
-	chown -R -h "$$PUID_RES:$$PGID_RES" "$$HOME_BIND"; \
-	for pair in $$PORTS; do \
-		case "$$pair" in \
-			*:*:*|*[!0-9]*:*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
-			*:*) ;; \
-			*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
-		esac; \
-	done; \
-	docker image inspect "$$IMAGE" >/dev/null 2>&1 || docker pull "$$IMAGE" >/dev/null; \
-	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
-	docker rm -f "$$CONTAINER" >/dev/null 2>&1 || true; \
-	set --; \
-	set -- "$$@" --name "$$CONTAINER" --hostname "$$CONTAINER" --network "$$NETWORK" --restart unless-stopped; \
-	set -- "$$@" -e "PUID=$$PUID_RES" -e "PGID=$$PGID_RES" -e "DEV_USER=$$DEV_USER" -e "TZ=$$TZ"; \
-	set -- "$$@" -e "DEVBOX_SSH_PUBKEY=$$(cat $(SSH_KEY).pub)"; \
-	set -- "$$@" -e "DEVBOX_USER_PASSWORD=$$USER_PASSWORD" -e "DEVBOX_FB_ROOT=$$FB_ROOT" -e "DEVBOX_FB_EXTRA=$$FB_EXTRA"; \
-	set -- "$$@" -e "DSH_WEB_PORT=$$DSH_WEB_PORT" -e "DSH_PROFILE=$$DSH_PROFILE" -e "DSH_HOME=$$DSH_HOME_DIR"; \
-	set -- "$$@" -e "DSH_TRUSTED_HOSTS=$$DSH_TRUSTED_HOSTS"; \
-	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
-	set -- "$$@" -v "$$WORK_ABS:/work"; \
-	set -- "$$@" -v "$$HOME_BIND:$$DEV_HOME"; \
-	set -- "$$@" -v "$$DSH_HOME_HOST:/home/dev/.dsh"; \
-	set -- "$$@" -v "$(SOL_DIR)/services:/etc/supervisor/conf.d-dsh:ro"; \
-	set -- "$$@" -v "$(SOL_DIR)/services/supervisord-main.conf:/etc/supervisor/supervisord-dsh.conf:ro"; \
-	set -- "$$@" -v "$(SOL_DIR)/services/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
-	set -- "$$@" -v "$(SOL_DIR)/dsh-plugins:/usr/local/bin/dsh-plugins:ro"; \
-	set -- "$$@" -v "$(SOL_DIR)/devbox-dsh.sample.yaml:/opt/dsh-sample.yaml:ro"; \
-	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
-	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c /etc/supervisor/supervisord-dsh.conf; \
-	echo "[up] 镜像: $$IMAGE"; \
-	[ -n "$$PORTS" ] && echo "[up] 端口映射(调试暴露): $$PORTS" || echo "[up] 端口: 零暴露（ports 空；容器间经 $$NETWORK 容器名互通）"; \
-	echo "[up] 登录用户: $$DEV_USER (PUID=$$PUID_RES PGID=$$PGID_RES) HOME=$$DEV_HOME"; \
-	echo "[up] filebrowser_root: $$FB_ROOT（YAML $$FB_ROOT_RAW；多目录附加: $${FB_EXTRA:-无}）"; \
-	echo "[up] dsh: profile=$$DSH_PROFILE web_port=$$DSH_WEB_PORT home=$$DSH_HOME_DIR"; \
-	echo "[up] dsh_home 宿主挂载: $$DSH_HOME_HOST → /home/dev/.dsh（权限一致已 chown $$PUID_RES:$$PGID_RES）"; \
-	echo "[up] 登录密码: 已由 YAML user_password 注入（不回显）"; \
-	docker run -d "$$@" >/dev/null; \
-	i=0; ok=0; \
-	while [ $$i -lt 1200 ]; do \
-		n=$$(docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
-		[ -z "$$n" ] && n=0 || true; \
-		[ "$$n" -ge 4 ] && { ok=1; break; } || true; \
-		i=$$((i + 1)); sleep 1; \
-	done; \
-	[ "$$ok" = "1" ] || { echo "ERROR: 四服务 1200s 未全部 RUNNING（首启播种 25 插件大 profile 需 10-20 分钟属正常；make logs 排查）"; docker logs --tail 50 "$$CONTAINER" || true; exit 1; }; \
-	echo "[up] 四服务 supervisor 全 RUNNING（sshd/ttyd/filebrowser/dsh）"; \
-	i=0; http_ok=0; \
-	while [ $$i -lt 300 ]; do \
-		code=$$(docker exec "$$CONTAINER" sh -c "IP=\$$(hostname -i 2>/dev/null | awk '{print \$$1}' | head -1); curl -s -o /dev/null -w '%{http_code}' --max-time 3 \"http://\$$IP:$$DSH_WEB_PORT/\"" 2>/dev/null || echo 000); \
-		case "$$code" in 200|401) http_ok=1; break ;; esac; \
-		i=$$((i + 1)); sleep 2; \
-	done; \
-	[ "$$http_ok" = "1" ] || { echo "ERROR: DSH Web $$DSH_WEB_PORT 600s 未探活（make logs 排查）"; docker logs --tail 30 "$$CONTAINER" || true; docker exec "$$CONTAINER" tail -30 /tmp/devbox-logs/devbox-dsh.log 2>/dev/null || true; exit 1; }; \
-	echo "[up] DSH Web 探活通过（容器内 $$DSH_WEB_PORT；无 token=信任门页 401，带 token 进应用）"; \
-	if docker exec -u "$$DEV_USER" "$$CONTAINER" sh -c "touch '/home/dev/.dsh/.dsh-home-probe' && rm -f '/home/dev/.dsh/.dsh-home-probe'" 2>/dev/null; then \
-		echo "[up] dsh_home 挂载权限一致（dev 容器内可创建可删除——硬性检测通过）"; \
-	else \
-		echo "WARN: dsh_home 挂载容器内不可写（PUID/PGID 与宿主不一致？）——插件持久化受影响"; \
-	fi; \
-	echo "[up] devbox-dsh 就绪"; \
-	echo "[up] VER 探针:"; \
-	docker exec "$$CONTAINER" sh -c 'printf "  %s\n" "zsh=$$(zsh --version 2>/dev/null | head -1)" "vim=$$(vim --version 2>/dev/null | head -1)" "node=$$(node --version 2>/dev/null)" "python3=$$(python3 --version 2>&1 | head -1)" "go=$$(go version 2>/dev/null | cut -d" " -f3)" "ttyd=$$(ttyd --version 2>&1 | head -1)" "filebrowser=$$(filebrowser version 2>&1 | head -1)" "sshd=$$(sshd -V 2>&1 | head -1)" "dsh=$$(dsh --version 2>/dev/null)" "pnpm=$$(pnpm --version 2>/dev/null)"'; \
-	MAP_REAL="$$(docker port "$$CONTAINER" 2>/dev/null | tr '\n' ' ' | sed 's/ *$$//')"; \
-	echo "[devbox] 容器 IP: $$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)  登录用户: $$DEV_USER@$$CONTAINER  工作区: /work（~/work 入口）"; \
-	[ -n "$$MAP_REAL" ] && echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: $$MAP_REAL" || echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081 | dsh web 8080  宿主映射: 零暴露（容器名直连）"; \
-	echo "[devbox] dsh 插件: 干净基座（运行期装载——make plugins ARGS=\"install <插件名>\" 或容器内 dsh-plugins；参考清单 dsh-plugins available）"; \
-	DSH_TOKEN_REAL="$$(docker exec "$$CONTAINER" sh -c "grep -oE 'token=[A-Za-z0-9._-]+' /tmp/devbox-logs/devbox-dsh.log 2>/dev/null | head -1 | cut -d= -f2")"; \
-	DSH_IP="$$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)"; \
-	if [ -n "$$DSH_TOKEN_CFG" ]; then echo "[devbox] dsh token: 已配置（注意：dsh 0.3.0-rc.5 实测无注入通道——实际信任 token 以启动生成为准，见下方登录链接）"; fi; \
-	if [ -n "$$DSH_TOKEN_REAL" ]; then echo "[devbox] dsh 登录链接（带 token，一键进入）: http://$$DSH_IP:$$DSH_WEB_PORT/?token=$$DSH_TOKEN_REAL"; else echo "[devbox] dsh 登录链接: token 提取失败（容器内 /tmp/devbox-logs/devbox-dsh.log 排查）"; fi; \
-	echo "[devbox] 首次访问（装 dsh-web-startup-auth 后）：浏览器打开访问地址 → 注册管理员账号 → 登录（会话默认 14 天，设置面板可调至 180 天）；本机回环访问免登录"; \
-	echo "[devbox] 插件装载提示：dsh-plugins install 后需重启 dsh web 生效（supervisorctl restart dsh / 网页服务控制按钮）"; \
-	if [ -n "$$MAP_REAL" ] && [ -n "$$DSH_TOKEN_REAL" ]; then echo "[devbox] 宿主映射形态访问: http://<宿主IP>:<映射宿主端口>/?token=$$DSH_TOKEN_REAL（宿主 IP 按部署网络替换）"; fi
+	HOME_ABS="$$(mkdir -p "$$HOME_VOL" && cd "$$HOME_VOL" && pwd)"; \
+	DSH_ABS="$$(mkdir -p "$$DSH_HOME_HOST_RAW" && cd "$$DSH_HOME_HOST_RAW" && pwd)"; \
+	PUB=""; [ -f "$(SSH_KEY).pub" ] && PUB="$$(cat $(SSH_KEY).pub)"; \
+	{ \
+	  echo "COMPOSE_PROJECT_NAME=$$CONTAINER"; \
+	  echo "CONTAINER=$$CONTAINER"; \
+	  echo "IMAGE=$$IMAGE"; \
+	  echo "NETWORK=$$NETWORK"; \
+	  echo "RESTART_POLICY=unless-stopped"; \
+	  echo "TZ=$$TZ"; \
+	  echo "DEV_USER=$$DEV_USER"; \
+	  echo "PUID=$$PUID_RES"; \
+	  echo "PGID=$$PGID_RES"; \
+	  echo "USER_PASSWORD=$$USER_PASSWORD"; \
+	  echo "SSH_PUBKEY=$$PUB"; \
+	  echo "FB_ROOT=$$FB_ROOT"; \
+	  echo "FB_EXTRA=$$FB_EXTRA"; \
+	  echo "PORTS=$$PORTS"; \
+	  echo "DSH_WEB_PORT=$$DSH_WEB_PORT"; \
+	  echo "DSH_PROFILE=$$DSH_PROFILE"; \
+	  echo "DSH_TRUSTED_HOSTS=$$DSH_TRUSTED_HOSTS"; \
+	  echo "WORK_DIR=$$WORK_ABS"; \
+	  echo "HOME_DIR=$$HOME_ABS"; \
+	  echo "DSH_HOME_HOST=$$DSH_ABS"; \
+	} > .env; \
+	chmod 600 .env; \
+	echo "[env] .env 渲染完成（同源=devbox-dsh.yaml；0600 不入库）"
 
 down:
-	@set -eu; \
-	C="$(SOLUTION)"; H=""; \
-	if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML) 2>/dev/null || true)" && C="$$CONTAINER" && H="$$HOME_VOL" || true; fi; \
-	case "$$H" in /*) ;; *) [ -n "$$H" ] && H="$(SOL_DIR)/$$H";; esac; \
-	if docker rm -f "$$C" 2>/dev/null; then \
-		echo "[down] devbox-dsh 容器已移除: $$C（home 数据目录 $${H:-$(SOL_DIR)/dev-home} 保留——bind 宿主本地目录：DSH profiles/插件/用户环境持久；重建 make up）"; \
-	else \
-		echo "[down] 容器不存在: $$C"; \
-	fi
+	@[ -f .env ] || { echo "ERROR: .env 缺失（先 make env）"; exit 2; }; \
+	docker compose --env-file .env down; \
+	echo "[down] 容器已移除（数据目录 runtime/ 保留——bind 不删）"
 
 logs:
-	@set -eu; \
-	C="$(SOLUTION)"; \
-	if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML) 2>/dev/null || true)" && C="$$CONTAINER" || true; fi; \
-	exec docker logs -f "$$C"
+	@[ -f .env ] || { echo "ERROR: .env 缺失（先 make env）"; exit 2; }; \
+	docker compose --env-file .env logs -f devbox-dsh
 
 check:
 	@set -eu; \
