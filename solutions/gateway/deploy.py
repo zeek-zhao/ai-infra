@@ -626,15 +626,15 @@ def deploy_suite_run(argv):
             _lan_ip = "127.0.0.1"
         run_args += ["-e", "LAN_ADDR=%s" % _lan_ip,
                      "-e", "LAN_PORT=%s" % (answers.get("HTTPS_HOST_PORT") or "8000")]
-        # v4.1.1：凭据=文件路径引用（读取内容+0600 校验）；非凭据键直接值；
-        # 内部机制引用已从用户面配置退役（sample 修正形态——凭据改文件路径引用）
-        ts_authkey = cred_file_content(answers.get("TS_AUTHKEY_FILE"))
-        ts_apikey = cred_file_content(answers.get("TS_API_KEY_FILE"))
-        ts_name = answers.get("TS_NAME") or "gateway"
-        cf_key = cred_file_content(answers.get("CF_KEY_FILE"))
+        # v4.2：凭据=直接值形态（gateway.yaml 本地填真实值，gitignore 零入库；
+        # env 直接传导容器——零文件间接层；config_file=EasyTier 唯一文件引用例外）
+        ts_authkey = (answers.get("TS_AUTHKEY") or "").strip()
+        ts_apikey = (answers.get("TS_API_KEY") or "").strip()
+        ts_name = answers.get("TS_HOSTNAME") or answers.get("TS_NAME") or "gateway"
+        cf_key = (answers.get("CF_API_KEY") or "").strip()
         cf_email = (answers.get("CF_EMAIL") or "").strip()
         cf_host = answers.get("CF_HOSTNAME") or ""
-        et_toml_host = answers.get("EASYTIER_TOML") or ""
+        et_toml_host = answers.get("EASYTIER_CONFIG_FILE") or ""
         if ts_authkey:
             run_args += ["-e", "TS_AUTHKEY=%s" % ts_authkey]
         if ts_apikey:
@@ -648,8 +648,11 @@ def deploy_suite_run(argv):
         if cf_email:
             run_args += ["-e", "CF_EMAIL=%s" % cf_email]
         if et_toml_host and os.path.isfile(et_toml_host):
-            run_args += ["-v", et_toml_host + ":/etc/easytier/config.toml:ro",
-                         "-e", "EASYTIER_TOML=/etc/easytier/config.toml"]
+            # EasyTier tun 设备需要 NET_ADMIN + /dev/net/tun（EPERM 实测修复）
+            run_args += ["--cap-add", "NET_ADMIN",
+                         "--device", "/dev/net/tun",
+                         "-v", et_toml_host + ":/etc/easytier/config.toml:ro",
+                         "-e", "EASYTIER_CONFIG_FILE=/etc/easytier/config.toml"]
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
     # env 传导键集=双方共存：gateway 多门全集（v4.1.1）+ mcp-gw 站点凭证集
@@ -747,21 +750,21 @@ def deploy_suite_run(argv):
                  os.path.join(ROOT, "docker", "gateway", _nm),
                  declkv["name"] + ":/opt/ai-infra/" + _nm], capture=True)
         _mk = declkv["name"]
-        if answers.get("TS_AUTHKEY_FILE"):
+        if answers.get("TS_AUTHKEY"):
             _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", _mk, "sh", "-c",
                  "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
                  "nohup python3 /opt/ai-infra/scripts/tailscale-setup.py "
                  ">/var/log/gateway/tailscale-setup.log 2>&1 & exit 0" % deploy_root],
                 capture=True)
             emit("INFO", "Tailscale 按名流程已触发（下线→查→删→建→IPv4）")
-        if answers.get("EASYTIER_TOML"):
+        if answers.get("EASYTIER_CONFIG_FILE"):
             _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", _mk, "sh", "-c",
                  "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
                  "nohup python3 /opt/ai-infra/scripts/easytier-setup.py "
                  ">/var/log/gateway/easytier-setup.log 2>&1 & exit 0" % deploy_root],
                 capture=True)
             emit("INFO", "EasyTier 静态 IP 核验已触发（dhcp=false 直接用；未配=报告+问需求方）")
-        if answers.get("CF_HOSTNAME") or answers.get("CF_EMAIL_REF"):
+        if answers.get("CF_HOSTNAME") or answers.get("CF_EMAIL") or answers.get("CF_API_KEY"):
             _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", "-d", _mk, "sh", "-c",
                  "PYTHONPATH=/opt/ai-infra/pylibs GW_DEPLOY_ROOT=%s "
                  "nohup python3 /opt/ai-infra/scripts/cloudflared-setup.py "

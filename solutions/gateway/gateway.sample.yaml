@@ -39,20 +39,21 @@ https_host_port: 8000
 # 门地址清单：make up 终端输出 + /vpn/ 管理页四门节（周期刷新；未启用组件=标注行）。
 # VPN 管理页/Home 三标签：四门通用相对链接（默认可达）。
 components:
-  # Tailscale（按名流程：下线→查→删→建→IPv4——name=设备名直接值）
-  # authkey_file/api_key_file=凭据文件路径（编排读取内容+0600 校验——值零入库零回显）
-  # sample 占位 /path/to/<cred>——部署者填写实际路径
-  authkey_file: /path/to/tailscale-authkey
-  api_key_file: /path/to/tailscale-api-key
-  name: gateway
-  # EasyTier 配置文件路径（挂载 /etc/easytier/config.toml；静态 IP 核验：
-  # dhcp=false+IP 在位=直接用；dhcp 自动分配=启动实测；两者均无=报告+问需求方）
-  config: /path/to/easytier-config.toml
+  # 直接值纪律：凭据空串占位——真实值仅落本地 gateway.yaml（gitignore 零入库）；
+  # 编排直接经 env 传导容器（零文件间接层）。获取路径见各键注释。
+  # Tailscale（按名流程：下线→查→删→建→IPv4——hostname=设备名直接值）
+  authkey: ""         # Tailscale authkey（login.tailscale.com→Settings→Keys；reusable 推荐）
+  api_key: ""         # TS API key（api.tailscale.com→Settings→Keys；按名流程管理 API）
+  hostname: gateway
+  # EasyTier 唯一文件引用例外（toml 含网络密钥+多键，拆值不可行）——
+  # 路径=部署者实际 toml（编排挂载 /etc/easytier/config.toml；dhcp=false+ipv4=
+  # 固定 IP 直接用；dhcp=true=自动分配实测——固定 IP 需求方提供后改 toml）
+  config_file: ""
   # cloudflared：Global API Key 双头认证（X-Auth-Email+X-Auth-Key）
-  # api_key_file=凭据文件路径；email=登录邮箱（直接值）；hostname 空=自动 vpn.<主 zone>
-  key_file: /path/to/cloudflare-api-key
-  email: <cf-email>
-  # hostname: vpn.<需求方域名>  # 空=自动 vpn.<主 zone>
+  email: ""           # CF 登录邮箱（dash.cloudflare.com→My Profile）
+  api_key: ""         # Global API Key（My Profile→API Tokens→Global API Key）
+  # hostname 空=自动 vpn.<主 zone>（zone 核验推导）
+  hostname: ""
 
 # ── DNS/mDNS（.local 域名解析）──
 # mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；
