@@ -343,7 +343,10 @@ sys.exit(0 if ok else 1)" 2>/dev/null \
   html=$(curl -sk "https://$lan:${LAN_PORT:-18000}/selfcheck/latest.html" 2>/dev/null || true)
   echo "$html" | grep -q 'Home 门户' || fail "质检报告页缺三标签（Home 门户）"
   echo "$html" | grep -q 'VPN 管理' || fail "质检报告页缺三标签（VPN 管理）"
-  # 4) Tailscale 按名流程实测（下线→查→删→建→IPv4；凭据 token_get 宿主解引用）
+  # 4) Tailscale 按名流程实测（下线→查→删→建→IPv4）——v4.2 直接值形态：
+  #    gateway.yaml 空占位注入【测试标记值】（值明标 test-not-real，仅落本地
+  #    cfg——gitignore 零入库；真实值=需求方部署态填写）
+  sed -i 's|^  authkey: ""$|  authkey: test-not-real-authkey|; s|^  api_key: ""$|  api_key: test-not-real-api-key|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-ts.log 2>&1
   grep -q 'Tailscale 按名流程已触发' "$DEPLOY/output/logs/deploy.log" \
     || { tail -4 "$DEPLOY/output/logs/deploy.log" 2>/dev/null; fail "Tailscale 按名流程未触发"; }
@@ -380,7 +383,8 @@ except Exception:
   done
   echo "$vpage" | grep -q 'Tailscale' || fail "/vpn/ 管理页缺 Tailscale 门地址"
   echo "$vpage" | grep -q "$ip4" || fail "/vpn/ 门地址未含 Tailscale IPv4"
-  # 恢复（回注三键注释态 + make up）
+  # 恢复（回注空占位 + make up——直接值形态零入库纪律）
+  sed -i 's|^  authkey: test-not-real-authkey$|  authkey: ""|; s|^  api_key: test-not-real-api-key$|  api_key: ""|' "$CFG"
   make -C "$SOL" up DEPLOY_ROOT="$DEPLOY" CONFIG_YAML="$CFG" >/tmp/gw-bats-ts2.log 2>&1
 }
 
@@ -398,9 +402,9 @@ except Exception:
     echo "$html" | grep -q "$kw" || fail "四门条目缺: $kw"
   done
   # Tailscale 门可达：tailscale.json ip4（宿主侧直读部署根产物——不依赖容器存活）
-  # v4.1.1 sample 凭据=占位路径（未配置真实凭据）——tailscale.json 无 IPv4 为
-  # 如实状态；门条目恒显+状态标注已断言（真实组网可达=需求方真实凭据部署验证）
-  echo "⑫ 注：无 IPv4（占位凭据路径模拟部署链——真实组网=需求方真实凭据部署验证）"
+  # v4.2 直接值形态：gateway.yaml 空占位（真实值需求方本地填）——tailscale.json
+  # 无 IPv4 为如实状态；真实值注入后按名流程产出 IPv4（⑪ 已实测断言）
+  echo "⑫ 注：无 IPv4（占位空值模拟部署链——真实组网=需求方真实凭据部署验证）"
   if docker inspect gateway >/dev/null 2>&1; then
     local hc=""
     for i in $(seq 1 15); do

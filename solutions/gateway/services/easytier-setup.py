@@ -51,7 +51,7 @@ def main():
     try:
         with open(TOML, encoding="utf-8") as fh:
             for line in fh:
-                m = re.search(r'"(\d{1,3}(?:\.\d{1,3}){3})"', line)
+                m = re.search(r'"(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?"', line)
                 if m and not line.strip().startswith("uri"):
                     static_ip = m.group(1)
                     break
