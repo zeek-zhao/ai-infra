@@ -25,7 +25,10 @@ CERTS_DIR   := $(SOL_DIR)/certs
 RENDER      := $(SOL_DIR)/render/Caddyfile
 DECL        := $(SOL_DIR)/state/render/declaration.1.env
 SAMPLE      := $(CURDIR)/gateway.sample.yaml
-CONFIG_YAML ?= $(CURDIR)/gateway.yaml
+# CONFIG_YAML 解析链（v4.2.1 强化）：①显式传入（env/参数）②$(CURDIR)/gateway.yaml
+# ③需求方惯例路径 ~/.zeek/config/gateway.yaml——全无=make up/config 明确报出
+# （消静默空缺省——外部路径配置未消费即三网段跳过的实测根因）
+CONFIG_YAML ?= $(firstword $(wildcard $(CURDIR)/gateway.yaml) $(wildcard $(HOME)/.zeek/config/gateway.yaml) config-missing)
 DEPLOY_CFG  := $(SOL_DIR)/config.yaml
 RENDER_VARS := $(SOL_DIR)/state/render-vars.yaml
 REPO        := $(CURDIR)/../..
@@ -41,7 +44,7 @@ GW_VARS := $(shell test -f $(CONFIG_YAML) && python3 $(VARS_SCRIPT) $(CONFIG_YAM
 var = $(subst $(1)=,,$(filter $(1)=%,$(GW_VARS)))
 # 组件对象子键（components 组内缩进两格）同格式提取——取消注释即生效
 # 带缺省值提取（键缺省时取 $(2)；值尾随注释剥离）
-yml = $(shell v=$$(sed -n 's/^[[:space:]]*$(1):[[:space:]]*//p' $(CONFIG_YAML) 2>/dev/null | sed 's/[[:space:]]*#.*$$//' | head -n1); if [ -n "$$v" ]; then echo "$$v"; else echo '$(2)'; fi)
+yml = $(shell python3 -c "import re,sys;ls=open(sys.argv[1],encoding='utf-8').read().splitlines();pat=re.compile(r'^\s*' + sys.argv[2] + r':\s*(.*)$$');vs=[m.group(1).strip() for l in ls if (m:=pat.match(l))];vs=[v.split(chr(35))[0].strip().strip(chr(34)).strip(chr(39)) for v in vs if v];print(vs[0] if vs else sys.argv[3])" $(CONFIG_YAML) $(1) "$(2)" 2>/dev/null)
 IMAGE       ?= $(call var,IMAGE_REF)
 PORT        ?= $(call var,GW_HTTPS_PORT)
 PUID        ?= $(call var,PUID)
@@ -161,6 +164,9 @@ check: certs perm-check $(DEPLOY_CFG)
 		--skip-preflight=false
 
 up: certs perm-check $(DEPLOY_CFG)
+	@if [ ! -f "$(CONFIG_YAML)" ]; then \
+		echo "❌ 未找到 gateway.yaml——请 make config 生成副本并填写，或显式指定 CONFIG_YAML=/path/to/gateway.yaml"; \
+		exit 1; fi
 	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/output/state
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
