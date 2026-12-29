@@ -11,7 +11,7 @@
 | 形态 | URL | 配置文件 | 适用 |
 |---|---|---|---|
 | HTTPS 加密 | `https://<LAN-IP>:8888/<station>/<user>/sse` | `/mcp-config.json`（附 _access 注记） | 浏览器/信任后 agent（需一次自签 CA 信任——证书=mcp-gw.crt，SAN 含部署 LAN IP） |
-| HTTP 导入即连 | `http://<LAN-IP>:8080/<station>/<user>/sse` | `/mcp-config-http.json` | agent 零 TLS 摩擦（LAN 明文=可信环境假设；8080 口=sample 占位注释态，验收手动打开） |
+| HTTP 导入即连 | `http://<LAN-IP>:8889/<station>/<user>/sse` | `/mcp-config-http.json` | agent 零 TLS 摩擦（LAN 明文=可信环境假设；启用=ports 含 `"8889": 80` → make reload；口撞车由 check/up 预检拦截） |
 
 证书 SAN 含部署 LAN IP（渲染期 ip route 探测注入）——IP 访问 hostname 匹配 ✓；CA 信任操作逐类要点见说明页（/ → 「自签 CA 信任操作」节）。
 

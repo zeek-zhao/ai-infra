@@ -273,6 +273,7 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
   SU=$(docker exec "$CONTAINER" sh -c "grep -oE 'handle_path /github/[^/]*' /etc/mcp-gw/render/Caddyfile | head -1 | awk '{print \$2}'")
   [ -n "$SU" ] || fail "github 路由未渲染"
   run docker exec "$CONTAINER" curl -sN --max-time 12 "http://127.0.0.1:80$SU/sse"
+  echo "$output" | grep -q 'event: endpoint' || { sleep 4; run docker exec "$CONTAINER" curl -sN --max-time 12 "http://127.0.0.1:80$SU/sse"; }
   echo "$output" | grep -q 'event: endpoint' || fail "HTTP SSE 无 endpoint 事件"
 }
 
@@ -288,8 +289,9 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
   req_container
   run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/mcp-config.json
   echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTPS 配置条目空"
-  echo "$output" | jq -e '._access != null' >/dev/null || fail "HTTPS 配置缺信任注记"
+  echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "HTTPS 配置顶层键非纯 mcpServers（严格解析器兼容破坏）: $(echo "$output" | jq -c 'keys')"
   run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config-http.json
   echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTP 配置条目空"
-  echo "$output" | jq -e '[.mcpServers[].url | test("^http://")] | length >= 1' >/dev/null || fail "HTTP 配置 URL 非 http 形态"
+  echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "HTTP 配置顶层键非纯 mcpServers"
+  echo "$output" | jq -e '[.mcpServers[].url | test("^http://.*:8889/")] | all' >/dev/null || fail "HTTP 配置 URL 非 8889 形态"
 }

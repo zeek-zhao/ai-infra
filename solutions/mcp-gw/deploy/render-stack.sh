@@ -268,12 +268,10 @@ for station, user, _, _ in instances:
     mcp_servers[name] = {"url": url, "transport": "sse"}
     rows.append("<tr><td>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (station, user, url))
 mc = {"mcpServers": mcp_servers}
-mc["_access"] = ("HTTPS 形态：自签 CA 需客户端信任一次（说明页「自签 CA 信任操作」节）；"
-                 "HTTP 导入即连形态见 /mcp-config-http.json")
 open(os.path.join(out, "mcp-config.json"), "w", encoding="utf-8").write(json.dumps(mc, ensure_ascii=False, indent=2) + "\n")
 
 # HTTP 形态配置（round-19 需求方拍板 B）：URL=http://<LAN-IP>:<HTTP 口>/<station>/<user>/sse
-http_host_port = "8080"
+http_host_port = "8889"
 for pair in hp:
     try:
         hk, cv = pair.split(":")
@@ -289,7 +287,6 @@ for station, user, _, _ in instances:
         "url": "http://%s:%s/%s/%s/sse" % (entry_host, http_host_port, station, user),
         "transport": "sse",
     }
-mc_http["_access"] = "HTTP 导入即连形态（零 TLS 摩擦；LAN 明文=可信环境假设；HTTPS 加密形态见 /mcp-config.json）"
 open(os.path.join(out, "mcp-config-http.json"), "w", encoding="utf-8").write(json.dumps(mc_http, ensure_ascii=False, indent=2) + "\n")
 
 page = """<!DOCTYPE html>
@@ -315,6 +312,8 @@ __ROWS__
 <li><b>MCP 客户端（DSH/Magpie 等）</b>：客户端配置提供 CA/证书信任路径则指向 mcp-gw.crt；无该选项时用 HTTP 形态配置（mcp-config-http.json）。</li>
 <li><b>Node.js/Python 程序</b>：设置 NODE_EXTRA_CA_CERTS=<crt 路径> / REQUESTS_CA_BUNDLE=<crt 路径>。</li>
 </ul>
+<h2>HTTP 导入即连形态启用步骤</h2>
+<p>部署配置 ports 取消注释并含 <code>"8889": 80</code>（如 <code>["8888": 443, "8889": 80]</code>）→ <code>make reload</code> → 客户端导入 <a href="/mcp-config-http.json">mcp-config-http.json</a> 即连（零登录零 TLS）。口占用由 make check/up 预检拦截（撞车即报错引导改口）。</p>
 <h2>接入方式</h2>
 <p>通用 MCP 客户端（mcpServers JSON 形态）——将下载的 JSON 合并进客户端配置即可；DSH/Magpie 在 MCP 配置落点粘贴同形条目（详见 USAGE §②/③④）。</p>
 <h2>注意事项</h2>
