@@ -46,7 +46,8 @@ config:
 	fi
 
 certs:
-	@bash $(TLS_CERTGEN) $(CERTS_DIR) mcp-gw.ai-infra.lan
+	@LAN_IP=$$(ip route get 1.1.1.1 2>/dev/null | grep -oE 'src [0-9.]+' | cut -d' ' -f2); \
+	bash $(TLS_CERTGEN) $(CERTS_DIR) mcp-gw.ai-infra.lan "$${LAN_IP:+IP:$$LAN_IP}"
 	@cp $(SERVICES_DIR)/gerrit-chain.pem $(CERTS_DIR)/gerrit-chain.pem
 	@echo "[certs] gerrit TLS 链已同步 output/certs/（随 /etc/mcp-gw/tls ro 挂载进入容器）"
 
