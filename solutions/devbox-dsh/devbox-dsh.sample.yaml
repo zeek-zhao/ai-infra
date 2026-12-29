@@ -165,3 +165,5 @@ dsh:
     - "dsh-tool-manager"                        # （用途后补）
     - "dsh-voice-mode"                          # （用途后补）
     - "dshmarket"                               # （用途后补；社区插件市场）
+    # 访问认证插件（推荐）：远程访问用户名/密码认证+会话管理（首装后重启 dsh web 生效）
+    - "dsh-web-startup-auth"                    # 远程访问认证（用户名/密码+会话+限流）
