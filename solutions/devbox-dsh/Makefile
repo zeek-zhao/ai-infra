@@ -64,7 +64,7 @@ up: certs env
 	mkdir -p "$$WORK_DIR" "$$HOME_DIR" "$$DSH_HOME_HOST"; \
 	chown -R -h "$$PUID:$$PGID" "$$WORK_DIR" "$$HOME_DIR" "$$DSH_HOME_HOST" 2>/dev/null || true; \
 	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
-	docker compose --env-file .env up -d; \
+	docker compose -f compose/docker-compose.yml --env-file .env up -d; \
 	for i in $$(seq 1 150); do \
 		n=$$(docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
 		[ "$$n" = "4" ] && break; sleep 2; \
@@ -84,40 +84,52 @@ env: certs
 	WORK_ABS="$$(mkdir -p "$$WORK_DIR_RAW" && cd "$$WORK_DIR_RAW" && pwd)"; \
 	HOME_ABS="$$(mkdir -p "$$HOME_VOL" && cd "$$HOME_VOL" && pwd)"; \
 	DSH_ABS="$$(mkdir -p "$$DSH_HOME_HOST_RAW" && cd "$$DSH_HOME_HOST_RAW" && pwd)"; \
+	case "$$FB_ROOT_RAW" in \[*\]) fl=$$(printf '%s' "$$FB_ROOT_RAW" | tr -d '[]' | tr ',' ' ');; *) fl="$$FB_ROOT_RAW";; esac; \
+	first=1; FB_ROOT=""; FB_EXTRA=""; \
+	for item in $$fl; do \
+		case "$$item" in \
+			home) tgt="/home/$$DEV_USER" ;; \
+			work) tgt="/work" ;; \
+			/*) tgt="$$item" ;; \
+			*) echo "ERROR: filebrowser_root 非法: $$item"; exit 2 ;; \
+		esac; \
+		if [ "$$first" = "1" ]; then FB_ROOT="$$tgt"; first=0; else FB_EXTRA="$$FB_EXTRA $${item}:$$tgt"; fi; \
+	done; \
+	[ -n "$$FB_ROOT" ] || { echo "ERROR: filebrowser_root 不能为空"; exit 2; }; \
 	PUB=""; [ -f "$(SSH_KEY).pub" ] && PUB="$$(cat $(SSH_KEY).pub)"; \
 	{ \
-	  echo "COMPOSE_PROJECT_NAME=$$CONTAINER"; \
-	  echo "CONTAINER=$$CONTAINER"; \
-	  echo "IMAGE=$$IMAGE"; \
-	  echo "NETWORK=$$NETWORK"; \
-	  echo "RESTART_POLICY=unless-stopped"; \
-	  echo "TZ=$$TZ"; \
-	  echo "DEV_USER=$$DEV_USER"; \
-	  echo "PUID=$$PUID_RES"; \
-	  echo "PGID=$$PGID_RES"; \
-	  echo "USER_PASSWORD=$$USER_PASSWORD"; \
-	  echo "SSH_PUBKEY=$$PUB"; \
-	  echo "FB_ROOT=$$FB_ROOT"; \
-	  echo "FB_EXTRA=$$FB_EXTRA"; \
-	  echo "PORTS=$$PORTS"; \
-	  echo "DSH_WEB_PORT=$$DSH_WEB_PORT"; \
-	  echo "DSH_PROFILE=$$DSH_PROFILE"; \
-	  echo "DSH_TRUSTED_HOSTS=$$DSH_TRUSTED_HOSTS"; \
-	  echo "WORK_DIR=$$WORK_ABS"; \
-	  echo "HOME_DIR=$$HOME_ABS"; \
-	  echo "DSH_HOME_HOST=$$DSH_ABS"; \
+	  echo "COMPOSE_PROJECT_NAME='$$CONTAINER'"; \
+	  echo "CONTAINER='$$CONTAINER'"; \
+	  echo "IMAGE='$$IMAGE'"; \
+	  echo "NETWORK='$$NETWORK'"; \
+	  echo "RESTART_POLICY='unless-stopped'"; \
+	  echo "TZ='$$TZ'"; \
+	  echo "DEV_USER='$$DEV_USER'"; \
+	  echo "PUID='$$PUID_RES'"; \
+	  echo "PGID='$$PGID_RES'"; \
+	  echo "USER_PASSWORD='$$USER_PASSWORD'"; \
+	  echo "SSH_PUBKEY='$$PUB'"; \
+	  echo "FB_ROOT='$$FB_ROOT'"; \
+	  echo "FB_EXTRA='$$FB_EXTRA'"; \
+	  echo "PORTS='$$PORTS'"; \
+	  echo "DSH_WEB_PORT='$$DSH_WEB_PORT'"; \
+	  echo "DSH_PROFILE='$$DSH_PROFILE'"; \
+	  echo "DSH_TRUSTED_HOSTS='$$DSH_TRUSTED_HOSTS'"; \
+	  echo "WORK_DIR='$$WORK_ABS'"; \
+	  echo "HOME_DIR='$$HOME_ABS'"; \
+	  echo "DSH_HOME_HOST='$$DSH_ABS'"; \
 	} > .env; \
 	chmod 600 .env; \
 	echo "[env] .env 渲染完成（同源=devbox-dsh.yaml；0600 不入库）"
 
 down:
 	@[ -f .env ] || { echo "ERROR: .env 缺失（先 make env）"; exit 2; }; \
-	docker compose --env-file .env down; \
+	docker compose -f compose/docker-compose.yml --env-file .env down; \
 	echo "[down] 容器已移除（数据目录 runtime/ 保留——bind 不删）"
 
 logs:
 	@[ -f .env ] || { echo "ERROR: .env 缺失（先 make env）"; exit 2; }; \
-	docker compose --env-file .env logs -f devbox-dsh
+	docker compose -f compose/docker-compose.yml --env-file .env logs -f devbox-dsh
 
 check:
 	@set -eu; \

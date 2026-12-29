@@ -26,12 +26,14 @@ PROF="$DSH_HOME/profiles/$PROFILE"
 PKG="$PROF/package.json"
 LOG=/tmp/devbox-logs/devbox-dsh.log
 
-# ── C3：非 dev 执行告警（root 产出 root 属主备份文件——宿主不可读实测教训） ──
-DEV_UID=$(id -u dev 2>/dev/null || echo "")
-if [ -n "$DEV_UID" ] && [ "$(id -u)" != "$DEV_UID" ]; then
-  echo "ERROR: 请以容器 dev 用户执行（docker exec -u dev ... dsh-plugins ...）——root 执行会产出 root 属主备份文件（宿主侧不可读，2026-12-28 实测教训）"
-  exit 3
-fi
+# ── C3：写操作须以容器 dev 用户执行（root 产出 root 属主备份文件——宿主不可读实测教训） ──
+require_dev() {
+  DEV_UID=$(id -u dev 2>/dev/null || echo "")
+  if [ -n "$DEV_UID" ] && [ "$(id -u)" != "$DEV_UID" ]; then
+    echo "ERROR: 写操作请以容器 dev 用户执行（docker exec -u dev ... dsh-plugins ...）——root 执行会产出 root 属主文件（宿主侧不可读，2026-12-28 实测教训）"
+    exit 3
+  fi
+}
 
 # 可装参考清单（单源=solutions/devbox-dsh/devbox-dsh.sample.yaml dsh.plugins——
 # make up 挂载至 /opt/dsh-sample.yaml；SAMPLE_LIST 为无挂载时的兜底副本，注明非单源）
@@ -54,6 +56,7 @@ usage() {
 }
 
 cmd_install() {
+  require_dev
   [ $# -ge 1 ] || { echo "用法: dsh-plugins install <插件名>..."; exit 2; }
   OK=0; SKIP=0; FAILED=0; FAILEDP=""
   for p in "$@"; do
@@ -88,16 +91,13 @@ cmd_installed() {
 }
 
 cmd_available() {
+  [ -f "$SAMPLE_LIST_FILE" ] || { echo "参考清单缺失: $SAMPLE_LIST_FILE 未挂载（make up 形态自动挂载）——清单单源=devbox-dsh.sample.yaml"; exit 1; }
   echo "可装参考清单（逐个安装: dsh-plugins install <插件名>）："
-  if [ -f "$SAMPLE_LIST_FILE" ]; then
+  if true; then
     python3 -c "import re; t=open('$SAMPLE_LIST_FILE',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print('\n'.join('  '+x for x in re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M))) if m else print('  （sample 无 plugins 键）')" 2>/dev/null \
       && echo "可装总数: $(python3 -c "import re; t=open('$SAMPLE_LIST_FILE',encoding='utf-8').read(); m=re.search(r'^  plugins:\n((?:    - .*\n)+)', t, re.M); print(len(re.findall(r'- \"?([^\"#]+?)\"?\s*(?:#.*)?$', m.group(1), re.M))) if m else 0" 2>/dev/null)" \
-      || { echo "  （sample 解析失败——用内置兜底清单）"; for p in $REF_LIST; do echo "  $p"; done; echo "可装总数: $(echo $REF_LIST | wc -w)"; }
+      || echo "  （sample 解析失败）"
     echo "  （单源=solutions/devbox-dsh/devbox-dsh.sample.yaml——经 make up 挂载）"
-  else
-    echo "  （/opt/dsh-sample.yaml 未挂载——内置兜底清单，非单源）："
-    for p in $REF_LIST; do echo "  $p"; done
-    echo "可装总数: $(echo $REF_LIST | wc -w)"
   fi
 }
 
@@ -112,6 +112,7 @@ cmd_pending() {
 }
 
 cmd_backup() {
+  require_dev
   DST=""; EXCLUDE_CONFIG=0; WITH_SESSIONS=0
   for a in "$@"; do
     case "$a" in
@@ -143,7 +144,9 @@ GI
   echo "恢复: dsh-plugins restore $DST/dsh-home"
 }
 
-cmd_restore() { SRC="${1:-/work/dsh-backup/dsh-home}"
+cmd_restore() {
+  require_dev
+  SRC="${1:-/work/dsh-backup/dsh-home}"
   # 归一化（显式 if/elif——POSIX || && 左结合使单行复合式在扁平形态误改写 SRC，2026-12-28 实证）
   if [ -f "$SRC/package.json" ]; then
     : # 扁平形态（SRC 即 dsh-home 内容）——直接用

@@ -145,30 +145,30 @@ dsh:
   # make plugins ARGS="install <插件名>..."；幂等、失败清单不阻塞、pending 场景
   # 如实提示依赖服务）。逐项用途可后补：
   plugins:
-    - "@liustack/modlens"                       # （用途后补）
-    - "@liustack/modsearch"                     # （用途后补）
-    - "@michengai/dsh-agency-agents"            # （用途后补）
-    - "@michengai/dsh-automation"               # （用途后补）
-    - "@michengai/dsh-skills-manager"           # （用途后补）
-    - "@y1x1n/dsh-prompt-optimizer"             # （用途后补）
-    - "billion-context"                         # （用途后补）
-    - "ds-harness-remote"                       # （用途后补）
-    - "dsh-better-sidebar"                      # （用途后补）
+    - "@liustack/modlens"                       # 图像/截图理解
+    - "@liustack/modsearch"                     # 联网搜索
+    - "@michengai/dsh-agency-agents"            # 领域专家团队委派
+    - "@michengai/dsh-automation"               # 自动化任务编排
+    - "@michengai/dsh-skills-manager"           # 技能包管理
+    - "@y1x1n/dsh-prompt-optimizer"             # 提示词优化
+    - "billion-context"                         # 超长上下文扩展
+    - "ds-harness-remote"                       # 远程会话接入
+    - "dsh-better-sidebar"                      # 侧栏增强
     - "dsh-cnb"                                 # CNB 账号/仓库/云环境工具组
-    - "dsh-config-sync-plugin"                  # （用途后补）
-    - "dsh-context"                             # （用途后补）
+    - "dsh-config-sync-plugin"                  # 配置跨机同步（git）
+    - "dsh-context"                             # 上下文管理
     - "dsh-github-flow"                         # GitHub PR/Issue 协作流程
-    - "dsh-image-gen"                           # （用途后补）
-    - "dsh-mermaid"                             # （用途后补）
+    - "dsh-image-gen"                           # 图像生成
+    - "dsh-mermaid"                             # Mermaid 图表渲染
     - "dsh-mnemon"                              # 记忆中心（runtime/project 记忆）
-    - "dsh-notify-me"                           # （用途后补）
-    - "dsh-remote"                              # （用途后补）
-    - "dsh-rtk-workbench"                       # （用途后补）
-    - "dsh-search-index"                        # （用途后补）
-    - "dsh-session-manager"                     # （用途后补）
-    - "dsh-subagent-workspace-ui"               # （用途后补）
-    - "dsh-tool-manager"                        # （用途后补）
-    - "dsh-voice-mode"                          # （用途后补）
-    - "dshmarket"                               # （用途后补；社区插件市场）
+    - "dsh-notify-me"                           # 消息通知
+    - "dsh-remote" # 远程桌面/控制
+    - "dsh-rtk-workbench"                       # RTK 工作台
+    - "dsh-search-index"                        # 本地搜索索引
+    - "dsh-session-manager"                     # 会话管理
+    - "dsh-subagent-workspace-ui"               # 子代理工作区 UI
+    - "dsh-tool-manager"                        # 工具管理面板
+    - "dsh-voice-mode"                          # 语音交互
+    - "dshmarket"                               # 社区插件市场（核心）
     # 访问认证插件（推荐）：远程访问用户名/密码认证+会话管理（首装后重启 dsh web 生效）
     - "dsh-web-startup-auth"                    # 远程访问认证（用户名/密码+会话+限流）
