@@ -92,3 +92,13 @@
 - bats：HTTPS 路径路由逐站用例（sse-call.sh v3 URL 形态）+ 多用户多实例并存断言
 - USAGE/TESTING 同步 v3 形态（https://<IP>:8888/<station>/<user>/sse+certgen 自签
   信任说明）
+
+## 2026-12-29 round-22：移除 HTTPS/HTTP-only（需求方拍板）
+- 移除：tls-certgen.sh/caddy :443 TLS 站点/双配置文件（mcp-config-http.json 退役）/
+  证书 SAN 断言；HTTP-only=唯一形态（caddy :80/ports 缺省 ["8889": 80]/单配置
+  mcp-config.json=http://<LAN-IP>:8889 形态纯 JSON）
+- 保留：gerrit-chain.pem 出站 TLS 信任链（gerrit 服务器 CA——非服务端 HTTPS，
+  entrypoint CA 注入/挂载/Makefile chain 复制不变）
+- 二遍残留审核：tls-certgen/:443/mcp-gw.crt/.key/subjectAltName/CA 信任/自签/8888/
+  https 自引用 全清零；白名单保留=gerrit-chain/update-ca-certificates/sse-call -k
+  （兼容）/外站业务 URL

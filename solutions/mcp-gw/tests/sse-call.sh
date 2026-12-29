@@ -2,12 +2,12 @@
 # solutions/mcp-gw/tests/sse-call.sh —— mcp-gw SSE 接入 URL JSON-RPC 调用器（v3 单端口 HTTPS）
 #
 # 用法: sse-call.sh <sse-base-url> <method> [params-json]
-#   <sse-base-url> = https://<宿主IP>:<口>/<station>/<user>（不含 /sse 后缀）
+#   <sse-base-url> = http://<宿主IP>:<口>/<station>/<user>（不含 /sse 后缀）
 #   method=tools/list                          → 返回 tools/list 响应行（data: 后 JSON）
 #   method=<工具名> [params-json]              → 返回该工具 tools/call 响应行
-#   例: sse-call.sh https://127.0.0.1:8888/github/alice tools/list
-#       sse-call.sh https://127.0.0.1:8888/gerrit/alice get_most_recent_cl '{"user":"alice"}'
-# 自签: -k 形态（导入 mcp-gw.crt 信任后可去 -k—— USAGE §②）
+#   例: sse-call.sh http://127.0.0.1:8889/github/alice tools/list
+#       sse-call.sh http://127.0.0.1:8889/gerrit/alice get_most_recent_cl '{"user":"alice"}'
+# -k 兼容形态（HTTP-only 部署下 -k 无实际作用，保留兼容任意调用方）
 # 输出: 指定 id 的响应行原文（data: 后 JSON）；端点不通 stderr 报 SSE-FAIL exit 3
 set -eu
 BASE="${1:?用法: sse-call.sh <sse-base-url> <method> [params-json]}"

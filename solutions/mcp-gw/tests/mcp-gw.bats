@@ -65,12 +65,12 @@ fi
   [ "$GOTG" = "$EXPECTG" ] || fail "mcp gid=$GOTG ≠ 部署 PGID=$EXPECTG"
 }
 
-@test "③caddy 443 TLS 监听：容器日志启动标志 + 容器内 443 端口探测（v3）" {
+@test "③caddy :80 HTTP 监听：容器日志启动标志 + 容器内 80 端口探测" {
   req_container
   run docker logs "$CONTAINER"
   [ "$status" -eq 0 ]
   echo "$output" | grep -qi 'caddy'
-  run docker exec "$CONTAINER" curl -sk -o /dev/null --max-time 3 https://127.0.0.1:443/ 2>/dev/null
+  run docker exec "$CONTAINER" curl -s -o /dev/null --max-time 3 http://127.0.0.1:80/ 2>/dev/null
   [ "$status" -eq 0 ]
 }
 
@@ -147,8 +147,7 @@ fi
   req_container
   docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/render/supervisord.conf' || fail "渲染产物挂载不可读"
   docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/render/Caddyfile' || fail "Caddyfile 挂载不可读"
-  docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/tls/mcp-gw.crt' || fail "TLS 证书挂载不可读"
-  docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/tls/mcp-gw.key' || fail "TLS key 挂载不可读（归一用户读取依赖——见 tls-certgen 0644）"
+  docker exec "$CONTAINER" sh -c 'test -r /etc/mcp-gw/tls/gerrit-chain.pem' || fail "gerrit 出站 CA 链挂载不可读"
 }
 
 @test "⑨服务凭证接线核验（v3）：渲染实例 env 在位+键配置驱动" {
@@ -179,8 +178,8 @@ container_env_has() {
   docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
   SU=$(grep -oE 'handle_path /github/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
   [ -n "$SU" ] || fail "github 路由未渲染（站未配置凭证）"
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
+  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑩ L3 isError=true（凭证/网络待查）"
 }
@@ -190,8 +189,8 @@ container_env_has() {
   docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
   SU=$(grep -oE 'handle_path /jenkins/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
   [ -n "$SU" ] || fail "jenkins 路由未渲染（站未配置凭证）"
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" getJobs '{}'
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" getJobs '{}'
+  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" getJobs '{}'
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" getJobs '{}'
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑪ L3 isError=true（凭证/网络待查）"
 }
@@ -202,8 +201,8 @@ container_env_has() {
   SU=$(grep -oE 'handle_path /gerrit/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
   [ -n "$SU" ] || fail "gerrit 路由未渲染（站未配置凭证）"
   GU=$(printf '%s' "$SU" | cut -d/ -f3)
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
+  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑫ L3 isError=true（凭证/网络待查）"
 }
@@ -213,16 +212,16 @@ container_env_has() {
   docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
   SU=$(grep -oE 'handle_path /atlassian/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
   [ -n "$SU" ] || fail "atlassian 路由未渲染（站未配置凭证）"
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" confluence_search '{"query":"type=space","limit":3}'
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "https://127.0.0.1:443$SU" confluence_search '{"query":"type=space","limit":3}'
+  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" confluence_search '{"query":"type=space","limit":3}'
+  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" confluence_search '{"query":"type=space","limit":3}'
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑬ L3 isError=true（凭证/网络待查）"
 }
 
 
-# ── v3 单端口 HTTPS 路径路由（需求方 2026-12-28 确认）：https://<宿主>:8888/<station>/<user>/sse ──
-# 前置=make up（渲染+TLS+ports 打开）；自签 curl -k 形态
-HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
+# ── 单端口 HTTP 路径路由（round-22 拍板）：http://<宿主>:8889/<station>/<user>/sse ──
+# 前置=make up（渲染+ports 打开）；HTTP 形态
+HTTPS_BASE="${HTTPS_BASE:-http://127.0.0.1:8889}"
 
 
 
@@ -240,7 +239,7 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
 @test "⑭多用户渲染并存断言：实例数=路由数" {
   run python3 deploy/render-stack.sh mcp-gw.sample.yaml /tmp/mcp-render-check
   [ "$status" -eq 0 ]
-  N=$(awk '/^:80 \{/{exit} /handle_path/{c++} END{print c+0}' /tmp/mcp-render-check/Caddyfile)
+  N=$(grep -c handle_path /tmp/mcp-render-check/Caddyfile)
   M=$(grep -c program:sg- /tmp/mcp-render-check/supervisord.conf)
   [ "$N" -ge 4 ] || fail "路由数不足: $N"
   [ "$M" = "$N" ] || fail "实例与路由不一致: $M vs $N"
@@ -249,7 +248,7 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
 
 @test "⑮默认说明页：GET / 返回说明页 HTML（含逐站 URL 清单+下载链接）" {
   req_container
-  run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/
+  run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/
   [ "$status" -eq 0 ]
   echo "$output" | grep -q 'mcp-gw MCP 聚合网关' || fail "说明页缺标题"
   echo "$output" | grep -q 'mcp-config.json' || fail "说明页缺下载链接"
@@ -258,7 +257,7 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
 
 @test "⑰配置下载：/mcp-config.json 返回可导入 mcpServers JSON" {
   req_container
-  run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/mcp-config.json
+  run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config.json
   [ "$status" -eq 0 ]
   echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "mcpServers 空"
   echo "$output" | jq -e '[.mcpServers[] | select(.transport == "sse" and (.url | test("sse$")))] | length >= 1' >/dev/null || fail "条目缺 sse URL 形态"
@@ -268,8 +267,8 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
   req_container
   run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/
   [ "$output" = "200" ] || fail "HTTP 说明页非 200: $output"
-  run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:80/mcp-config-http.json
-  echo "$output" | grep -q '200 application/json' || fail "mcp-config-http.json 服务异常: $output"
+  run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:80/mcp-config.json
+  echo "$output" | grep -q '200 application/json' || fail "mcp-config.json 服务异常: $output"
   SU=$(docker exec "$CONTAINER" sh -c "grep -oE 'handle_path /github/[^/]*' /etc/mcp-gw/render/Caddyfile | head -1 | awk '{print \$2}'")
   [ -n "$SU" ] || fail "github 路由未渲染"
   run docker exec "$CONTAINER" curl -sN --max-time 12 "http://127.0.0.1:80$SU/sse"
@@ -277,27 +276,11 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
   echo "$output" | grep -q 'event: endpoint' || fail "HTTP SSE 无 endpoint 事件"
 }
 
-@test "⑲证书 SAN：部署 LAN IP 在证书 SAN（拍板 A——IP 访问 hostname 匹配）" {
-  req_container
-  LAN_IP=$(ip route get 1.1.1.1 2>/dev/null | grep -oE 'src [0-9.]+' | cut -d' ' -f2 | head -1)
-  [ -n "$LAN_IP" ] || skip "宿主默认路由不可探测"
-  SAN=$(docker exec "$CONTAINER" sh -c 'openssl x509 -in /etc/mcp-gw/tls/mcp-gw.crt -noout -ext subjectAltName 2>/dev/null | tail -1')
-  echo "$SAN" | grep -q "IP Address:$LAN_IP" || fail "SAN 缺部署 LAN IP($LAN_IP): $SAN"
-}
 
-@test "⑳双配置生成断言（渲染期条件形态）：HTTP 口启用=双文件/未启用=明确降级" {
+@test "⑰单配置 HTTP 形态断言：mcp-config.json=纯 JSON+http://8889 URL（顶层键=mcpServers only）" {
   req_container
-  HAS80=$(docker exec "$CONTAINER" sh -c 'grep -cE "^:80 \{" /etc/mcp-gw/render/Caddyfile')
-  if [ "${HAS80:-0}" -ge 1 ]; then
-    run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/mcp-config.json
-    echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTPS 配置条目空"
-    echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "HTTPS 配置顶层键非纯 mcpServers"
-    run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config-http.json
-    echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTP 配置条目空"
-    echo "$output" | jq -e '[.mcpServers[].url | test("^http://")] | all' >/dev/null || fail "HTTP 配置 URL 非 http 形态"
-  else
-    run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/mcp-config-http.json
-    [ "$output" = "404" ] || fail "未启用形态应 404 降级: $output"
-    echo "HTTP 口未启用=降级形态（不生成误导文件）✓"
-  fi
+  run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config.json
+  echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "配置条目空"
+  echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "顶层键非纯 mcpServers"
+  echo "$output" | jq -e '[.mcpServers[].url | test("^http://")] | all' >/dev/null || fail "URL 非 http 形态"
 }
