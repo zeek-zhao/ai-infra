@@ -100,10 +100,18 @@ for _h, _c in ports.items():
         client_port = _h.strip()
         break
 if dsh_trusted_cfg:
-    dsh_trusted = " ".join(str(x).strip() for x in dsh_trusted_cfg if str(x).strip())
+    # 手配条目**必须带端口**（host:port=Host 头字面值）——诊断+矩阵双实锤：会话 cookie
+    # 的 authority 载荷与信任集严格比对，裸主机名条目 → 全形态 401/403（含插件会话
+    # 形态——插件会话按 authority 域绑定，不跨域）。含端口条目原样保留
+    def _norm_authority(x):
+        x = str(x).strip()
+        if not x:
+            return ""
+        return x if ":" in x else "%s:%s" % (x, client_port)
+    dsh_trusted = " ".join(_norm_authority(x) for x in dsh_trusted_cfg if _norm_authority(x))
 else:
     # 渲染期自动推导（默认）：localhost/127.0.0.1/LAN_IP × 客户端可见端口
-    # （entry_host 同源——宿主 LAN IP 探测）+ gateway_authority（如配置）
+    # （ports 映射宿主端口优先）+ gateway_authority（如配置，须带端口）
     import subprocess
     try:
         lan_ip = subprocess.check_output(["hostname", "-I"], text=True).split()[0]
@@ -113,7 +121,8 @@ else:
     if lan_ip:
         items.append("%s:%s" % (lan_ip, client_port))
     if dsh_gateway_authority:
-        items.append(dsh_gateway_authority)
+        ga = dsh_gateway_authority
+        items.append(ga if ":" in ga else "%s:443" % ga)
     dsh_trusted = " ".join(items)
 plugins_list = dsh.get("plugins_list") if isinstance(dsh.get("plugins_list"), list) else []
 dsh_plugins = " ".join(str(x) for x in plugins_list)

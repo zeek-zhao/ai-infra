@@ -79,7 +79,10 @@ volumes:
   # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件、authorized_keys
   # 与 DSH 数据目录 ~/.dsh——profiles/已装插件随卷持久，升级镜像不丢插件）
   # 默认：devbox-dsh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
-  home: devbox-dsh-home
+  # 用户 HOME 宿主目录（纯本地化拍板：命名卷退役→bind——/home/dev 整体落宿主本地
+  # 目录：omz/lazyvim/ssh/环境随目录持久；volume-init 铺入语义由 entrypoint 运行时
+  # 链覆盖）。**git 自管 ~/.dsh 时注意**：本目录下 dsh-home/ 即 DSH 数据目录
+  home: dev-home
 
 # ── FileBrowser 挂载根（配置化；支持多目录）─────────────────────────
 # filebrowser 数据视图根（容器内路径）。形态一=单根（字符串）：
@@ -118,10 +121,12 @@ dsh:
   # 由 dsh-home/.gitignore 排除）；Makefile up 自动预创建+PUID:PGID chown+权限一致硬检测
   # 默认：dsh-home（=本方案目录下 dsh-home/）；可取值：相对（方案目录下）或宿主绝对路径
   dsh_home: dsh-home
-  # 访问信任白名单（需求方拍板——dsh web /api 围栏按 authority+token 双条件放行；
-  # 实测机制：bind 地址恒放行，未列 authority 即 forbidden——请求 Host 头字面值形态
-  # host:port）。空列表=渲染期自动推导：localhost/127.0.0.1/LAN_IP × 客户端可见端口
-  # （ports 有映射用宿主端口，否则 web_port）+gateway_authority（如配置）；可配置增删
+  # 访问信任白名单（authority=Host 头字面值 **host:port 形态**）：空列表=渲染期自动
+  # 推导 localhost/127.0.0.1/LAN_IP × 客户端可见端口（ports 映射宿主端口优先）+
+  # gateway_authority（如配置，自动补 :443）；手配条目**必须带端口**——裸主机名条目
+  # 会在会话 authority（host:port）严格比对时失配 → 全形态 401/403（矩阵实证
+  # 2026-12-29：含 dsh-web-startup-auth 插件会话形态亦被拒——插件会话按 authority
+  # 域绑定不跨域）。渲染链对裸条目自动补端口；多访问形态=逐形态列 authority
   trusted_hosts: []
   # gateway 反代 authority（Host 头形态，如 gw.example.com:443）——gateway /devbox/
   # 路由经 caddy 反代透传 Host。**严格一致性**：authority 必须与 gateway 实际 Host

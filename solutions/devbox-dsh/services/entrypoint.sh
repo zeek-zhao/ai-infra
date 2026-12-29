@@ -95,6 +95,9 @@ if [ -d /work ]; then
   chown -R "$PUID:$PGID" /work 2>/dev/null || true
   chmod 0750 /work 2>/dev/null || true
   ln -sfn /work "$DEV_HOME/work"
+  # 符号链接属主归 dev（chown -h 不解引用——否则 bind 侧 root 属主链接令宿主侧
+  # make up 的 chown -R EPERM，2026-12-29 实测）
+  chown -h "$PUID:$PGID" "$DEV_HOME/work" 2>/dev/null || true
 fi
 for spec in ${DEVBOX_FB_EXTRA:-}; do
   fb_name="${spec%%:*}"
