@@ -110,9 +110,13 @@ def four_gates():
     lan_port = os.environ.get("LAN_PORT", "8000")
     gates = {"局域网（默认门）": f"http://{lan_ip}:{lan_port}/"}
     def _ts():
+        # v4 TS 短名接入：MagicDNS 域名形态优先（https://gateway.<tailnet>.ts.net/
+        # 官方证书直连零警告）；无域名（tailnet HTTPS 未开）回退 ip4:443
         try:
             with open(os.path.join(REPORT_DIR, "tailscale.json"), encoding="utf-8") as fh:
                 t = json.load(fh)
+            if t.get("dns_name"):
+                return f"https://{t['dns_name']}/"
             if t.get("ok") and t.get("ip4"):
                 return f"http://{t['ip4']}:443/"
         except Exception:

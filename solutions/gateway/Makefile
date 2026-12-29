@@ -108,9 +108,13 @@ perm-check:
 $(CONFIG_YAML):
 	@echo "gateway.yaml 缺失——先 make config（sample 副本）并填写" >&2; exit 1
 
+# 四门 SAN：宿主 LAN IP（局域网门）+EasyTier 固定 IP（ET 门）+localhost；
+# Tailscale 门=官方证书（tailscale cert 拉取）；cloudflared 门=CF 边缘证书
+LAN_GATE_IP     ?= $(shell hostname -I | cut -d" " -f1)
+ET_GATE_IP      ?= $(call yml,easytier_gate_ip,10.126.126.10)
 certs: $(CONFIG_YAML)
 	@mkdir -p $(CERTS_DIR)
-	@bash $(CERTGEN) $(CERTS_DIR) gateway.$(SITE_DOMAIN)
+	@bash $(CERTGEN) $(CERTS_DIR) gateway.$(SITE_DOMAIN) "IP:$(LAN_GATE_IP)" "IP:$(ET_GATE_IP)"
 
 # 渲染变量落位（gateway.yaml 变更后重渲；两段式=先副本垫片再唯一映射）
 # 垫片说明：gw-yaml-to-vars MAPPING 契约要求 vpn_port/selfcheck_port 键在位；

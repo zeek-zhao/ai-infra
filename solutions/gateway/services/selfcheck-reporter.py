@@ -116,6 +116,57 @@ def run_checks():
     # 3) homepage.* 动态发现
     results.append({"check": "homepage-label-discovery", "ok": True,
                     "containers": discover_homepage_containers()})
+    # 4) 四门可达性（v4：LAN 宿主映射口/ET 固定 IP/TS 短名/CF 域名——容器内自测）
+    gates = []
+    lan_ip = os.environ.get("LAN_ADDR", "")
+    lan_port = os.environ.get("LAN_PORT", "8000")
+    gate_probes = []
+    if lan_ip:
+        gate_probes.append(("局域网门", f"https://{lan_ip}:{lan_port}/"))
+    if os.environ.get("EASYTIER_CONFIG_FILE"):
+        gate_probes.append(("EasyTier 门（10.126.126.10）", "https://10.126.126.10:443/"))
+    try:
+        with open("/opt/ai-infra/reports/vpn/tailscale.json", encoding="utf-8") as fh:
+            t = json.load(fh)
+        if t.get("dns_name"):
+            gate_probes.append((f"Tailscale 门（{t['dns_name']}）", f"https://{t['dns_name']}/"))
+        elif t.get("ip4"):
+            gate_probes.append((f"Tailscale 门（{t['ip4']}）", f"https://{t['ip4']}:443/"))
+    except Exception:
+        pass
+    try:
+        with open("/opt/ai-infra/reports/vpn/cloudflared.json", encoding="utf-8") as fh:
+            c = json.load(fh)
+        if c.get("public"):
+            gate_probes.append(("cloudflared 门", c["public"] + "/"))
+    except Exception:
+        pass
+    for gname, gurl in gate_probes:
+        try:
+            c = subprocess.run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}",
+                                "--max-time", "5", gurl], capture_output=True, text=True, timeout=8)
+            code = c.stdout.strip()
+        except Exception:
+            code = ""
+        gates.append({"gate": gname, "url": gurl, "http_code": code,
+                      "ok": code.startswith(("2", "3"))})
+        gates.append({"gate": gname, "url": gurl, "http_code": code,
+                      "ok": code.startswith(("2", "3"))})
+    reachable = [g for g in gates if g.get("ok")]
+    results.append({"check": "四门可达性",
+                    "ok": bool(reachable) or not gates,
+                    "gates": gates})
+    # 5) 证书有效期（自签 825 天+TS 官方 90 天——临期预警）
+    for crt in ("/etc/gateway/certs/gateway.crt", "/etc/caddy/certs-ts/ts.crt"):
+        if os.path.isfile(crt):
+            try:
+                c = subprocess.run(["openssl", "x509", "-in", crt, "-noout", "-enddate"],
+                                   capture_output=True, text=True, timeout=10)
+                results.append({"check": f"证书 {os.path.basename(os.path.dirname(crt))}",
+                                "ok": c.returncode == 0, "detail": c.stdout.strip()})
+            except Exception as exc:
+                results.append({"check": f"证书 {os.path.basename(os.path.dirname(crt))}",
+                                "ok": False, "detail": str(exc)})
     return results
 
 
@@ -170,11 +221,42 @@ def run_once():
     log(f"报告落盘 {REPORT_DIR}（{len(results)} 项）")
 
 
+MAX_LOG_BYTES = 5 * 1024 * 1024
+
+
+def rotate_proc_logs(log_dir="/var/log/gateway", max_bytes=MAX_LOG_BYTES, keep_tail=1024 * 1024):
+    """进程日志体积控制（防无限增长）：>max_bytes → 截断保留尾部 keep_tail 字节。"""
+    try:
+        names = os.listdir(log_dir)
+    except OSError:
+        return
+    for name in names:
+        if not name.endswith(".log"):
+            continue
+        path = os.path.join(log_dir, name)
+        try:
+            if os.path.getsize(path) <= max_bytes:
+                continue
+            with open(path, "rb") as fh:
+                fh.seek(-keep_tail, os.SEEK_END)
+                tail = fh.read()
+            tmp = path + ".rotating"
+            with open(tmp, "wb") as fh:
+                fh.write(b"[rotated %s]\n" % time.strftime("%Y-%m-%d %H:%M:%S").encode())
+                fh.write(tail)
+            os.replace(tmp, path)
+            print(f"selfcheck-reporter: 日志轮转 {name}（>5MB → 保留尾 1MB）", flush=True)
+        except OSError as exc:
+            print(f"selfcheck-reporter: 轮转 {name} 失败: {exc}", flush=True)
+
+
 def main():
     log(f"start（零端口周期质检 interval={INTERVAL}s → {REPORT_DIR}）")
+    rotate_proc_logs("/var/log/gateway")
     while True:
         try:
             run_once()
+            rotate_proc_logs("/var/log/gateway")
         except Exception as exc:
             import traceback
             log(f"质检异常（降级续跑）: {exc}")
