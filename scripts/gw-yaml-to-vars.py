@@ -75,7 +75,7 @@ def parse_yaml_flat(path):
                 val = m.group(2).strip().strip(chr(34)).strip(chr(39))
                 if indent >= 4 and cur_sub and cur_top == "components":
                     # v4.2 三层：components.<comp>.<key>（直接值/文件路径形态）
-                    out[f"components.{cur_sub}.{m.group(1)}"] = val
+                    out[f"components.{cur_sub}.{m.group(1)}"] = val.strip('"').strip("'")
                     continue
                 cur_sub = m.group(1)
                 if val:
