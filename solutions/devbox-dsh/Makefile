@@ -102,6 +102,7 @@ up: certs
 	set -- "$$@" -e "DEVBOX_SSH_PUBKEY=$$(cat $(SSH_KEY).pub)"; \
 	set -- "$$@" -e "DEVBOX_USER_PASSWORD=$$USER_PASSWORD" -e "DEVBOX_FB_ROOT=$$FB_ROOT" -e "DEVBOX_FB_EXTRA=$$FB_EXTRA"; \
 	set -- "$$@" -e "DSH_WEB_PORT=$$DSH_WEB_PORT" -e "DSH_PROFILE=$$DSH_PROFILE" -e "DSH_HOME=$$DSH_HOME_DIR"; \
+	set -- "$$@" -e "DSH_TRUSTED_HOSTS=$$DSH_TRUSTED_HOSTS"; \
 	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
 	set -- "$$@" -v "$$WORK_ABS:/work"; \
 	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \

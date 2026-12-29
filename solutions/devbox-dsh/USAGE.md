@@ -29,7 +29,14 @@
 2. 恢复：`make restore-pull` → 预期顺序「恢复前自动备份当前态（pre-restore 入仓）→ 最新快照 → restore → **dsh web 已重启（生效）**→ 恢复校验 diff 对照一致」；不一致项会明列缺失/多出并以非零码退出
 3. 升级/回滚：`docker pull …:stable` → `make up`（**镜像变化时自动 backup-push 留档**；dsh-home bind 数据/插件/配置原样保留）→ 回滚=改 yaml `image` 指向旧 digest → `make up`（数据不动）
 
-## 4. 排障速查
+## 4. 访问信任白名单（trusted_hosts）
+
+- **语义**：dsh web /api 围栏按 `authority + token` 双条件放行（实测机制：bind 地址恒放行；**未列 authority 即 forbidden**；authority=请求 Host 头字面值 host:port）
+- **默认推导**：`trusted_hosts: []` 时渲染期自动推导 localhost/127.0.0.1/LAN_IP × 客户端可见端口（ports 映射宿主端口或 web_port）+ `gateway_authority`（如配置）；可在 yaml 增删
+- **gateway 反代**：yaml `gateway_authority: "gw.example.com:443"` → gateway /devbox/ 路由透传 Host → authority 匹配放行；**严格一致性**：必须与 gateway 实际 Host 配置一致（防 Host 伪造绕过）
+- **多插件未配置形态重建路径**（upstream 剪除毁损取证）：插件批量安装后未配置 llm/credentials 可能触发 upstream pending→exit-0 循环→manifest 剪除（package.json 清空+node_modules 消失）——重建=`make down && make up`（dsh-home bind 保留配置）+ `make plugins ARGS="install <清单>"` 重装，或先配凭据激活
+
+## 5. 排障速查
 
 - dsh web 状态/重启：`docker exec devbox-dsh supervisorctl -c /etc/supervisor/supervisord-dsh.conf status|restart dsh`
 - 容器 IP/登录链接：`make up` 横幅或 `docker logs devbox-dsh | grep 登录链接`

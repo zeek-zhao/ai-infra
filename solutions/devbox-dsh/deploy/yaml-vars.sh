@@ -25,9 +25,10 @@ for line in open(path, encoding="utf-8"):
     if not stripped or stripped.startswith("#"):
         continue
     m0 = re.match(r"^\s*-\s*(.+?)\s*$", line)
-    if m0 and cur == "dsh" and lastkey == "plugins":
-        # dsh.plugins 列表项（块级 `- "name"  # 注释` 形态）
-        cfg.setdefault("dsh", {}).setdefault("plugins_list", [])
+    if m0 and cur == "dsh" and lastkey in ("plugins", "trusted_hosts"):
+        # dsh 列表项（块级 `- "name"  # 注释` 形态）——plugins/trusted_hosts 双列表
+        cfg.setdefault("dsh", {}).setdefault(
+            "plugins_list" if lastkey == "plugins" else "trusted_hosts_list", [])
         cfg["dsh"]["plugins_list"].append(m0.group(1).split("#", 1)[0].strip().strip('"').strip())
         continue
     m = re.match(r"^([A-Za-z][A-Za-z0-9_]*):\s*(.*)$", line)
@@ -90,6 +91,30 @@ dsh_profile = str(dsh.get("profile", "") or "web") or "web"
 dsh_home = str(dsh.get("home", "") or "") or ("/home/%s/.dsh" % user)
 dsh_token = str(dsh.get("token", "") or "")
 dsh_home_host = str(dsh.get("dsh_home", "") or "") or "dsh-home"
+dsh_gateway_authority = str(dsh.get("gateway_authority", "") or "").strip()
+dsh_trusted_cfg = dsh.get("trusted_hosts_list") if isinstance(dsh.get("trusted_hosts_list"), list) else []
+# 客户端可见端口：ports 中映射到 web_port 的宿主端口（映射形态），否则 web_port 本身
+client_port = dsh_web_port
+for _h, _c in ports.items():
+    if _c.strip() == dsh_web_port:
+        client_port = _h.strip()
+        break
+if dsh_trusted_cfg:
+    dsh_trusted = " ".join(str(x).strip() for x in dsh_trusted_cfg if str(x).strip())
+else:
+    # 渲染期自动推导（默认）：localhost/127.0.0.1/LAN_IP × 客户端可见端口
+    # （entry_host 同源——宿主 LAN IP 探测）+ gateway_authority（如配置）
+    import subprocess
+    try:
+        lan_ip = subprocess.check_output(["hostname", "-I"], text=True).split()[0]
+    except Exception:
+        lan_ip = ""
+    items = ["localhost:%s" % client_port, "127.0.0.1:%s" % client_port]
+    if lan_ip:
+        items.append("%s:%s" % (lan_ip, client_port))
+    if dsh_gateway_authority:
+        items.append(dsh_gateway_authority)
+    dsh_trusted = " ".join(items)
 plugins_list = dsh.get("plugins_list") if isinstance(dsh.get("plugins_list"), list) else []
 dsh_plugins = " ".join(str(x) for x in plugins_list)
 
@@ -117,4 +142,5 @@ out("DSH_HOME_DIR", dsh_home)
 out("DSH_TOKEN_CFG", dsh_token)
 out("DSH_PLUGINS", dsh_plugins)
 out("DSH_HOME_HOST_RAW", dsh_home_host)
+out("DSH_TRUSTED_HOSTS", dsh_trusted)
 PYEOF
