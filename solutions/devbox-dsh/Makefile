@@ -64,7 +64,16 @@ up: certs env
 	mkdir -p "$$WORK_DIR" "$$HOME_DIR" "$$DSH_HOME_HOST"; \
 	chown -R -h "$$PUID:$$PGID" "$$WORK_DIR" "$$HOME_DIR" "$$DSH_HOME_HOST" 2>/dev/null || true; \
 	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
-	docker compose -f compose/docker-compose.yml --env-file .env up -d; \
+	rm -f compose/docker-compose.ports.yml; \
+	PORTS_OVR=""; \
+	if [ -n "$$PORTS" ]; then \
+		{ echo "services:"; echo "  devbox-dsh:"; echo "    ports:"; for pair in $$PORTS; do echo "      - \"$$pair\""; done; } > compose/docker-compose.ports.yml; \
+		PORTS_OVR="-f compose/docker-compose.ports.yml"; \
+		echo "[up] 端口映射: $$PORTS"; \
+	else \
+		echo "[up] 端口: 零暴露（ports 空——容器名直连）"; \
+	fi; \
+	docker compose -f compose/docker-compose.yml $$PORTS_OVR --env-file .env up -d; \
 	for i in $$(seq 1 150); do \
 		n=$$(docker exec "$$CONTAINER" supervisorctl -c /etc/supervisor/supervisord-dsh.conf status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser|dsh)[[:space:]]+RUNNING' || true); \
 		[ "$$n" = "4" ] && break; sleep 2; \

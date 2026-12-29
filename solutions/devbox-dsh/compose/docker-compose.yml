@@ -29,8 +29,8 @@ services:
       DSH_PROFILE: ${DSH_PROFILE:-web}
       DSH_HOME: /home/${DEV_USER:-dev}/.dsh
       DSH_TRUSTED_HOSTS: ${DSH_TRUSTED_HOSTS}
-    ports:
-      - "${PORTS:-18080:8080}"          # 单映射形态；多映射用 override 文件列表
+    # 端口映射：动态 override（compose/docker-compose.ports.yml 由 make up 按 .env
+    # PORTS 生成——多映射全支持）；无该文件=零暴露（默认；容器间容器名互通）
     volumes:
       - ${WORK_DIR:-./runtime/work}:${WORK_DIR:-./runtime/work}
       - ${WORK_DIR:-./runtime/work}:/work
