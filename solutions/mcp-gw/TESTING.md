@@ -104,3 +104,9 @@ sh sse-call.sh http://127.0.0.1:8889/atlassian/alice confluence_search '{"query"
 - ⑲ 证书 SAN：部署 LAN IP 在证书 SAN（openssl 断言）
 - ⑰ 单配置纯 JSON：mcp-config.json=HTTP 形态（顶层键=mcpServers only+8889 URL；round-20 _access 移除+round-22 双文件退役）
 - ⑩-⑬ L3 带 SSE-FAIL 一次重试容错（supergateway 2.7.0 body-parser 慢性崩溃窗口——autorestart 拉起后恢复）
+
+### round-23 注记（需求方拍板 c-1）
+- **验收主链路=⑩-⑬ SSE 路径路由 L3（真实数据）**；⑥ stdio 握手=诊断形态（atlassian 0.25.1
+  冷启动 30-60s+方差），**接受红**——功能面由 ⑬ sse L3 绿证成；预热/MCP_WAIT 120s 已落地。
+- supergateway 4.5.0 升级（round-23 a★）后：崩溃窗口消除验证=部署后各实例日志 error 计数
+  对比升级前（升级前基线：github 8/gerrit 11/caddy 27/atlassian 3）。

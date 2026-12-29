@@ -284,3 +284,9 @@ HTTPS_BASE="${HTTPS_BASE:-http://127.0.0.1:8889}"
   echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "顶层键非纯 mcpServers"
   echo "$output" | jq -e '[.mcpServers[].url | test("^http://")] | all' >/dev/null || fail "URL 非 http 形态"
 }
+
+@test "㉑supergateway 版本=4.5.0（round-23 a★ 升级确认——CI 重建后绿）" {
+  req_container
+  V=$(docker exec "$CONTAINER" sh -c 'npm list -g supergateway 2>/dev/null | grep -oE "supergateway@[0-9.]+" | cut -d@ -f2')
+  [ "$V" = "4.5.0" ] || fail "supergateway 版本=$V ≠ 4.5.0（CI 重建镜像后本例绿）"
+}

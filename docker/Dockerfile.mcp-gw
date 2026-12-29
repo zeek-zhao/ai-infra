@@ -5,7 +5,9 @@
 # node 运行时消费 13 层 node 层镜像（COPY --from，分层复用；devbox-ssh 同款机制已实证）
 FROM ghcr.io/zeek-zhao/ai-infra/base:stable
 
-ARG SUPERGATEWAY_VERSION=2.7.0
+# supergateway 4.5.0（round-23 需求方拍板 a★：2.7.0 body-parser 漏洞=畸形 JSON POST
+# 慢性崩溃根因——registry dist-tags.latest 实测查证 2026-12-29；升级后全量 bats 回归）
+ARG SUPERGATEWAY_VERSION=4.5.0
 ARG GERRIT_MCP_VERSION=1.0.8
 ARG GITHUB_MCP_VERSION=v2.4.2
 # jenkins-mcp-server 定版 1.0.3（nodes/mcp-gw.md；修复原文件引用 ${JENKINS_MCP_VERSION}

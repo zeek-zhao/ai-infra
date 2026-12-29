@@ -105,6 +105,13 @@ check:
 	test -r "$(SERVICES_DIR)/entrypoint.sh" && test -x "$(SERVICES_DIR)/entrypoint.sh" && echo "  ok: entrypoint.sh r+x"; \
 	test -r "$(SERVICES_DIR)/gerrit-chain.pem" && echo "  ok: gerrit-chain.pem r"; \
 	test -r "$(RENDER_DIR)/supervisord.conf" && echo "  ok: 渲染 conf r"; \
+\tDEAD=""; \
+	for pair in $$(cat $(RENDER_DIR)/host-ports.txt 2>/dev/null); do \
+		CP=$$(echo $$pair | cut -d: -f2); \
+		C=$$(docker exec mcp-gw curl -s -o /dev/null -w '%{http_code}' --max-time 3 "http://127.0.0.1:$$CP/" 2>/dev/null); \
+		[ "$$C" != "000" ] || DEAD="$$DEAD $$pair"; \
+	done; \
+	[ -z "$$DEAD" ] || echo "[check] ⚠ 死映射（映射口容器侧无监听——请修正 ports）:$$DEAD"; \
 	echo "[check 7/7] network: $${NETWORK:-ai-infra-net}"; \
 	HTTP_HP=$$(cat $(RENDER_DIR)/host-ports.txt 2>/dev/null | tr ' ' '\n' | grep ':80$$' | cut -d: -f1 | head -1); \
 	if [ -n "$$HTTP_HP" ]; then \
