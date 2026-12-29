@@ -271,7 +271,9 @@ mc = {"mcpServers": mcp_servers}
 open(os.path.join(out, "mcp-config.json"), "w", encoding="utf-8").write(json.dumps(mc, ensure_ascii=False, indent=2) + "\n")
 
 # HTTP 形态配置（round-19 需求方拍板 B）：URL=http://<LAN-IP>:<HTTP 口>/<station>/<user>/sse
-http_host_port = "8889"
+# HTTP 口推导=按 ports 实际（配啥用啥零硬编码）；无 :80 映射 → 不生成
+# mcp-config-http.json（降级明确：不产出误导性文件，说明页标注未启用+启用步骤）
+http_host_port = None
 for pair in hp:
     try:
         hk, cv = pair.split(":")
@@ -280,14 +282,19 @@ for pair in hp:
             break
     except ValueError:
         continue
-mc_http = {"mcpServers": {}}
-for station, user, _, _ in instances:
-    name = "mcp-gw-%s-%s" % (station, user)
-    mc_http["mcpServers"][name] = {
-        "url": "http://%s:%s/%s/%s/sse" % (entry_host, http_host_port, station, user),
-        "transport": "sse",
-    }
-open(os.path.join(out, "mcp-config-http.json"), "w", encoding="utf-8").write(json.dumps(mc_http, ensure_ascii=False, indent=2) + "\n")
+if http_host_port:
+    mc_http = {"mcpServers": {}}
+    for station, user, _, _ in instances:
+        name = "mcp-gw-%s-%s" % (station, user)
+        mc_http["mcpServers"][name] = {
+            "url": "http://%s:%s/%s/%s/sse" % (entry_host, http_host_port, station, user),
+            "transport": "sse",
+        }
+    open(os.path.join(out, "mcp-config-http.json"), "w", encoding="utf-8").write(json.dumps(mc_http, ensure_ascii=False, indent=2) + "\n")
+    http_enabled = True
+else:
+    http_enabled = False
+    print("HTTP 口未启用（ports 无 \"8889\": 80 形态映射）——mcp-config-http.json 不生成")
 
 page = """<!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="utf-8">
@@ -303,7 +310,7 @@ __ROWS__
 </table>
 <h2>一键导入配置</h2>
 <p><a href="/mcp-config.json"><b>下载 mcp-config.json（HTTPS 加密形态）</b></a>——需先信任自签 CA（见下节）；<br>
-<a href="/mcp-config-http.json"><b>下载 mcp-config-http.json（HTTP 导入即连形态）</b></a>——零 TLS 摩擦，LAN 明文（可信环境假设）。全部站+用户条目一次打包，DSH/Magpie/通用 MCP 客户端导入即完成接入。</p>
+__HTTP_SECTION__全部站+用户条目一次打包，DSH/Magpie/通用 MCP 客户端导入即完成接入。</p>
 <h2>自签 CA 信任操作（HTTPS 形态需要；HTTP 形态可跳过）</h2>
 <p>证书文件：<code>mcp-gw.crt</code>（部署目录 output/certs/ 内；浏览器可直接下载 <code>https://本地址/mcp-gw.crt</code> 亦可——file_server 已暴露证书目录同级文件）。</p>
 <ul>
@@ -324,6 +331,11 @@ __ROWS__
 </ul>
 </body></html>
 """
+if http_enabled:
+    http_sec = '<a href="/mcp-config-http.json"><b>下载 mcp-config-http.json（HTTP 导入即连形态）</b></a>——零 TLS 摩擦，LAN 明文（可信环境假设）。\n<p>'
+else:
+    http_sec = '<p>【HTTP 导入即连形态未启用】部署配置 ports 增加 <code>"8889": 80</code> 映射 → <code>make reload</code> 后本页将出现 HTTP 配置下载。\n<p>'
+page = page.replace("__HTTP_SECTION__", http_sec)
 page = page.replace("__ROWS__", "\n".join(rows))
 open(os.path.join(out, "index.html"), "w", encoding="utf-8").write(page)
 print("说明页/配置 JSON 生成: index.html + mcp-config.json（实例 %d 个）" % len(instances))

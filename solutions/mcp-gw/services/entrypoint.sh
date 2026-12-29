@@ -85,7 +85,16 @@ fi
 if [ -f /etc/supervisor/conf.d-mcp/supervisord.conf ]; then
   mkdir -p /tmp/mcp-gw-logs && chmod 0777 /tmp/mcp-gw-logs 2>/dev/null || true
   echo "[entrypoint] 渲染编排启动（/etc/supervisor/conf.d-mcp/supervisord.conf——caddy+supergateway 实例×N）"
-  exec gosu "${PUID}:${PGID}" /usr/bin/supervisord -n -c /etc/supervisor/conf.d-mcp/supervisord.conf
+  # 后端预热（round-21）：supergateway stdio 子进程=首连时派生——atlassian 等冷启动
+# 60s+ 期间经 caddy 访问=502 窗口。启动即后台预连各实例 /sse，后端提前派生消窗口。
+(
+  sleep 6
+  for p in $(seq 18001 18020); do
+    curl -s -m 90 "http://127.0.0.1:$p/sse" >/dev/null 2>&1 &
+  done
+  wait
+) >/dev/null 2>&1 &
+exec gosu "${PUID}:${PGID}" /usr/bin/supervisord -n -c /etc/supervisor/conf.d-mcp/supervisord.conf
 fi
 
 # 执行分流（四站 sse 编排为缺省：supervisord 四程序——8888 github/8890 gerrit/

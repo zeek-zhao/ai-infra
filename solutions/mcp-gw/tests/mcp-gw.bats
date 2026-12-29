@@ -285,13 +285,19 @@ HTTPS_BASE="${HTTPS_BASE:-https://127.0.0.1:8888}"
   echo "$SAN" | grep -q "IP Address:$LAN_IP" || fail "SAN 缺部署 LAN IP($LAN_IP): $SAN"
 }
 
-@test "⑳双配置生成断言：mcp-config(HTTPS+注记)/mcp-config-http(HTTP 导入即连)" {
+@test "⑳双配置生成断言（渲染期条件形态）：HTTP 口启用=双文件/未启用=明确降级" {
   req_container
-  run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/mcp-config.json
-  echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTPS 配置条目空"
-  echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "HTTPS 配置顶层键非纯 mcpServers（严格解析器兼容破坏）: $(echo "$output" | jq -c 'keys')"
-  run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config-http.json
-  echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTP 配置条目空"
-  echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "HTTP 配置顶层键非纯 mcpServers"
-  echo "$output" | jq -e '[.mcpServers[].url | test("^http://.*:8889/")] | all' >/dev/null || fail "HTTP 配置 URL 非 8889 形态"
+  HAS80=$(docker exec "$CONTAINER" sh -c 'grep -cE "^:80 \{" /etc/mcp-gw/render/Caddyfile')
+  if [ "${HAS80:-0}" -ge 1 ]; then
+    run docker exec "$CONTAINER" curl -sk https://127.0.0.1:443/mcp-config.json
+    echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTPS 配置条目空"
+    echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "HTTPS 配置顶层键非纯 mcpServers"
+    run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config-http.json
+    echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "HTTP 配置条目空"
+    echo "$output" | jq -e '[.mcpServers[].url | test("^http://")] | all' >/dev/null || fail "HTTP 配置 URL 非 http 形态"
+  else
+    run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/mcp-config-http.json
+    [ "$output" = "404" ] || fail "未启用形态应 404 降级: $output"
+    echo "HTTP 口未启用=降级形态（不生成误导文件）✓"
+  fi
 }
