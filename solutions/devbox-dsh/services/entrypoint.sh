@@ -128,6 +128,7 @@ fi
 # 构建/运行 store 错位问题随「零预装」自然消解（无外部 store 可错位）。不注入外部
 # storeDir 声明：dsh 自管 store 与 workspace 外来声明混用会触发 UNEXPECTED_STORE
 # （2026-12-28 运行态实测 /home/dev/.dsh/.pnpm-store/v11 三元一致）。
+echo "[entrypoint-dsh] 容器 IP: $(hostname -i 2>/dev/null | awk "{print \$1}")（docker logs 排查通道）"
 echo "[entrypoint-dsh] ③④ 串行就绪链 OK → 拉起 supervisord"
 
 # ── ④ 最后拉起 supervisord（串行链终点——消 racing/FATAL）────────────────────
