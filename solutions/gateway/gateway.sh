@@ -126,6 +126,27 @@ gw_render_entries() { # --config F --out O [--services-out S] [--components-out 
     rnd_render "$TPL_DIR/https.caddy.tpl" "$varsf" "$frag_out_https" >/dev/null
     { printf '\n'; cat "$frag_out_https"; printf '\n'; } >> "$frag"
     rm -f "$frag_out_https"
+    # v4 TS 门站点（条件拼装）：TS 官方证书对在位（tailscale cert 拉取产物）→
+    # 渲染 TS 域名站点（Let's Encrypt 官方证书——浏览器零警告；SNI 按域名分发）
+    local ts_cert_dir="${TS_CERT_DIR:-$(dirname -- "$tls_cert_probe")/certs-ts}"
+    if [ -s "$ts_cert_dir/ts.crt" ] && [ -s "$ts_cert_dir/ts.key" ]; then
+      local ts_dns_name=""
+      local ts_json="$(dirname -- "$tls_cert_probe")/../reports/vpn/tailscale.json"
+      [ -f "$ts_json" ] && ts_dns_name=$(python3 -c "
+import json,sys
+try:
+    print(json.load(open('$ts_json')).get('dns_name',''))
+except Exception:
+    pass" 2>/dev/null || true)
+      if [ -n "$ts_dns_name" ]; then
+        printf 'TS_DNS_NAME=%s\nTS_CERT_FILE=%s\nTS_KEY_FILE=%s\n' \
+          "$ts_dns_name" "$ts_cert_dir/ts.crt" "$ts_cert_dir/ts.key" >> "$varsf"
+        local frag_out_ts="$CORE_STATE_DIR/gw-frag-ts.caddy"
+        rnd_render "$TPL_DIR/ts-gate.caddy.tpl" "$varsf" "$frag_out_ts" >/dev/null
+        { printf '\n'; cat "$frag_out_ts"; printf '\n'; } >> "$frag"
+        rm -f "$frag_out_ts"
+      fi
+    fi
   fi
 
   cp -f "$frag" "$out"

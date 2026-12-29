@@ -49,6 +49,7 @@ components:
   # 路径=部署者实际 toml（编排挂载 /etc/easytier/config.toml；dhcp=false+ipv4=
   # 固定 IP 直接用；dhcp=true=自动分配实测——固定 IP 需求方提供后改 toml）
   config_file: ""
+  gate_ip: 10.126.126.10
   # cloudflared：Global API Key 双头认证（X-Auth-Email+X-Auth-Key）
   email: ""           # CF 登录邮箱（dash.cloudflare.com→My Profile）
   api_key: ""         # Global API Key（My Profile→API Tokens→Global API Key）

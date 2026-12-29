@@ -627,12 +627,19 @@ def deploy_suite_run(argv):
         run_args += ["-e", "LAN_ADDR=%s" % _lan_ip,
                      "-e", "LAN_PORT=%s" % (answers.get("HTTPS_HOST_PORT") or "8000")]
         # v4.2：凭据=直接值形态（gateway.yaml 本地填真实值，gitignore 零入库；
-        # env 直接传导容器——零文件间接层；config_file=EasyTier 唯一文件引用例外）
-        ts_authkey = (answers.get("TS_AUTHKEY") or "").strip()
-        ts_apikey = (answers.get("TS_API_KEY") or "").strip()
-        ts_name = answers.get("TS_HOSTNAME") or answers.get("TS_NAME") or "gateway"
-        cf_key = (answers.get("CF_API_KEY") or "").strip()
-        cf_email = (answers.get("CF_EMAIL") or "").strip()
+        # env 直接传导容器——零文件间接层；config_file=EasyTier 唯一文件引用例外）。
+        # 兼容回退：旧形态 *_ref: token_get:<名>（.secrets/gateway 单源）仍解析
+        # ——需求方存量配置平滑迁移（新键优先，旧键回退）
+        ts_authkey = (answers.get("TS_AUTHKEY") or "").strip() or \
+            deref(answers.get("TS_AUTHKEY_REF"))
+        ts_apikey = (answers.get("TS_API_KEY") or "").strip() or \
+            deref(answers.get("TS_API_KEY_REF"))
+        ts_name = answers.get("TS_HOSTNAME") or answers.get("TS_NAME") or \
+            deref(answers.get("TS_NAME_REF")) or "gateway"
+        cf_key = (answers.get("CF_API_KEY") or "").strip() or \
+            deref(answers.get("CF_KEY_REF"))
+        cf_email = (answers.get("CF_EMAIL") or "").strip() or \
+            deref(answers.get("CF_EMAIL_REF"))
         cf_host = answers.get("CF_HOSTNAME") or ""
         et_toml_host = answers.get("EASYTIER_CONFIG_FILE") or ""
         if ts_authkey:
@@ -653,6 +660,10 @@ def deploy_suite_run(argv):
                          "--device", "/dev/net/tun",
                          "-v", et_toml_host + ":/etc/easytier/config.toml:ro",
                          "-e", "EASYTIER_CONFIG_FILE=/etc/easytier/config.toml"]
+        # TS 门官方证书：certs-ts 双向挂载（tailscale-setup 拉取写/caddy TS 站点读）
+        run_args += ["-v", os.path.join(sol_dir, "certs-ts") + ":/etc/caddy/certs-ts",
+                     "-e", "TS_CERT_DIR=/etc/caddy/certs-ts"]
+        os.makedirs(os.path.join(sol_dir, "certs-ts"), exist_ok=True)
     # 验收参数直达（批 2 收敛任务 4/3）：PUID/GW_HTTPS_PORT 声明渲染值 → 容器 env 传导
     # （answers → 渲染 declkv → -e 传递；entrypoint/caddy {$GW_HTTPS_PORT} 同源）
     # env 传导键集=双方共存：gateway 多门全集（v4.1.1）+ mcp-gw 站点凭证集

@@ -109,6 +109,29 @@ def main():
         if r.returncode != 0:
             write_state({"ok": False, "mode": "error", "detail": (r.stderr or "")[-200:]})
             return 1
+    # 3) MagicDNS 域名+官方 TLS 证书（tailnet HTTPS 开启时；需 MagicDNS+HTTPS
+    #    管理面开关——未开启=报告指引+跳过（回退自签证书门））
+    dns_name = ""
+    st, d = api("GET", "/tailnet/-/devices")
+    devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
+    for x in devs:
+        if (x.get("hostname") or x.get("name", "")).split(".")[0] == TS_NAME.split(".")[0]:
+            dns_name = (x.get("name") or x.get("hostname") or "").rstrip(".")
+            break
+    if dns_name:
+        os.makedirs(os.environ.get("TS_CERT_DIR", "/etc/caddy/certs-ts"), exist_ok=True)
+        cdir = os.environ.get("TS_CERT_DIR", "/etc/caddy/certs-ts")
+        rc3 = sh(["tailscale"] + sock + ["cert",
+                  "--cert-file", os.path.join(cdir, "ts.crt"),
+                  "--key-file", os.path.join(cdir, "ts.key"),
+                  dns_name], timeout=180)
+        if rc3.returncode == 0:
+            log(f"官方证书拉取成功: {dns_name}（Let's Encrypt——浏览器零警告）")
+            write_state({"ok": True, "ip4": "", "name": TS_NAME, "dns_name": dns_name,
+                         "tls": True})
+            return 0
+        log(f"tailscale cert 失败 rc={rc3.returncode}——tailnet HTTPS 未开启? "
+            "管理面开启 MagicDNS+HTTPS 后重试（回退自签证书门）")
     # 3) IPv4
     for _ in range(30):
         r = sh(["tailscale"] + sock + ["ip", "-4"])
