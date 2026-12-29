@@ -40,26 +40,27 @@ https_host_port: 8000
 # VPN 管理页/Home 三标签：四门通用相对链接（默认可达）。
 components:
   # 直接值纪律：凭据空串占位——真实值仅落本地 gateway.yaml（gitignore 零入库）；
-  # 编排直接经 env 传导容器（零文件间接层）。获取路径见各键注释。
-  # Tailscale（按名流程：下线→查→删→建→IPv4——hostname=设备名直接值）
-  authkey: ""         # Tailscale authkey（login.tailscale.com→Settings→Keys；reusable 推荐）
-  api_key: ""         # TS API key（api.tailscale.com→Settings→Keys；按名流程管理 API）
-  hostname: gateway
-  # EasyTier 唯一文件引用例外（toml 含网络密钥+多键，拆值不可行）——
-  # 路径=部署者实际 toml（编排挂载 /etc/easytier/config.toml；dhcp=false+ipv4=
-  # 固定 IP 直接用；dhcp=true=自动分配实测——固定 IP 需求方提供后改 toml）
-  config_file: ""
-  gate_ip: 10.126.126.10
-  # cloudflared：Global API Key 双头认证（X-Auth-Email+X-Auth-Key）
-  email: ""           # CF 登录邮箱（dash.cloudflare.com→My Profile）
-  api_key: ""         # Global API Key（My Profile→API Tokens→Global API Key）
-  # hostname 空=自动 vpn.<主 zone>（zone 核验推导）
-  hostname: ""
-
-# ── DNS/mDNS（.local 域名解析）──
-# mDNS 广播（容器内 zeroconf 广播器公告 gateway.local → 容器 IP A 记录；
-# 宿主机零配置——nsswitch mdns4_minimal + avahi 在位即解析）
-# 默认：true；可取值：true | false
+  # 编排直接经 env 传导容器（零文件间接层）。注释一律键上一行（值行净空纪律）。
+  tailscale:
+    # Tailscale authkey（login.tailscale.com→Settings→Keys；reusable 推荐）
+    authkey: ""
+    # TS API key（api.tailscale.com→Settings→Keys；按名流程管理 API）
+    api_key: ""
+    # 设备名（按名流程：下线→查→删→建——MagicDNS 域名=gateway.<tailnet>.ts.net）
+    hostname: gateway
+  easytier:
+    # 唯一文件引用例外（toml 含网络密钥+多键，拆值不可行）——路径=部署者实际
+    # toml（挂载 /etc/easytier/config.toml；dhcp=false+ipv4=固定 IP 直接用）
+    config_file: ""
+    # EasyTier 门固定 IP（certgen SAN+四门清单；需求方拍板 10.126.126.10/24）
+    gate_ip: 10.126.126.10
+  cloudflared:
+    # CF 登录邮箱（dash.cloudflare.com→My Profile——Global API Key 双头认证成对）
+    email: ""
+    # Global API Key（My Profile→API Tokens→Global API Key）
+    api_key: ""
+    # 公网域名（空=自动 vpn.<主 zone>——zone 核验推导）
+    hostname: ""
 mdns: true
 
 # ── 用户归一 ──

@@ -40,6 +40,32 @@ CORE_CLI = os.path.join(ROOT, "common", "core", "cli.sh")
 RENDER_CLI = os.path.join(ROOT, "common", "render", "cli.sh")
 DOCKER_CLI = os.path.join(ROOT, "common", "docker", "cli.sh")
 PREFLIGHT = os.path.join(ROOT, "scripts", "preflight.sh")
+SECRETS_GATEWAY_FILE = os.environ.get(
+    "SECRETS_GATEWAY_FILE", os.path.expanduser("~/.zeek/.secrets/gateway"))
+
+
+def cred_of(name):
+    """内部层：token_get:<名> 解引用（.secrets/gateway YAML 单源——存量配置兼容）。"""
+    import re as _re
+    try:
+        with open(SECRETS_GATEWAY_FILE, encoding="utf-8") as fh:
+            for line in fh:
+                m = _re.match(r"^\s*" + _re.escape(name) + r"\s*:\s*['\"]?([^\s'\"]+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    return ""
+
+
+def deref(val):
+    """内部层：token_get:<名> 引用解引用（非引用串原样返回；旧键兼容回退用）。"""
+    val = (val or "").strip()
+    if val.startswith("token_get:"):
+        return cred_of(val.split(":", 1)[1])
+    return val
+
+
 def cred_file_content(path):
     """凭据文件路径 → 内容（编排读取+0600 校验归一；值零入库零回显）。"""
     import stat as _stat
@@ -327,7 +353,106 @@ def port_mappings(solution, container_port):
     return maps
 
 
+
+def check_credentials(answers):
+    """Stage1 凭据前置校验（状态打印形态——✓/⚠ 逐项+修复指引；不中断流程）。
+
+    返回就绪网段集合（如 {"lan","tailscale","easytier","cloudflared"} 子集）——
+    通过项→该网段网络准备；不通过项→跳过该网段（IP 清单标注凭据待补）。
+    """
+    import re as _re
+    ready = {"lan"}
+    missing = []
+
+    legacy_ref = {"TS_AUTHKEY": "TS_AUTHKEY_REF", "TS_API_KEY": "TS_API_KEY_REF",
+                  "CF_API_KEY": "CF_KEY_REF", "CF_EMAIL": "CF_EMAIL_REF"}
+
+    def _v(key):
+        val = (answers.get(key) or "").strip()
+        if not val and key in legacy_ref:
+            val = deref(answers.get(legacy_ref[key]))
+        return val
+
+    ts_auth = _v("TS_AUTHKEY")
+    if ts_auth and ts_auth.startswith("tskey-auth-"):
+        emit("INFO", "凭据核验 ✓ TS authkey（tskey-auth- 形态）")
+        ready.add("tailscale")
+    else:
+        why = "缺失" if not ts_auth else "形态错（应 tskey-auth- 开头）"
+        emit("WARN", f"凭据核验 ⚠ TS authkey {why}——login.tailscale.com→Settings→Keys 重新生成（跳过 Tailscale 网段准备）")
+        missing.append("tailscale（TS authkey " + why + "）")
+
+    ts_api = _v("TS_API_KEY")
+    if ts_api and ts_api.startswith("tskey-api-"):
+        emit("INFO", "凭据核验 ✓ TS api_key（tskey-api- 形态）")
+    else:
+        why = "缺失" if not ts_api else "形态错（应 tskey-api- 开头）"
+        emit("WARN", f"凭据核验 ⚠ TS api_key {why}——api.tailscale.com→Settings→Keys（按名流程管理 API 受限）")
+
+    et_cfg = os.path.expanduser((answers.get("EASYTIER_CONFIG_FILE")
+                                 or answers.get("EASYTIER_TOML") or "").strip())
+    et_ready = False
+    if et_cfg and os.path.isfile(et_cfg):
+        try:
+            toml_head = open(et_cfg, encoding="utf-8", errors="replace").read(8192)
+            has_dhcp = _re.search(r"^\s*dhcp\s*=", toml_head, _re.M)
+            has_ip = _re.search(r'^\s*ipv4\s*=\s*"(\d{1,3}(?:\.\d{1,3}){3})', toml_head, _re.M)
+            if has_dhcp and has_ip:
+                emit("INFO", f"凭据核验 ✓ EasyTier toml（dhcp/ipv4 在位）")
+                ready.add("easytier")
+                et_ready = True
+            elif has_dhcp:
+                emit("WARN", "凭据核验 ⚠ EasyTier toml dhcp=false 缺 ipv4——请提供固定 IP（跳过 EasyTier 网段准备）")
+                missing.append("easytier（toml 缺固定 ipv4）")
+            else:
+                emit("WARN", "凭据核验 ⚠ EasyTier toml 缺 dhcp 行——请核对 toml 形态（跳过 EasyTier 网段准备）")
+                missing.append("easytier（toml 缺 dhcp 行）")
+        except OSError as exc:
+            emit("WARN", f"凭据核验 ⚠ EasyTier toml 读取失败: {exc}（跳过 EasyTier 网段准备）")
+            missing.append("easytier（toml 读取失败）")
+    else:
+        emit("WARN", "凭据核验 ⚠ EasyTier config_file 缺失或文件不在位——请填写部署者实际 toml 路径（跳过 EasyTier 网段准备）")
+        missing.append("easytier（config_file 缺失）")
+
+    cf_key = _v("CF_API_KEY")
+    cf_email = _v("CF_EMAIL")
+    if cf_key and cf_email:
+        emit("INFO", "凭据核验 ✓ cloudflared（Global API Key+邮箱 成对在位）")
+        ready.add("cloudflared")
+    elif cf_key or cf_email:
+        emit("WARN", "凭据核验 ⚠ CF api_key 与 email 需成对填写（Global API Key 双头认证——dash.cloudflare.com→My Profile；跳过 cloudflared 网段准备）")
+        missing.append("cloudflared（api_key/email 未成对）")
+    else:
+        emit("WARN", "凭据核验 ⚠ CF api_key/email 均缺——跳过 cloudflared 网段准备（dash.cloudflare.com→My Profile→API Tokens→Global API Key）")
+        missing.append("cloudflared（凭据缺失）")
+
+    if missing:
+        emit("INFO", "凭据核验汇总——就绪网段: " + "/".join(sorted(ready)) + "；跳过: " + "；".join(missing))
+    else:
+        emit("INFO", "凭据核验汇总——四网段凭据全部就绪")
+    return ready
+
 def deploy_suite_run(argv):
+    # v4 分阶段：--stage1=网络准备（凭据校验+容器+组网件 join → IP 清单 → 暂停）
+    # --stage2=依次登录+全量服务+探针（需 stage1.done）；缺省=全链（兼容）
+    stage = "full"
+    argv2 = []
+    for a in argv:
+        if a == "--stage1":
+            stage = "stage1"
+        elif a == "--stage2":
+            stage = "stage2"
+        else:
+            argv2.append(a)
+    argv = argv2
+    if stage == "stage2":
+        done_mark = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                 "output", "state", "stage1.done")
+        if not os.path.isfile(done_mark):
+            emit("WARN", "Stage2 前置缺失：output/state/stage1.done 不在位——请先执行 make up（Stage1 网络准备）")
+            core.fail("DEPLOY-STAGE-001", "请先 make up 完成 Stage1 网络准备")
+            return 1
+        emit("INFO", "Stage2 前置 ✓ stage1.done 在位（" + open(done_mark, encoding="utf-8").read().strip()[:80] + "）")
     global CONTAINER
     signal.signal(signal.SIGINT, on_sigint)
 
@@ -433,6 +558,13 @@ def deploy_suite_run(argv):
     # 拆旧（批 2 收敛任务 2）：本项目容器按名过滤拆除——旧实例占用声明 host_port
     # 时 preflight 不再自阻断（幂等重部署：真占用=非本项目进程才阻断）
     stop_container(container)
+
+    # Stage1/Stage2 凭据前置校验（状态打印形态——不中断；返回就绪网段集合）
+    ready_gates = {"lan", "tailscale", "easytier", "cloudflared"}
+    if stage in ("stage1", "stage2"):
+        ready_gates = check_credentials(answers)
+    elif stage == "full":
+        ready_gates = check_credentials(answers)
 
     # ② preflight
     if not skip_pf:
@@ -812,6 +944,97 @@ def deploy_suite_run(argv):
             else:
                 emit("INFO", "vpn-reporter 已就位（/vpn/ 管理页生成；vpn 启用集）")
 
+
+    # ⑤ Stage1 拦截：网络准备完成 → 四门 join-only 同步 → IP 清单 → stage1.done → 暂停
+    if stage == "stage1":
+        import time as _t
+        t_stage = _t.time()
+        emit("INFO", "[Stage1/网络准备] start")
+        # 四门 join-only 同步执行（就绪门逐门；凭据未过=跳过+标注）
+        gate_log = []
+        lan_ip = os.environ.get("LAN_ADDR") or _sh(["hostname", "-I"], capture=True).stdout.split()[0] if _sh(["hostname", "-I"], capture=True).stdout.split() else ""
+        try:
+            lan_ip = _sh(["hostname", "-I"], capture=True).stdout.split()[0]
+        except Exception:
+            lan_ip = ""
+        lan_port = declkv.get("GW_HTTPS_PORT") or answers.get("GW_HTTPS_PORT") or "8000"
+        gate_log.append(("局域网", f"https://{lan_ip}:{lan_port}/", "就绪"))
+        if "tailscale" in ready_gates:
+            emit("INFO", "[Stage1][Tailscale] join-only 开始（单次 up 快速失败不挂等待）")
+            ts_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                         "env", "TS_JOIN_ONLY=1", "python3", "/opt/ai-infra/scripts/tailscale-setup.py"],
+                        capture=True)
+            emit("INFO", "[Stage1][Tailscale] join-only done rc=%d (%.1fs)" % (ts_rc.returncode, _t.time() - t_stage))
+            try:
+                tsj = json.loads(_sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                                      "cat", "/opt/ai-infra/reports/vpn/tailscale.json"], capture=True).stdout or "{}")
+                ts_ip = tsj.get("ip4") or ""
+                ts_dns = tsj.get("dns_name") or ""
+                gate_log.append(("Tailscale", (f"https://{ts_dns}/" if ts_dns else f"http://{ts_ip}:443/"),
+                                 "就绪" if tsj.get("ok") else "up 失败（凭据/网络核验）"))
+            except Exception:
+                gate_log.append(("Tailscale", "", "状态未就绪（tailscale.json 未落盘）"))
+        else:
+            gate_log.append(("Tailscale", "", "⏭ 跳过（凭据待补）"))
+        if "easytier" in ready_gates:
+            emit("INFO", "[Stage1][EasyTier] toml 挂载核验+启动（固定 IP）")
+            et_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                         "python3", "/opt/ai-infra/scripts/easytier-setup.py"], capture=True)
+            emit("INFO", "[Stage1][EasyTier] done rc=%d (%.1fs)" % (et_rc.returncode, _t.time() - t_stage))
+            try:
+                etj = json.loads(_sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                                      "cat", "/opt/ai-infra/reports/vpn/easytier.json"], capture=True).stdout or "{}")
+                gate_log.append(("EasyTier", (f"https://{etj.get('ip4')}/" if etj.get("ip4") else ""),
+                                 ("就绪（固定）" if etj.get("ok") else "启动异常")))
+            except Exception:
+                gate_log.append(("EasyTier", "", "状态未就绪"))
+        else:
+            gate_log.append(("EasyTier", "", "⏭ 跳过（凭据待补）"))
+        if "cloudflared" in ready_gates:
+            emit("INFO", "[Stage1][cloudflared] tunnel 创建+token（域名登录在 Stage2）")
+            cf_rc = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                         "python3", "/opt/ai-infra/scripts/cloudflared-setup.py"], capture=True)
+            emit("INFO", "[Stage1][cloudflared] done rc=%d (%.1fs)" % (cf_rc.returncode, _t.time() - t_stage))
+            gate_log.append(("cloudflared", "", "tunnel 已创建（域名登录在 Stage2）"))
+        else:
+            gate_log.append(("cloudflared", "", "⏭ 跳过（凭据待补）"))
+
+        # IP 清单打印 + stage1.done 状态记忆
+        emit("INFO", "[Stage1] done (%.1fs) —— 网络已就绪（就绪门 %d/4）" % (_t.time() - t_stage, len(ready_gates)))
+        print("── 各网段 IP 清单（Stage1 网络准备完成）──")
+        for gname, gurl, gstat in gate_log:
+            print(f"  {gname}: {gurl or '—'}  [{gstat}]")
+        done_mark = os.path.join(sol_dir, "state", "stage1.done")
+        os.makedirs(os.path.dirname(done_mark), exist_ok=True)
+        with open(done_mark, "w", encoding="utf-8") as fh:
+            fh.write("stage1 done %s\nready=%s\n" % (_t.strftime("%Y-%m-%d %H:%M:%S %z"),
+                                                     "/".join(sorted(ready_gates))))
+        report_write(report_dir)
+        print("⏸ 流程暂停——请手动测试各网段连通性；补齐凭据后重新 make up（跳过门补上），或 make next 继续（仅就绪门）")
+        return 0
+
+    # Stage2 前置：Stage2 跳过容器拉起（容器应已在）——缺失即报
+    if stage == "stage2":
+        r_ck = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"], "true"], capture=True)
+        if r_ck.returncode != 0:
+            core.fail("DEPLOY-STAGE-002", "Stage2 容器不在位——请先 make up（Stage1）")
+            return 1
+        emit("INFO", "[Stage2/依次登录] start（仅就绪门）")
+        if "cloudflared" in ready_gates:
+            emit("INFO", "[Stage2][cloudflared] 域名登录（双头核验→ingress→域名就绪）")
+            cf2 = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                       "python3", "/opt/ai-infra/scripts/cloudflared-setup.py"], capture=True)
+            emit("INFO", "[Stage2][cloudflared] done rc=%d" % cf2.returncode)
+        if "tailscale" in ready_gates:
+            emit("INFO", "[Stage2][Tailscale] 官方证书拉取+caddy 热加载")
+            ts2 = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                       "python3", "/opt/ai-infra/scripts/tailscale-setup.py"], capture=True)
+            emit("INFO", "[Stage2][Tailscale] done rc=%d" % ts2.returncode)
+        if "easytier" in ready_gates:
+            emit("INFO", "[Stage2][EasyTier] 状态确认（固定 IP）")
+            et2 = _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "exec", declkv["name"],
+                       "python3", "/opt/ai-infra/scripts/easytier-setup.py"], capture=True)
+            emit("INFO", "[Stage2][EasyTier] done rc=%d" % et2.returncode)
 
     # ⑤ 自检（部署声明 probe；失败回滚）
     probe = declkv.get("probe") or "true"

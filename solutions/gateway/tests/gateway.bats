@@ -255,7 +255,7 @@ HTTPServer(("0.0.0.0", 9999), H).serve_forever()' >/dev/null
   [ ! -f "$O/render/services/devbox.caddy" ] || fail "devbox 静态片段应已删除（C 动态呈现）"
   # 方案根零散落：顶层仅白名单（部署态全在 output/）
   local stray
-  stray=$(ls -A "$SOL" | grep -vE '^(\.gitignore|__pycache__|services|Makefile|cli\.sh|gateway\.sh|deploy\.py|gateway\.sample\.yaml|gateway\.yaml|README\.md|deploy$|tests$|output$)$' || true)
+  stray=$(ls -A "$SOL" | grep -vE '^(\.gitignore|__pycache__|services|config\.yaml|Makefile|cli\.sh|gateway\.sh|deploy\.py|gateway\.sample\.yaml|gateway\.yaml|README\.md|deploy$|tests$|output$)$' || true)
   [ -z "$stray" ] || { echo "方案根散落: $stray"; fail "方案根存在白名单外散落文件"; }
   # selfcheck 零端口：容器内 9998 无监听（v3 reporter 取代 daemon）
   if docker exec gateway python3 -c "

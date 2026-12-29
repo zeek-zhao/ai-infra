@@ -96,6 +96,11 @@ def main():
             log(f"authkey 未通过/需登录——登录 URL 已采集（形态 b 素材）")
             write_state({"ok": False, "mode": "login-url", "url": url})
             return 0
+        # Stage1 join-only 模式：单次 up 快速失败不挂等待（IP 清单即时如实标注）
+        if os.environ.get("TS_JOIN_ONLY") == "1":
+            log(f"join-only: tailscale up 失败 rc={r.returncode}: {(r.stderr or '')[-160:]}（单次快速失败——凭据核验后重试）")
+            write_state({"ok": False, "mode": "error", "detail": (r.stderr or "")[-160:]})
+            return 0
         # up 失败重试（reusable key 连续删建存在服务端频控/时序——冷却 60s 一次重试）
         log(f"tailscale up 失败 rc={r.returncode}: {(r.stderr or '')[-160:]}（冷却递增重试 60/90/120s——reusable key 连续删建频控）")
         for _retry, _cool in ((1, 60), (2, 90), (3, 120)):
