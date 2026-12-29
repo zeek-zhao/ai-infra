@@ -75,14 +75,14 @@ volumes:
   # 用户数据 bind mount（D25：宿主↔容器同路径挂载 + 容器内固定 /work 工作区双映射，
   # 权限一致可创建可删除——entrypoint 启动归一 + make up 预创建兜底）
   # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（同路径可见 + 容器内 /work 可见）
-  work: .
+  work: runtime/work
   # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件、authorized_keys
   # 与 DSH 数据目录 ~/.dsh——profiles/已装插件随卷持久，升级镜像不丢插件）
   # 默认：devbox-dsh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
   # 用户 HOME 宿主目录（纯本地化拍板：命名卷退役→bind——/home/dev 整体落宿主本地
   # 目录：omz/lazyvim/ssh/环境随目录持久；volume-init 铺入语义由 entrypoint 运行时
   # 链覆盖）。**git 自管 ~/.dsh 时注意**：本目录下 dsh-home/ 即 DSH 数据目录
-  home: dev-home
+  home: runtime/dev-home
 
 # ── FileBrowser 挂载根（配置化；支持多目录）─────────────────────────
 # filebrowser 数据视图根（容器内路径）。形态一=单根（字符串）：
@@ -120,7 +120,7 @@ dsh:
   # /home/dev/.dsh——插件清单/配置持久化于宿主本地目录，git 备份自然适用（node_modules
   # 由 dsh-home/.gitignore 排除）；Makefile up 自动预创建+PUID:PGID chown+权限一致硬检测
   # 默认：dsh-home（=本方案目录下 dsh-home/）；可取值：相对（方案目录下）或宿主绝对路径
-  dsh_home: dsh-home
+  dsh_home: runtime/dsh-home
   # 访问信任白名单（authority=Host 头字面值 **host:port 形态**）：空列表=渲染期自动
   # 推导 localhost/127.0.0.1/LAN_IP × 客户端可见端口（ports 映射宿主端口优先）+
   # gateway_authority（如配置，自动补 :443）；手配条目**必须带端口**——裸主机名条目
