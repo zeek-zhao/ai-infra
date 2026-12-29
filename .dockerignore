@@ -1,0 +1,20 @@
+# CI 构建上下文治理（v4.1.1 修正）：排除=非构建上下文噪音
+# **修正记录**：初版把 common/ 整目录排除 → base/devbox 系列 COPY
+#   common/core、common/docker 断供（CI 日志 /common/core: not found 实锤）
+#   ——构建必需源（common/config/contracts 等被任一 Dockerfile COPY 的目录）
+#   一律不排除；.dockerignore 仅收敛体积/敏感面噪音
+# 全矩阵核对：36 制品 Dockerfile COPY 源逐个 vs 本清单（零冲突）
+.git
+.github
+features
+docs
+skills
+scripts
+tests
+work-*
+*.md
+!README.md
+*.log
+*.json
+*.yaml
+!docker/gateway/checksums.txt

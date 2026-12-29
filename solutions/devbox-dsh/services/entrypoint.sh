@@ -110,6 +110,8 @@ echo "[entrypoint-dsh] ② 用户环境模板首启 OK（omz/LazyVim/密码/work
 # → 全部 OK 才进入 ④（阻塞语义：dsh web 启动时插件清单/依赖必已就绪）
 mkdir -p "$DSH_HOME/profiles"
 chown -R "$PUID:$PGID" "$DSH_HOME" 2>/dev/null || true
+# 如实注记：全新部署时 profile 由 dsh web 自建（晚于本链）——此处核验在「已有 profile」
+# 形态（dsh_home bind 迁移/恢复场景）生效；全新形态为 bind 可写+目录就绪核验
 if [ -f "$DSH_HOME/profiles/web/package.json" ]; then
   python3 -c "import json,sys; d=json.load(open(sys.argv[1])).get('dependencies',{}); print('[entrypoint-dsh] ③ 播种完整性: 清单对照 OK，依赖项数:', len(d))" "$DSH_HOME/profiles/web/package.json" 2>/dev/null \
     || echo "[entrypoint-dsh] ③ WARN: 清单解析失败（非阻塞——dsh web 自愈初始化）"

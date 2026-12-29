@@ -49,7 +49,11 @@ pgid: auto
 # dev_user 的 SSH 密码登录密码（entrypoint chpasswd 设置；sshd PasswordAuthentication
 # 由 entrypoint drop-in 开启）。缺省 123（需求方拍板）——弱密码仅供开发调试，
 # 部署态请修改为强密码；正式值不入公开仓（本文件=样例）。
-user_password: "123"
+# 登录密码（部署态必填；生产用强随机值——勿用示例弱值）
+  # 登录密码：首次部署请务必修改为强随机值（空值=不启用密码登录；弱密码有被
+  # 暴力破解风险——容器虽默认零暴露，经 ports 映射暴露后即成为入口）。修改方式：
+  # 编辑部署态 devbox-dsh.yaml 的 user_password 后 make up 重建生效
+  user_password: ""
 
 # ── 端口（默认零暴露；映射规则需求方拍板）───────────────────────────
 # 容器内服务监听端口（容器内 ss -tlnp 实测 2026-12-27，镜像端口真源 config/ports.yaml）：

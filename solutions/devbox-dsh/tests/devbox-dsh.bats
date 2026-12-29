@@ -410,19 +410,19 @@ echo "401gate=$C1 title=$TI invalid=$C2 valid303=$C3 cookie200=$C4 html=$HT"'
 }
 
 @test "⑯g dsh-plugins 管理脚本: installed/available/pending 取证 + install 幂等（已装 SKIP）" {
-    run docker exec "$CONTAINER" dsh-plugins installed
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" dsh-plugins installed
     [ "$status" -eq 0 ]
     echo "$output" | sed 's/^/  /' >&3
-    [[ "$output" == *"dshmarket"* ]]   # 默认核心插件（镜像烘焙）在列
-    run docker exec "$CONTAINER" dsh-plugins available
+    [[ "$output" == *"dshmarket"* ]]   # 干净基座运行期装载在列（C3 守卫：非 dev 执行告警退出 ✓ 校准 dev 身份）
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" dsh-plugins available
     [ "$status" -eq 0 ]
     echo "$output" | sed 's/^/  /' >&3
     [[ "$output" == *"dsh-cnb"* ]] && [[ "$output" == *"dsh-mnemon"* ]]
     echo "  可装参考清单（镜像内置需求方清单）✓" >&3
-    run docker exec "$CONTAINER" dsh-plugins pending
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" dsh-plugins pending
     [ "$status" -eq 0 ]
     echo "$output" | sed 's/^/  /' >&3   # upstream 形态：pending 等待依赖服务如实提示（llm/credentials 等配置后激活）
-    run docker exec "$CONTAINER" dsh-plugins install dsh-cnb
+    run docker exec -u "$DEV_USER" -e HOME="$DEV_HOME_C" -e DSH_HOME="$DSH_HOME_C" "$CONTAINER" dsh-plugins install dsh-cnb
     [ "$status" -eq 0 ]
     [[ "$output" == *"SKIP(已装)"* ]]
     echo "  install 幂等（已装 SKIP 不重复安装）✓" >&3
