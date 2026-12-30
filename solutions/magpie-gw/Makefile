@@ -73,7 +73,8 @@ certs:
 
 up: env
 	@set -eu; \
-	set -a; . $(ENV_FILE); set +a; \
+	eval "$$(python3 $(YAML_VARS) $(CONFIG_YAML))"; \
+	export COMPOSE_PROJECT_NAME CONTAINER IMAGE RESTART_POLICY NETWORK MAGPIE_ADDR MAGPIE_DATA_VOLUME MAGPIE_WEB_ENABLE MAGPIE_PANEL_ADDR PORTS MAGPIE_WEB_KEY; \
 	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
 	OVR="$(COMPOSE_DIR)/docker-compose.ports.yml"; \
 	rm -f "$$OVR"; \
@@ -86,7 +87,12 @@ up: env
 		fi; \
 		if [ -n "$$PORTS" ]; then \
 			echo "    ports:"; \
-			for m in $$PORTS; do echo "      - \"$$m\""; done; \
+			for m in $$PORTS; do \
+				case "$$m" in \
+					*[!0-9]*) echo "      - \"$$m\"";; \
+					*) echo "      - \"$$m:$$m\"";; \
+				esac; \
+			done; \
 		fi; \
 	} > "$$OVR"; \
 	$(COMPOSE) -f "$$OVR" up -d $(FORCE_RECREATE); \
@@ -125,11 +131,17 @@ reload: env
 	@$(MAKE) --no-print-directory up FORCE_RECREATE=--force-recreate
 	@echo "reload 完成：全链重建（--force-recreate+播种钩子；凭证/配置改后热生效口径=重新 make up）"
 down:
-	@set -a; [ -f "$(ENV_FILE)" ] && . ./$(notdir $(ENV_FILE)); set +a; \
-	VOL="$${MAGPIE_DATA_VOLUME:-magpie-gw-config}"; \
-	$(COMPOSE) down; \
+	@VOL=$$(python3 $(YAML_VARS) $(CONFIG_YAML) | sed -n 's/^MAGPIE_DATA_VOLUME=//p'); \
+	[ -n "$$VOL" ] || VOL=magpie-gw-config; \
+	docker compose -f $(COMPOSE_DIR)/docker-compose.yml down 2>/dev/null || true; \
 	echo "── ⚠ 销毁警示：删除数据卷 $$VOL（providers/keys/插件/usage 数据不可恢复；重建=make up 声明式全量重播种）──"; \
-	docker volume rm "$$VOL" 2>/dev/null && echo "已删除数据卷 $$VOL" || echo "卷 $$VOL 不存在（已清）"
+	docker compose -f $(COMPOSE_DIR)/docker-compose.yml down >/dev/null 2>&1 || true; \
+	docker volume rm "$$VOL" >/dev/null 2>&1 \
+		|| { sleep 2; docker volume rm "$$VOL" >/dev/null 2>&1; } \
+		&& echo "已删除数据卷 $$VOL（重播种=make up）" \
+		|| { docker volume inspect "$$VOL" >/dev/null 2>&1 \
+			&& echo "⚠ 卷 $$VOL 删除失败（容器占用——按名过滤保留现场）" \
+			|| echo "卷 $$VOL 不存在（已清）"; }
 
 logs:
 	@docker compose -f $(COMPOSE_DIR)/docker-compose.yml logs -f $(NAME)

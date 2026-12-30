@@ -16,18 +16,18 @@
 # ── 镜像 ──
 # 自建 stable（需求方 2026-12-30 实施拍板；CI 产出三 tag：stable/锚点/digest——nightly 检测官方变化自动重建）。
 # 回退可取值：ghcr.io/yetone/magpie:latest（官方直跑）| digest 锁定形态（可复现快照）。
-image: ghcr.io/<owner>/ai-infra/magpie-gw:stable
+image: ghcr.io/zeek-zhao/ai-infra/magpie-gw:stable
 
 # ── 自建镜像（需求方 2026-12-27 批准转正；CI 首建 ghcr.ai-infra/magpie-gw:stable 后可用）──
 # 官方基底 digest 锁定 + Bun + 7 插件烘焙（6 npm 社区件 + mu-zi-lee/magpie-our-free-model）；
 # 三 tag：stable / stable-<yyyymmdd>（重建才有新日期）/ stable-magpie-v<官方版本>（组件锚点）；
 # nightly magpie-upstream-detect 探测官方 digest 变化自动触发重建（红不入库）。启用=取消注释：
-#image: ghcr.io/<owner>/ai-infra/magpie-gw:stable
+#image: ghcr.io/zeek-zhao/ai-infra/magpie-gw:stable
 
 # ── mirror 引用（备选源，默认注释不启用）──
 # mirror.magpie：nightly crane copy 滚动到官方最新（stable / stable-<yyyymmdd> 通道，
 #   .github/workflows/mirror-sync.yml；D31 白名单）。上游 ghcr.io 不可达时把 image 改为：
-#mirror: ghcr.io/<owner>/ai-infra/mirror.magpie:stable
+#mirror: ghcr.io/zeek-zhao/ai-infra/mirror.magpie:stable
 
 # ── 版本登记（信息性，描述性口径）──
 # 跟随官方最新稳定 release；实际运行版本以 docker exec <容器> magpie --version 实测为准，

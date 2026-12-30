@@ -106,12 +106,20 @@ remove_test_provider() {
     [ "$status" -ne 0 ]
 }
 
-@test "⑤端口默认零暴露：docker port 为空，且 ports 配置后映射生效" {
-    # 默认部署零映射（ports: {}）
+@test "⑤端口对齐配置语义：默认零暴露；PORTS 非空则映射生效" {
+    # 环境自适应：.env PORTS 空（默认）→ docker port 必须为空；PORTS 非空（需求方映射调试）→ 映射必须存在
+    local ports_declared
+    ports_declared=$(grep -E '^PORTS=' .env 2>/dev/null | cut -d= -f2 | tr -d '"' || true)
     run docker port "$NAME"
     [ "$status" -eq 0 ]
-    [ -z "$output" ]
-    # ports 配置生效断言：同镜像临时探针容器带 -p（按名过滤、用后即删，不动主栈）
+    if [ -z "$ports_declared" ]; then
+        [ -z "$output" ] || fail "PORTS 未声明但存在映射: $output"
+        echo "⑤: PORTS 空——零暴露断言通过（当前无映射）"
+    else
+        [ -n "$output" ] || fail "PORTS 声明 $ports_declared 但 docker port 为空"
+        echo "⑤: PORTS=$ports_declared → 映射在位（自适应断言通过）"
+    fi
+    # ports 配置机制生效断言：同镜像临时探针容器带 -p（按名过滤、用后即删，不动主栈）
     docker rm -f "$PROBE_NAME" >/dev/null 2>&1 || true
     local img
     img=$(docker inspect "$NAME" --format '{{.Config.Image}}')
