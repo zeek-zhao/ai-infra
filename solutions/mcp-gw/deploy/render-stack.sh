@@ -212,8 +212,19 @@ print("render ok: instances=%d" % len(instances))
 for station, user, iport, _ in instances:
     print("  /%s/%s/sse -> 127.0.0.1:%d" % (station, user, iport))
 
-# ── 宿主端口映射（ports 键；注释态=空 → 零暴露）──
-raw_ports = cfg.get("ports") or []
+# ── 宿主端口映射（ports 键三形态归一；round-41 需求方实测 8888 裸数字形态）──
+# 形态：缺省/注释态=零暴露 | 裸数字 8888（=HTTP 口 host:80 映射）| 列表 ["8888": 80,...] | 字符串
+_rp = cfg.get("ports")
+if _rp is None or _rp == "" or _rp == []:
+    raw_ports = []
+elif isinstance(_rp, int):
+    raw_ports = ["%d:80" % _rp]
+elif isinstance(_rp, str):
+    raw_ports = [_rp.strip('["")]').replace('"', "").replace(",", " ")] if _rp.strip() else []
+elif isinstance(_rp, list):
+    raw_ports = _rp
+else:
+    raw_ports = []
 hp = []
 for p in raw_ports:
     if isinstance(p, dict):
@@ -242,6 +253,8 @@ entry_host = str(cfg.get("entry_host") or _lan_ip())
 entry_port = None
 for pair in hp:
     try:
+        hk, cv = pair.split(":")
+        if cv.strip() == "80":
             entry_port = hk
             break
     except ValueError:
