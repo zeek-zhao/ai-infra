@@ -49,18 +49,29 @@ open(os.path.join(out_dir, "index.html"), "w", encoding="utf-8").write(html)
 print("stage2: homepage 渲染完成（%s）" % out_dir)
 PYEOF
 
+# 1.5) 发现器起始全量（discover.caddy 生成——Caddyfile import 前置产物）
+mkdir -p "$ROOT"
+docker run --rm --network host -v /home/jenkins/.zeek/infra/work-gateway/solutions/gateway/services:/opt/ai-infra/scripts:ro -v "$ROOT:/opt/ai-infra/shared-conf"   -v /var/run/docker.sock:/var/run/docker.sock:ro   --entrypoint python3 ghcr.io/zeek-zhao/ai-infra/gateway:stable   /opt/ai-infra/scripts/net-discover.py --once > /dev/null 2>&1 ||   echo "stage2: 发现器起始渲染失败（继续——caddy import 缺省空）"
+
 # 2) 最小 Caddyfile（三门站点：多 SAN catch-all + TS 官方证书 SNI）
 mkdir -p "$ROOT/caddy"
 TS_CRT="$ROOT/certs-ts/ts.crt"
 TS_KEY="$ROOT/certs-ts/ts.key"
-# TS 域名探测（构造等价）：Self.dnsName 优先，未同步=HostName+MagicDNSSuffix 构造
-TS_DNS=$(docker exec "$Net" sh -c 'tailscale --socket=/var/run/tailscale/tailscaled.sock status --json 2>/dev/null' | python3 -c "
+# TS 域名探测：tailscale.json（join-only 持久化真值）优先——构造回退（Self.dnsName 未同步）
+TS_DNS=$(cat "$ROOT/reports/vpn/tailscale.json" 2>/dev/null | python3 -c "
+import json, sys
+d = json.load(sys.stdin)
+print(d.get('dns_name') or '')
+" 2>/dev/null || true)
+if [ -z "$TS_DNS" ]; then
+  TS_DNS=$(docker exec "$Net" sh -c 'tailscale --socket=/var/run/tailscale/tailscaled.sock status --json 2>/dev/null' | python3 -c "
 import json, sys
 d = json.load(sys.stdin)
 s = d.get('Self') or {}
 suffix = (d.get('CurrentTailnet') or {}).get('MagicDNSSuffix') or ''
 print((s.get('dnsName') or '').rstrip('.') or ((s.get('HostName') or '') + '.' + suffix if suffix else ''))
 " 2>/dev/null || true)
+fi
 if [ -n "$TS_DNS" ] && [ ! -f "$TS_CRT" ]; then
   # cert 缺失=拉取兜底（net 容器 tailscale cert 一次——ACME 慢/失败=回退多 SAN+make next 补）
   log "TS 证书缺失——net 容器 tailscale cert 拉取（300s）: $TS_DNS"
@@ -79,31 +90,45 @@ if [ ! -s "$CERT_DIR/gateway.crt" ]; then
     "openssl req -x509 -newkey rsa:2048 -nodes -sha256 -days 825 -keyout /out/gateway.key -out /out/gateway.crt -subj '/CN=gateway/O=ai-infra' -addext 'subjectAltName=$SAN_TS' && chmod 0600 /out/gateway.key"
 fi
 {
+  echo "{
+	admin localhost:2019
+}"
   echo "https://:443 {"
   echo "	tls /certs/gateway.crt /certs/gateway.key"
   echo "	root * /srv/homepage"
   echo "	file_server"
+  echo "	import /etc/caddy/discover.caddy"
   echo "}"
-  if [ -n "$TS_DNS" ] && [ -f "$TS_CRT" ]; then
-    echo "https://$TS_DNS {"
-    echo "	tls /certs-ts/ts.crt /certs-ts/ts.key"
-    echo "	root * /srv/homepage"
-    echo "	file_server"
-    echo "}"
-  fi
+  echo "http://:8000 {"
+  echo "	root * /srv/homepage"
+  echo "	file_server"
+  echo "}"
+  echo "https://$TS_DNS {"
+  echo "	tls /certs-ts/ts.crt /certs-ts/ts.key"
+  echo "	root * /srv/homepage"
+  echo "	file_server"
+  echo "}"
 } > "$ROOT/caddy/Caddyfile"
+# 发现器反代段拷入 caddy 配置目录（caddyfile import 路径=同目录）
+cp "$ROOT/discover.caddy" "$ROOT/caddy/discover.caddy" 2>/dev/null || true
 log "Caddyfile 渲染完成（TS 站点: ${TS_DNS:-无——官方证书未就绪，回退多 SAN}）"
 
-# 3) 本体容器（caddy 单进程——network 共享 net 容器栈；证书/state 只读挂载）
+# 3) 本体容器（v4.3 host 栈形态）：caddy 单进程+发现器（docker events 只读）
+#    caddy 绑宿主 443（三门多 SAN/TS SNI）+8000（LAN 便捷口）；发现器监听
+#    ai-infra-net 容器启停→名录渲染→caddy admin API 热加载（事件触发非轮询）
 docker rm -f gateway-app 2>/dev/null || true
 docker run -d --name gateway-app \
-  --network "container:$Net" \
-  -v "$ROOT/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+  --network host \
+  -v "$ROOT/caddy:/etc/caddy" \
   -v "$ROOT/homepage:/srv/homepage:ro" \
   -v "$CERT_DIR:/certs:ro" \
   -v "$ROOT/certs-ts:/certs-ts:ro" \
-  --entrypoint caddy \
-  ghcr.io/zeek-zhao/ai-infra/gateway:stable run --config /etc/caddy/Caddyfile --adapter caddyfile || {
+  -v "$ROOT:/opt/ai-infra/shared-conf" \
+  -v /var/run/docker.sock:/var/run/docker.sock:ro \
+  --entrypoint sh \
+  ghcr.io/zeek-zhao/ai-infra/gateway:stable -c '
+    python3 /opt/ai-infra/scripts/net-discover.py >> /var/log/net-discover.log 2>&1 &
+    caddy run --config /etc/caddy/Caddyfile --adapter caddyfile' || {
   echo "❌ 本体容器拉起失败"; exit 1; }
 sleep 3
-log "本体容器 gateway-app 已起（caddy 单进程；三门流量经共享栈直达）"
+log "本体容器 gateway-app 已起（host 栈：caddy 443/8000 三门+发现器常驻）"

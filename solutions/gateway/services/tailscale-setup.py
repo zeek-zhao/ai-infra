@@ -187,12 +187,27 @@ def main():
     # 3) MagicDNS 域名+官方 TLS 证书（tailnet HTTPS 开启时；需 MagicDNS+HTTPS
     #    管理面开关——未开启=报告指引+跳过（回退自签证书门））
     dns_name = ""
-    st, d = api("GET", "/tailnet/-/devices")
-    devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
-    for x in devs:
-        if (x.get("hostname") or x.get("name", "")).split(".")[0] == TS_NAME.split(".")[0]:
-            dns_name = (x.get("name") or x.get("hostname") or "").rstrip(".")
-            break
+    import json as _json
+    sj = sh(["tailscale"] + sock + ["status", "--json"])
+    try:
+        sd = _json.loads(sj.stdout or "{}")
+        dns_name = ((sd.get("Self") or {}).get("dnsName") or "").rstrip(".")
+        if dns_name:
+            log(f"MagicDNS 域名（Self 直取）: {dns_name}")
+        else:
+            suffix = ((sd.get("CurrentTailnet") or {}).get("MagicDNSSuffix") or "").rstrip(".")
+            if suffix:
+                dns_name = f"{TS_NAME}-1.{suffix}"
+                log(f"MagicDNS 域名（Self 未同步——HostName+Suffix 构造）: {dns_name}")
+    except Exception:
+        pass
+    if not dns_name:
+        st, d = api("GET", "/tailnet/-/devices")
+        devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
+        for x in devs:
+            if (x.get("hostname") or x.get("name", "")).split(".")[0] == TS_NAME.split(".")[0]:
+                dns_name = (x.get("name") or x.get("hostname") or "").rstrip(".")
+                break
     if dns_name and cert_gate(dns_name):
         write_state({"ok": True, "ip4": "", "name": TS_NAME, "dns_name": dns_name,
                      "tls": True})

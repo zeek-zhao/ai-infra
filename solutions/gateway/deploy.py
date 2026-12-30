@@ -614,11 +614,12 @@ def deploy_suite_run(argv):
         if decl_network:
             _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "network", "create", decl_network],
                 capture=True)
-        # 宿主 LAN 映射挂 net 容器（Stage2 本体=network_mode 共享栈——三门流量直达 caddy）
+        # v4.3 网络架构优化（需求方拍板 --network host）：net 容器共享宿主栈
+        # （TS kernel tun/ET tun0=宿主可达；caddy 绑宿主 443/8000——无端口映射）
+        # 安全收敛：NET_ADMIN（tun 必需）+ /dev/net/tun 设备——无 docker socket 挂载
         lan_port = answers.get("HTTPS_HOST_PORT") or "8000"
         run_net = ["run", "-d", "--name", net_name,
-                   "--network", (declkv.get("network") or "bridge"),
-                   "-p", f"{lan_port}:443",
+                   "--network", "host",
                    "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
                    "-v", os.path.join(sol_dir, "reports", "vpn") + ":/opt/ai-infra/reports/vpn",
                    "-v", os.path.join(sol_dir, "certs-ts") + ":/etc/caddy/certs-ts",
