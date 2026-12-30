@@ -1,6 +1,6 @@
 # docker-compose.yml —— magpie-gw compose（已实施；需求方拍板 A-D 落地）
-# 全参数 env 化（零硬编码）；配置唯一源=.env（gitignore；模板=compose/.env.example）
-# 选型记录：.env 由 `make env` 从 magpie-gw.yaml 经 deploy/yaml-vars 同源渲染生成
+# 全参数 env 化（零硬编码）；配置唯一源=.env（gitignore；模板已退役（.env=make env 渲染产物；单源=magpie-gw.yaml））
+# 选型记录：.env 由 `make env` 从 magpie-gw.yaml 经 deploy/yaml-vars 同源渲染生成（.env.example 已退役——单源纪律，模板信息由 sample yaml 逐项注释承载）
 # （sample yaml 仍为人工编辑唯一事实源，.env=渲染产物不入库 0600）
 # 数据面：官方件唯一卷 /config（providers/keys/plugins/Bun 缓存/usage 全在内——
 #   命名卷保留，升级=换镜像不换卷；全新卷首启继承镜像烘焙插件）
