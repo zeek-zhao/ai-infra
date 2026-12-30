@@ -1,6 +1,6 @@
-# magpie-gw —— 官方镜像直跑方案（入口指引）
+# magpie-gw —— AI 网关方案（入口指引）
 
-官方镜像 `ghcr.io/yetone/magpie:latest`（跟随官方最新稳定版）直跑 AI 网关，不自建（自建链 `docker/Dockerfile.magpie-gw` 保留暂缓不删）。
+主形态=**自建镜像** `ghcr.io/<ORG>/ai-infra/magpie-gw:stable`（官方基底 digest 锁定 + Bun + 7 插件烘焙，nightly 检测官方变化自动重建——v2.2.0 §8）；回退=官方 `ghcr.io/yetone/magpie:latest`（不自建直跑）。
 
 ## 快速开始
 

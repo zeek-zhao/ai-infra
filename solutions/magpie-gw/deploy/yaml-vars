@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+# deploy/yaml-vars —— magpie-gw.yaml（配置唯一源）→ shell eval 片段/.env 渲染
+# （magpie 自包含渲染器：零共享依赖；devbox-dsh deploy/yaml-vars.sh 同职责同构）
+#
+# 用法：
+#   yaml-vars <config.yaml>            # stdout 输出 KEY=value 行（shell 可 eval/.env 可直接消费）
+#   yaml-vars <config.yaml> --env-file # 写 .env（0600，gitignore）而非 stdout；输出路径
+#
+# 纪律：凭据值原样透传（调用方落 0600 .env / stdin，零日志零 argv）；compose 不消费的
+#       键（backend_api 三项亦供播种钩子）一并渲染——单源全量。
+# 端口解析：ports 声明 → 容器端口对应宿主端口（未映射=容器端口自身；形态兼容
+#   int/数字串/ip:宿主端口/宿主:容器/完整右值/列表）。
+import os
+import sys
+
+import yaml
+
+
+def host_port(ports, cp: str) -> str:
+    v = None
+    if isinstance(ports, dict):
+        v = ports.get(cp, ports.get(int(cp)) if cp.isdigit() else None)
+    elif isinstance(ports, list):
+        for item in ports:
+            seg = str(item).split(":")
+            if (len(seg) == 2 and seg[1] == cp) or (len(seg) >= 3 and seg[-1] == cp):
+                v = item
+                break
+    if v is None:
+        return cp
+    s = str(v)
+    if s.isdigit():
+        return s
+    seg = s.split(":")
+    if len(seg) == 2:
+        return seg[1] if ("." in seg[0]) else seg[0]
+    if len(seg) >= 3:
+        return seg[1]
+    return cp
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    to_file = "--env-file" in argv
+    if to_file:
+        argv.remove("--env-file")
+    if not argv:
+        print("缺配置文件参数", file=sys.stderr)
+        sys.exit(1)
+    cfg_path = argv[0]
+
+    try:
+        d = yaml.safe_load(open(cfg_path, encoding="utf-8")) or {}
+    except yaml.YAMLError as e:
+        print(f"YAML 语法错误: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    ports = d.get("ports") or {}
+    gk = (d.get("gateway_keys") or [{}])[0] if isinstance(d.get("gateway_keys"), list) and d.get("gateway_keys") else {}
+    backend = d.get("backend_api") or {}
+
+    ports_raw = ""
+    if isinstance(ports, dict):
+        ports_raw = " ".join(str(v) for v in ports.values())
+    elif isinstance(ports, list):
+        ports_raw = " ".join(str(v) for v in ports)
+
+    web_key = gk.get("key", "") if isinstance(gk, dict) else ""
+    vars_ = {
+        "COMPOSE_PROJECT_NAME": str(d.get("name") or "magpie-gw"),
+        "CONTAINER": str(d.get("name") or "magpie-gw"),
+        "IMAGE": str(d.get("image") or "ghcr.io/ORG/ai-infra/magpie-gw:stable"),
+        "RESTART_POLICY": str(d.get("restart") or "unless-stopped"),
+        "NETWORK": str(d.get("network") or "ai-infra-net"),
+        "MAGPIE_ADDR": str(d.get("gateway_addr") or "0.0.0.0:3425"),
+        "MAGPIE_API_PORT": host_port(ports, "3425"),
+        "MAGPIE_PANEL_PORT": host_port(ports, "3430"),
+        "MAGPIE_DATA_VOLUME": str(d.get("volume") or "magpie-gw-config"),
+        "MAGPIE_WEB_ENABLE": "true" if d.get("web_enable") else "false",
+        "MAGPIE_PANEL_ADDR": str(d.get("panel_addr") or "0.0.0.0:3430"),
+        "MAGPIE_WEB_KEY": web_key,
+        "PORTS": ports_raw,
+        "BACKEND_API_ENDPOINT": str((backend.get("endpoint") or "").strip()).removesuffix("/chat/completions"),
+        "BACKEND_API_MODEL": str(backend.get("model") or ""),
+        "BACKEND_API_KEY": str(backend.get("api_key") or ""),
+        "GATEWAY_KEY_NAME": str(gk.get("name") or "dev-key") if isinstance(gk, dict) else "dev-key",
+        "GATEWAY_KEY_VALUE": str(gk.get("key") or "") if isinstance(gk, dict) else "",
+    }
+
+    lines = [f"{k}={v}" for k, v in vars_.items()]
+    if to_file:
+        env_path = os.path.join(os.path.dirname(os.path.abspath(cfg_path)), ".env")
+        with open(env_path, "w", encoding="utf-8") as f:
+            f.write("\n".join(lines) + "\n")
+        os.chmod(env_path, 0o600)
+        print(env_path)
+    else:
+        for ln in lines:
+            # shell eval 安全：值内单引号转义为 '\''（eval "…'…'…" 形态由调用方包引号）
+            v = ln.split("=", 1)[1].replace("'", "'\\''")
+            print(f"{ln.split('=', 1)[0]}='{v}'")
+
+
+if __name__ == "__main__":
+    main()

@@ -158,7 +158,7 @@ jobs:
 
           # ── prune.yml 关键段 ──
           pr = open('.github/workflows/prune.yml', encoding='utf-8').read()
-          chk('prune-list.py' in pr, 'prune.yml prune-list 主逻辑')
+          chk('prune-tags.py' in pr, 'prune.yml prune 主逻辑（统一脚本）')
           chk('清理红线' in pr or '按名' in pr, 'prune.yml 清理红线注记')
 
           # ── Dockerfile 结构 ──

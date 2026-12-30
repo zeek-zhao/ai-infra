@@ -1,0 +1,37 @@
+# docker-compose.yml —— magpie-gw compose（已实施；需求方拍板 A-D 落地）
+# 全参数 env 化（零硬编码）；配置唯一源=.env（gitignore；模板=compose/.env.example）
+# 选型记录：.env 由 `make env` 从 magpie-gw.yaml 经 deploy/yaml-vars 同源渲染生成
+# （sample yaml 仍为人工编辑唯一事实源，.env=渲染产物不入库 0600）
+# 数据面：官方件唯一卷 /config（providers/keys/plugins/Bun 缓存/usage 全在内——
+#   命名卷保留，升级=换镜像不换卷；全新卷首启继承镜像烘焙插件）
+# 网络名定版 ai-infra-net（compose mapping key 不支持变量插值——自定义网络名走 make 链）
+name: ${COMPOSE_PROJECT_NAME:-magpie-gw}
+
+services:
+  magpie-gw:
+    image: ${IMAGE:-ghcr.io/ORG/ai-infra/magpie-gw:stable}
+    container_name: ${CONTAINER:-magpie-gw}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    networks:
+      - ai-infra-net
+    environment:
+      MAGPIE_ADDR: ${MAGPIE_ADDR:-0.0.0.0:3425}
+      MAGPIE_WEB_KEY: ${MAGPIE_WEB_KEY}          # 网页登录= gateway_keys 首条声明值（统一口径）
+    # 端口映射：动态 override（compose/docker-compose.ports.yml 由 make up 按 .env
+    # PORTS 生成——多映射全支持）；无该文件=零暴露（默认；3425 API/3430 面板仅 expose，
+    # 容器间容器名互通，出口经 gateway 反代）
+    volumes:
+      - ${MAGPIE_DATA_VOLUME:-magpie-gw-config}:/config
+    expose:
+      - "${MAGPIE_API_PORT:-3425}"
+      - "${MAGPIE_PANEL_PORT:-3430}"
+
+volumes:
+  magpie-gw-config:
+    # 精确对齐既有部署卷名（docker run 时代同名；name: 覆盖 compose 项目前缀——
+    # 缺失时 compose 自动创建，创建后继承镜像烘焙 /config 内容=插件首装继承）
+    name: ${MAGPIE_DATA_VOLUME:-magpie-gw-config}
+
+networks:
+  ai-infra-net:
+    external: true

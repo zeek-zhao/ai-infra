@@ -28,9 +28,9 @@ bases:
     note: 2026-12-21 实测锁定（ai-infra）；26.04 下线包实测见 docs/global/nodes/archaeology/03 §7
     unavailable: [python2, python3-distutils, libncurses5-dev, libncursesw5-dev, iptraf, docker-ce-cli]
     alternatives: {iptraf: iptraf-ng, docker-ce-cli: docker官方apt仓}
-  magpie-upstream:  # v2.1.0 B2 关闭：PyPI 冲突消解——安装走官方 Linux 二进制 v0.1.7220 + SHA256SUMS gateway 模式
+  magpie-upstream:  # v2.2.0：官方基底 digest 滚动语义（nightly mirror-sync 回写；§8 自建基底锁定源）
     image: ghcr.io/yetone/magpie
-    digest: sha256:53480f94e20b76c5b86aa40f9fff1b831aa721d20da04313816f2a99d1c0c9ae   # mirror.magpie 参考值，nightly 滚动
+    digest: sha256:1c357a387018bcb5b00d4446cbb6d8f48240d49c49bf5506653cd76b41eafbb4   # 2026-12-29 实测 latest；自建重建由 magpie-upstream-detect 按此比对触发
 
 # ── 缓存中间层（13，不交付；ci.if_paths 支撑不重编 D4）─────────────────────
 layers:
@@ -114,7 +114,7 @@ mirrors:
     - {name: mirror.cgit,               source: docker.io/emarcs/nginx-cgit:latest@sha256:da117f686bb406bade09dfd8e9c2f90ff55a20c85ac4717403ec0caf7196d9b7}
     - {name: mirror.gitweb,             source: docker.io/fraoustin/gitweb:1.23@sha256:9d9a7818ac20fdb03b242d4625fa38151871be9a94a8c79ff65f2a0994c972d3}
     - {name: mirror.dnsmasq,            source: docker.io/jpillora/dnsmasq:latest@sha256:98b69ad825942089fb7c4b9153e3c5af0205eda3a103c691e30b1a13fd912830}
-    - {name: mirror.magpie,             source: ghcr.io/yetone/magpie:<滚动digest>}
+    - {name: mirror.magpie,             source: ghcr.io/yetone/magpie@sha256:1c357a387018bcb5b00d4446cbb6d8f48240d49c49bf5506653cd76b41eafbb4}
   rules: [首跑实测digest回写本表, digest不变幂等跳过, retain3适用, homepage已移入gateway撤销, 镜像同步体系白名单放行（D31，AGENTS硬约束9例外）]
 
 prune:
