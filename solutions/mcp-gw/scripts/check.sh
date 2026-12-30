@@ -28,6 +28,13 @@ echo "[check 5/7] gerrit 出站 CA 链"
 [ -s "$CERTS_DIR/gerrit-chain.pem" ] && echo "  ok: 在位（TOFU/挂载注入态）"
 echo "[check 6/7] 挂载文件权限一致+HTTP 口占用"
 test -r "$SERVICES_DIR/entrypoint.sh" && test -x "$SERVICES_DIR/entrypoint.sh" && echo "  ok: entrypoint r+x"
+HTTP_PORT="${HTTP_PORT:-}"
+if [ -z "$HTTP_PORT" ] && [ -f "$COMPOSE_DIR/.env" ]; then
+  HTTP_PORT=$(grep '^HTTP_HOST_PORT=' "$COMPOSE_DIR/.env" | cut -d= -f2 | tr -d "'" | head -1)
+fi
+if [ -z "$HTTP_PORT" ] && [ -f "$RENDER_DIR/host-ports.txt" ]; then
+  HTTP_PORT=$(grep -E ':80$' "$RENDER_DIR/host-ports.txt" | head -1 | cut -d: -f1)
+fi
 HTTP_PORT="${HTTP_PORT:-80}"
 HTTP_HP=$(grep -E ":$HTTP_PORT\$" "$RENDER_DIR/host-ports.txt" 2>/dev/null | head -1 | cut -d: -f1)
 if [ -n "$HTTP_HP" ]; then

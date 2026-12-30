@@ -36,7 +36,7 @@ make up       # render certs env → docker compose up -d（唯一部署形态�
 ## ① mcp-gw 基本说明
 
 mcp-gw = MCP 聚合网关：一个容器聚合四站 MCP server，对客户端暴露统一的 MCP 接口
-（supergateway sse，容器内 8888），免各自装运行时。
+（supergateway Streamable HTTP，容器内 8888），免各自装运行时。
 
 ### 四站能力概览（镜像内实测）
 
@@ -94,7 +94,7 @@ sh tests/mcp-test.sh http://<宿主IP>:8888/<station>/<user>
 > 当前立即可用替代：同网客户端 `http://mcp-gw:80/<station>/<user>/mcp`（容器名直连）；
 > 宿主上经 docker exec 包裹形态见 2.3。
 
-### 2.2 通用接入配置（可直接复制——每用户一条 sse 条目）
+### 2.2 通用接入配置（可直接复制——每用户一条 mcp 条目；type=http=Streamable HTTP）
 
 任意支持 SSE transport 的 MCP 客户端（DSH/Magpie/Cursor 等）——**每站每用户一条
 mcpServers 条目，凭证零出容器**（部署侧已按用户注入实例）：
@@ -102,10 +102,10 @@ mcpServers 条目，凭证零出容器**（部署侧已按用户注入实例）�
 ```json
 {
   "mcpServers": {
-    "mcp-gw-github":    { "url": "http://<宿主IP>:8888/github/default/sse", "transport": "sse" },
-    "mcp-gw-jenkins":   { "url": "http://<宿主IP>:8888/jenkins/alice/sse", "transport": "sse" },
-    "mcp-gw-gerrit":    { "url": "http://<宿主IP>:8888/gerrit/alice/sse", "transport": "sse" },
-    "mcp-gw-atlassian": { "url": "http://<宿主IP>:8888/atlassian/alice/sse", "transport": "sse" }
+    "mcp-gw-github":    { "url": "http://<宿主IP>:8888/github/<user>/mcp", "type": "http" },
+    "mcp-gw-jenkins":   { "url": "http://<宿主IP>:8888/jenkins/<user>/mcp", "type": "http" },
+    "mcp-gw-gerrit":    { "url": "http://<宿主IP>:8888/gerrit/<user>/mcp", "type": "http" },
+    "mcp-gw-atlassian": { "url": "http://<宿主IP>:8888/atlassian/<user>/mcp", "type": "http" }
   }
 }
 ```
@@ -158,7 +158,7 @@ sh tests/mcp-test.sh http://127.0.0.1:8888/atlassian/alice confluence_search '{"
 | 命令 | PASS 标准 | 失败排查 |
 |---|---|---|
 | a) curl SSE | `event: endpoint` + sessionId | 连接拒绝=ports 未打开（注释态属预期）；证书告警=加 -k 或导入信任 |
-| b/c) sse-call initialize/tools/list | 202 + 流中 serverInfo/48 工具 | 空=实例未起（docker logs mcp-gw 查 caddy/supergateway 日志） |
+| b/c) mcp-test initialize/tools/list | L2 PASS 协议版本/L3 工具数/L4 真实调用 | 空=实例未起（docker logs mcp-gw 查 caddy/supergateway 日志） |
 | d) search 真实数据 | isError=False + 真实文本 | 设备流引导=github 无 token；401=对应用户凭证失效（§⑦ 轮换） |
 
 ## ③ 接入 DSH 步骤（stdio 形态）
@@ -285,7 +285,7 @@ JIRA_PERSONAL_TOKEN: <TOKEN>
 
 ### 5.2 DSH / Magpie 客户端 JSON
 
-stdio 形态见 §③/§④；URL（sse）形态见 §②。
+stdio 形态见 §③/§④；URL（Streamable HTTP /mcp）形态见 §②。
 
 ### 5.3 反代 vs ports 直连对比
 
