@@ -99,34 +99,77 @@ def gate_tailscale():
             "hint": "" if url else "重新 make up 重试"}
 
 
+def _read_ips():
+    """容器内全部 IPv4（iproute2 / fib_trie / SIOCGIFADDR ioctl 三级兜底）。"""
+    import re
+    ips = []
+    try:
+        out = run(["ip", "-4", "-o", "addr"], timeout=10).stdout
+        ips = re.findall(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+    except Exception:
+        pass
+    if not ips:
+        try:
+            with open("/proc/net/fib_trie", encoding="utf-8") as fh:
+                ips = sorted(set(re.findall(r"--(\d+\.\d+\.\d+\.\d+)", fh.read())))
+        except Exception:
+            pass
+    if not ips:
+        # ioctl 直读各接口 IPv4（零依赖——tun0 在位即读）
+        import socket, struct, fcntl
+        try:
+            names = os.listdir("/sys/class/net")
+        except OSError:
+            names = []
+        sck = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        for ifname in names:
+            try:
+                packed = fcntl.ioctl(sck.fileno(), 0x8915,
+                                     struct.pack("256s", ifname[:15].encode()))
+                ips.append(socket.inet_ntoa(packed[20:24]))
+            except (IOError, OSError):
+                continue
+    return ips
+
+
 def gate_easytier():
+    import time as _t
     if not ET_CONFIG or not os.path.isfile(ET_CONFIG):
         return {"gate": "EasyTier 门", "url": "", "artifact": "", "status": "⏭ 跳过",
                 "reason": f"config_file 缺失或不在位: {ET_CONFIG or '（未填）'}",
                 "hint": "填写实际 toml 路径后重新 make up"}
-    import time as _t
-    # easytier-core=常驻进程（分离启动——tun/IP 保持；网络容器常驻维持）
+    # easytier-core=常驻进程（分离启动——tun/IP 本地立即分配：加载配置即可，对端无关）
     subprocess.Popen(["easytier-core", "-c", "/etc/easytier/config.toml"],
                      start_new_session=True,
                      stdout=open("/var/log/easytier-stage1.log", "ab"),
                      stderr=subprocess.STDOUT)
+    # 探针轮询（tun IP 秒级——直至出现或 60s 上限；同容器同 netns=ip/fib_trie 直读）
     ip4 = ""
-    for _ in range(20):
-        _t.sleep(2)
-        try:
-            out = run(["ip", "-4", "addr"], timeout=10).stdout
-            import re
-            m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
-            if m:
-                ip4 = m.group(1)
+    deadline = _t.time() + 60
+    while _t.time() < deadline:
+        for ip in _read_ips():
+            if ip.startswith("10.126.126."):
+                ip4 = ip
                 break
-        except Exception:
-            pass
+        if ip4:
+            break
+        _t.sleep(2)
     url = f"https://{ip4}/" if ip4 else ""
-    return {"gate": "EasyTier 门", "url": url, "artifact": f"固定 IP={ip4 or '未捕获'}",
-            "status": "成功" if ip4 else "⏭ 跳过",
-            "reason": "" if ip4 else "tun/IP 未捕获（对端网络或内核能力——日志 /var/log/easytier-stage1.log）",
-            "hint": "" if ip4 else "NET_ADMIN/device 已由编排注入；对端在线后重试"}
+    # 本地可达性验证（立即就绪实证——对端无关）
+    local_ok = ""
+    if ip4:
+        try:
+            c = run(["curl", "-sk", "-o", "/dev/null", "-w", "%{http_code}",
+                     "--max-time", "6", f"https://{ip4}:443/"], timeout=10)
+            local_ok = (c.stdout or "").strip()
+        except Exception:
+            local_ok = ""
+    status = "成功" if (ip4 and local_ok.startswith(("2", "3"))) else ("成功（IP 在位，本地探测待复验）" if ip4 else "⏭ 跳过")
+    return {"gate": "EasyTier 门", "url": url,
+            "artifact": f"固定 IP={ip4 or '未捕获'} 本地可达={local_ok or '—'}",
+            "status": status,
+            "reason": "" if ip4 else "tun IP 60s 未捕获（/var/log/easytier-stage1.log）",
+            "hint": "跨机可达=对端网络在线后其他机器经 EasyTier 网访问此 IP（本地立即可用，对端无关）"}
 
 
 def _cf_headers(mode):
@@ -154,6 +197,8 @@ def cf_api(method, path, body=None):
         except Exception as exc:
             last = (0, {"errors": [{"message": str(exc)[:80]}]})
     return last
+
+
 
 
 def gate_cloudflared():
