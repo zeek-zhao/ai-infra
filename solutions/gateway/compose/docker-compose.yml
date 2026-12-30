@@ -18,7 +18,7 @@ services:
       TS_AUTHKEY: ${TS_AUTHKEY}
       TS_API_KEY: ${TS_API_KEY}
       TS_HOSTNAME: ${TS_HOSTNAME:-gateway}
-      EASYTIER_CONFIG_FILE: ${EASYTIER_CONFIG_FILE}
+      EASYTIER_CONFIG_FILE: /etc/easytier/config.toml
       CF_EMAIL: ${CF_EMAIL}
       CF_API_KEY: ${CF_API_KEY}
       CF_HOSTNAME: ${CF_HOSTNAME}
@@ -36,7 +36,9 @@ services:
       - ../runtime/shared-conf:/opt/ai-infra/shared-conf
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - /etc/easytier:/etc/easytier:ro
-    command: ["python3", "/opt/ai-infra/scripts/stage1-network.py"]
+      - ../runtime/shared-conf/easytier:/etc/easytier:ro
+    entrypoint: ["sh", "-c"]
+    command: ["mkdir -p /etc/easytier && exec python3 /opt/ai-infra/scripts/stage1-network.py"]
 
   gateway-app:
     image: ${IMAGE:-ghcr.io/ORG/ai-infra/gateway:stable}
@@ -53,5 +55,5 @@ services:
       - ../runtime/certs-ts:/certs-ts:ro
       - ../runtime/shared-conf:/opt/ai-infra/shared-conf:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
-    command: ["sh", "-c",
-      "python3 /opt/ai-infra/scripts/net-discover.py >> /var/log/net-discover.log 2>&1 & caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
+    entrypoint: ["sh", "-c"]
+    command: ["python3 /opt/ai-infra/scripts/net-discover.py >> /var/log/net-discover.log 2>&1 & caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]

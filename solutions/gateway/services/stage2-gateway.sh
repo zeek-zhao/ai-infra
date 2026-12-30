@@ -14,6 +14,14 @@ Net="gateway-net"
 
 log() { echo "stage2: $*"; }
 
+# -1) ET toml 经 shared-conf 目录中转（compose 目录挂载——file-bind mountpoint 不可预建）
+ET_SRC=$(python3 -c "import yaml; print((yaml.safe_load(open('$CFG')).get('components',{}).get('easytier',{}).get('config_file')) or '')" 2>/dev/null)
+if [ -n "$ET_SRC" ] && [ -f "$ET_SRC" ]; then
+  mkdir -p "$ROOT/shared-conf/easytier"
+  cp "$ET_SRC" "$ROOT/shared-conf/easytier/config.toml"
+  log "ET toml 中转落位: $ET_SRC → runtime/shared-conf/easytier/config.toml"
+fi
+
 # 0) 前置：net 容器在位（Stage1 产物）
 docker inspect "$Net" > /dev/null 2>&1 || { echo "❌ gateway-net 不在位——请先 make up（Stage1）"; exit 1; }
 log "前置 ✓ $Net 常驻（Stage1 网络状态保持）"
