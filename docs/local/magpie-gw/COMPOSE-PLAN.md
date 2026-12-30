@@ -80,3 +80,8 @@
 4. 网页 ?k / API Bearer 双探针（与 bats ② 一致语义）
 5. `make check`（含 API 断言）+ bats ①~⑦ 全量回归
 6. 幂等：up 二次 → 零重复注册（provider/gateway_keys 清单计数不变）
+
+## 实施记录（2026-12-30）
+- 拍板 A-D 全落（override 形态/TLS 不做/USAGE 并入 README/prune-tags 统一实现）
+- 部署链 compose 薄层实施 + deploy/{yaml-vars,seed-gateway-keys.py,seed-provider.py} 归位
+- PR #152（本方案）由主代理处置合入；实施 PR 见 feat/magpie-gw-ops-impl 链

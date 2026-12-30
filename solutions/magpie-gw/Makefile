@@ -14,11 +14,13 @@ NAME        ?= magpie-gw
 CONFIG_YAML ?= $(CURDIR)/magpie-gw.yaml
 SAMPLE_YAML := $(CURDIR)/magpie-gw.sample.yaml
 YAML_VARS   := $(CURDIR)/deploy/yaml-vars
-SEED_KEYS   := $(CURDIR)/seed-gateway-keys.py
+SEED_KEYS   := $(CURDIR)/deploy/seed-gateway-keys.py
+SEED_PROVIDER := $(CURDIR)/deploy/seed-provider.py
 CERTS_DIR   := $(CURDIR)/certs
 ENV_FILE    ?= $(CURDIR)/.env
 COMPOSE_DIR := $(CURDIR)/compose
 PROVIDER_ID ?= ai-infra-backend
+FORCE_RECREATE ?=
 COMPOSE     := docker compose -f $(COMPOSE_DIR)/docker-compose.yml --env-file $(ENV_FILE)
 
 # backend_api 子键读取（api_key 只进 shell 变量/stdin，不回显）
@@ -32,11 +34,11 @@ help:
 	@echo "  make config  - 从 sample 生成 magpie-gw.yaml 初稿（0600 gitignore；已存在不覆盖）"
 	@echo "  make env     - yaml-vars 同源渲染 .env（0600；gateway_keys 留空先自动生成写回）"
 	@echo "  make up      - 部署（compose up + provider/gateway_keys 播种钩子 + 网页地址/API curl 输出）"
-	@echo "  make down    - compose down（卷 $(shell python3 -c 'import yaml;print(yaml.safe_load(open("magpie-gw.sample.yaml")).get("volume","magpie-gw-config"))' 2>/dev/null || echo magpie-gw-config) 保留）"
+	@echo "  make down    - 移除容器和挂载卷（⚠ 销毁警示输出；数据不可恢复；重建=make up 声明式全量重播种）"
 	@echo "  make logs    - compose logs -f magpie-gw"
 	@echo "  make certs   - 生成自签证书占位（TLS 本轮不做——拍板 B 注记；机制后置）"
 	@echo "  make check   - 预检+API 断言：compose config/镜像/网关就绪/经网关 chat completion content 非空"
-	@echo "  make reload  - 重注册 provider+gateway_keys（不重建容器；端口/镜像变更须 make up）"
+	@echo "  make reload  - 凭证/配置改后热生效（=重新 make up 全链重建 --force-recreate+播种）"
 	@echo ""
 	@echo "测试: bats tests/magpie-gw.bats 七用例（先 make up；说明见 README.md）"
 	@echo "CI 域: 构建=gh workflow run build.yml --ref main ｜ 每日检测=magpie-upstream-detect.yml ｜ 清除=prune.yml"
@@ -50,6 +52,10 @@ config:
 	fi
 
 env:
+	@if [ ! -f "$(CONFIG_YAML)" ]; then \
+		cp $(SAMPLE_YAML) $(CONFIG_YAML) && chmod 600 $(CONFIG_YAML) && \
+		echo "magpie-gw.yaml 缺席——已从 sample 引导生成（请按注释填写 backend_api 后重跑 make env）"; \
+	fi
 	@OUT=$$(python3 $(SEED_KEYS) --ensure-key0 $(CONFIG_YAML)); \
 	case "$$OUT" in GENERATED*) echo "gateway_keys[0].key 留空——已自动生成并写回 magpie-gw.yaml（请自行抄存）: $${OUT#GENERATED }";; esac
 	@python3 $(YAML_VARS) $(CONFIG_YAML) --env-file && chmod 600 $(ENV_FILE) && \
@@ -83,7 +89,7 @@ up: env
 			for m in $$PORTS; do echo "      - \"$$m\""; done; \
 		fi; \
 	} > "$$OVR"; \
-	$(COMPOSE) -f "$$OVR" up -d; \
+	$(COMPOSE) -f "$$OVR" up -d $(FORCE_RECREATE); \
 	i=1; \
 	while [ $$i -le 30 ]; do \
 		docker exec $(NAME) curl -sf http://127.0.0.1:3425/v1/models >/dev/null 2>&1 && break; \
@@ -115,10 +121,15 @@ up: env
 	fi
 	@echo "magpie-gw 已部署（容器 $(NAME)；宿主映射见 docker port $(NAME)，默认零暴露经 gateway 反代）"
 
+reload: env
+	@$(MAKE) --no-print-directory up FORCE_RECREATE=--force-recreate
+	@echo "reload 完成：全链重建（--force-recreate+播种钩子；凭证/配置改后热生效口径=重新 make up）"
 down:
 	@set -a; [ -f "$(ENV_FILE)" ] && . ./$(notdir $(ENV_FILE)); set +a; \
-	$(COMPOSE) down
-	@echo "magpie-gw 容器已移除（数据卷保留——providers/keys/plugins 随卷持久；重建=再次 make up）"
+	VOL="$${MAGPIE_DATA_VOLUME:-magpie-gw-config}"; \
+	$(COMPOSE) down; \
+	echo "── ⚠ 销毁警示：删除数据卷 $$VOL（providers/keys/插件/usage 数据不可恢复；重建=make up 声明式全量重播种）──"; \
+	docker volume rm "$$VOL" 2>/dev/null && echo "已删除数据卷 $$VOL" || echo "卷 $$VOL 不存在（已清）"
 
 logs:
 	@docker compose -f $(COMPOSE_DIR)/docker-compose.yml logs -f $(NAME)
@@ -152,13 +163,5 @@ check:
 		echo "容器未运行（make up 启动）"; \
 	fi
 
-reload:
-	@test -f "$(CONFIG_YAML)" || { echo "缺 $(CONFIG_YAML)"; exit 1; }
-	@docker ps --format '{{.Names}}' | grep -qx '$(NAME)' || { echo "容器未运行：先 make up"; exit 1; }
-	@if [ "$$($(BACKEND_GET) endpoint)" != "" ] && [ "$$($(BACKEND_GET) model)" != "" ]; then \
-		python3 deploy/seed-provider.py $(CONFIG_YAML) --name $(NAME) --provider-id $(PROVIDER_ID) && \
-		echo "reload 完成: provider $(PROVIDER_ID) 已重注册（端口/镜像变更须 make up 重建）"; \
-	else \
-		echo "backend_api 未配全——reload 仅清除既有 provider（配置后重跑生效）"; \
-	fi
-	@python3 $(SEED_KEYS) $(CONFIG_YAML) --name $(NAME)
+reload: env up
+	@echo "reload 完成：全链重建（compose --force-recreate + 播种钩子；凭证/配置改后热生效口径=重新 make up）"
