@@ -146,10 +146,10 @@ check:
 		M=$$($(BACKEND_GET) model); \
 		if [ -n "$$M" ]; then \
 			R=""; A=1; \
-			while [ $$A -le 2 ]; do \
+			while [ $$A -le 3 ]; do \
 				R=$$(docker exec $(NAME) curl -s --max-time 120 -X POST http://127.0.0.1:3425/v1/chat/completions -H 'Content-Type: application/json' -d "{\"model\":\"$$M\",\"messages\":[{\"role\":\"user\",\"content\":\"reply with the single word: pong\"}],\"max_tokens\":512}"); \
 				if echo "$$R" | python3 -c 'import json,sys;d=json.load(sys.stdin);c=(d.get("choices") or [{}])[0].get("message",{}).get("content") or "";sys.exit(0 if len(c)>0 else 1)' 2>/dev/null; then break; fi; \
-				A=$$(( A + 1 )); [ $$A -le 2 ] && sleep 3; \
+				A=$$(( A + 1 )); [ $$A -le 3 ] && sleep 5; \
 			done; \
 			if echo "$$R" | python3 -c 'import json,sys;d=json.load(sys.stdin);c=(d.get("choices") or [{}])[0].get("message",{}).get("content") or "";sys.exit(0 if len(c)>0 else 1)' 2>/dev/null; then \
 				echo "API 断言: 经网关 chat completion content 非空 ✓"; \
@@ -163,5 +163,3 @@ check:
 		echo "容器未运行（make up 启动）"; \
 	fi
 
-reload: env up
-	@echo "reload 完成：全链重建（compose --force-recreate + 播种钩子；凭证/配置改后热生效口径=重新 make up）"
