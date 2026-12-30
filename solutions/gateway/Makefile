@@ -44,25 +44,28 @@ env: certs
 up: certs env
 	@set -eu; \
 	set -a; . $(SOL_DIR)/compose/.env; set +a; \
-	mkdir -p $(RUNTIME_DIR)/state/tailscale $(RUNTIME_DIR)/reports/vpn \
-	         $(RUNTIME_DIR)/shared-conf $(RUNTIME_DIR)/certs-ts \
+	export HOST_UID=$$(id -u); export HOST_GID=$$(id -g); \
+	mkdir -p $(RUNTIME_DIR)/shared-conf/easytier $(RUNTIME_DIR)/reports/vpn \
 	         $(RUNTIME_DIR)/caddy $(RUNTIME_DIR)/homepage $(RUNTIME_DIR)/logs; \
-	echo "[Stage1] 网络容器 gateway-net 起动——四门准备+连通探针"; \
+	ET_SRC=$$(grep -oE '^config_file[: ]*"?([^"\n]+)"?' $(CONFIG_YAML) | cut -d'"' -f2); \
+	if [ -n "$$ET_SRC" ] && [ -f "$$ET_SRC" ]; then cp "$$ET_SRC" $(RUNTIME_DIR)/shared-conf/easytier/config.toml; fi; \
+	echo "[Stage1] 网络容器 gateway-net 起动——四门准备+连通探针（root+ro 挂载+命名卷）"; \
 	docker rm -f gateway-net 2>/dev/null || true; \
 	$(COMPOSE) up -d gateway-net; \
-	echo "[Stage1] done——状态表 runtime/reports/vpn/stage1-status.json"; \
-	echo "[Stage2] 网关本体 gateway-app 起动——caddy 三门+发现器"; \
+	echo "[Stage1] done"; \
+	echo "[Stage2] 网关本体 gateway-app 起动——caddy 三门+发现器（普通用户+setcap）"; \
+	docker rm -f gateway-app 2>/dev/null || true; \
 	$(COMPOSE) up -d gateway-app; \
 	sleep 3; \
 	echo "[Stage2] done"; \
 	echo "── 终态清单 ──"; \
-	python3 services/stage1-report.py $(RUNTIME_DIR)/reports/vpn/stage1-status.json 2>/dev/null \
+	python3 services/network-report.py $(RUNTIME_DIR)/reports/vpn/network-status.json 2>/dev/null \
 		|| echo "  （状态表见 runtime/logs）"
 
 # Stage2 最小实现：空 homepage 三门可访问（net 常驻持有网络状态；本体=caddy 单进程）
 .PHONY: stage2
 stage2: certs env
-	@bash services/stage2-gateway.sh $(RUNTIME_DIR) $(CONFIG_YAML)
+	@bash services/gateway-serve.sh $(RUNTIME_DIR) $(CONFIG_YAML)
 
 down:
 	$(COMPOSE) down

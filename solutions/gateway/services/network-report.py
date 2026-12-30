@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""stage1-report.py —— 第一阶段状态表终端渲染（宿主侧读 stage1-status.json）。"""
+"""network-report.py —— 第一阶段状态表终端渲染（宿主侧读 network-status.json）。"""
 import json
 import sys
 

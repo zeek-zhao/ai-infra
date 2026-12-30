@@ -4,9 +4,12 @@
 # 网络形态：双服务 --network host（TS kernel tun/ET tun0/caddy 绑宿主 443+8000——无端口映射）
 # 安全收敛：NET_ADMIN（tun 必需）+ /dev/net/tun + docker.sock **只读**挂载——无特权容器
 
+volumes:
+  gateway-net-data:
+
 services:
   gateway-net:
-    image: ${IMAGE:-ghcr.io/ORG/ai-infra/gateway:stable}
+    image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
     container_name: gateway-net
     restart: unless-stopped
     network_mode: host
@@ -30,7 +33,7 @@ services:
       LAN_PORT: ${LAN_PORT:-8000}
     volumes:
       - ../services:/opt/ai-infra/scripts:ro
-      - ../runtime/state/tailscale:/var/lib/tailscale
+      - gateway-net-data:/var/lib/tailscale
       - ../runtime/certs-ts:/etc/caddy/certs-ts
       - ../runtime/reports/vpn:/opt/ai-infra/reports/vpn
       - ../runtime/shared-conf:/opt/ai-infra/shared-conf
@@ -41,10 +44,14 @@ services:
     command: ["mkdir -p /etc/easytier /var/log/gw && supervisord -n -c /opt/ai-infra/scripts/supervisord-net.conf"]
 
   gateway-app:
-    image: ${IMAGE:-ghcr.io/ORG/ai-infra/gateway:stable}
+    image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
     container_name: gateway-app
     restart: unless-stopped
     network_mode: host
+    environment:
+      HOST_UID: ${HOST_UID:-1000}
+      SHARED_CONF_DIR: /opt/ai-infra/shared-conf
+      DOCKER_SOCKET: /var/run/docker.sock
     depends_on:
       - gateway-net
     volumes:
@@ -54,6 +61,7 @@ services:
       - ../runtime/certs:/certs:ro
       - ../runtime/certs-ts:/certs-ts:ro
       - ../runtime/shared-conf:/opt/ai-infra/shared-conf:ro
+      - ../runtime/logs/gw:/var/log/gw
       - /var/run/docker.sock:/var/run/docker.sock:ro
     entrypoint: ["sh", "-c"]
-    command: ["mkdir -p /var/log/gw && supervisord -n -c /opt/ai-infra/scripts/supervisord-app.conf"]
+    command: ["supervisord -n -c /opt/ai-infra/scripts/supervisord-app.conf"]
