@@ -120,7 +120,7 @@ for station, user, iport, _ in instances:
     lines += [
         "",
         "[program:sg-%s]" % name,
-        "command=/bin/sh -c 'set -a; . /etc/mcp-gw/render/env/%s.sh; exec /usr/local/bin/supergateway --stdio \"%s\" --port %d --outputTransport sse --baseUrl http://127.0.0.1:%d'"
+        "command=/bin/sh -c 'set -a; . /etc/mcp-gw/render/env/%s.sh; exec /usr/local/bin/supergateway --stdio \"%s\" --port %d --outputTransport streamableHttp --baseUrl http://127.0.0.1:%d'"
         % (name, STATION_CMD[station], iport, iport),
         "autorestart=true",
         "stdout_logfile=/tmp/mcp-gw-logs/%s.log" % name,
@@ -251,7 +251,7 @@ mcp_servers = {}
 rows = []
 for station, user, _, _ in instances:
     name = "mcp-gw-%s-%s" % (station, user)
-    url = "http://%s:%s/%s/%s/sse" % (entry_host, entry_port, station, user)
+    url = "http://%s:%s/%s/%s/mcp" % (entry_host, entry_port, station, user)
     mcp_servers[name] = {"url": url, "transport": "sse"}
     rows.append("<tr><td>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (station, user, url))
 mc = {"mcpServers": mcp_servers}
@@ -275,7 +275,7 @@ __ROWS__
 <h2>HTTP 导入即连形态启用步骤</h2>
 <p>部署配置 ports 取消注释并含 <code>["8889": 80]</code> → <code>make reload</code> → 客户端导入 <a href="/mcp-config.json">mcp-config.json</a> 即连（零登录零 TLS）。口占用由 make check/up 预检拦截（撞车即报错引导改口）。</p>
 <h2>接入方式</h2>
-<p>通用 MCP 客户端（mcpServers JSON 形态）——将下载的 JSON 合并进客户端配置即可；DSH/Magpie 在 MCP 配置落点粘贴同形条目（详见 USAGE §②/③④）。</p>
+<p>通用 MCP 客户端（mcpServers JSON 形态）——将下载的 JSON 合并进客户端配置即可（传输=Streamable HTTP，MCP 官方新标准；旧 SSE 形态客户端请用各条目 URL 去 /mcp 改 /sse——supergateway 兼容双形态）；DSH/Magpie 在 MCP 配置落点粘贴同形条目。</p>
 <h2>注意事项</h2>
 <ul>
 <li>凭证轮换：修改部署配置后 <code>make reload</code> 即热生效。</li>
