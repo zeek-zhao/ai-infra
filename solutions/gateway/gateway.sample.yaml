@@ -1,6 +1,15 @@
 # =====================================================================
-# gateway.sample.yaml —— gateway 正式配置样例（v4 多门形态）
+# gateway.sample.yaml —— gateway 正式配置样例（v4.2 直接值形态）
 # =====================================================================
+# 用法：
+#   1) make config（= cp gateway.sample.yaml gateway.yaml，gitignore 不入公开仓）
+#   2) 填写各项（凭据=直接值空串占位——真实值仅落本地 gateway.yaml 零入库）
+#   3) make env → make up（一命令全自动：Stage1 网络→探针→Stage2 服务）
+#   4) 凭据/配置改后 make reload（全链重建热生效）
+# 凭据纪律：凭据=直接值空串占位——真实值仅落本地 gateway.yaml（gitignore 零入库）；
+# 编排直接经 env 传导容器（零文件间接层）。获取路径见各键注释。
+# =====================================================================
+
 # 用法：
 #   1) make config（或 cp gateway.sample.yaml gateway.yaml）
 #   2) 填写各项（语义/默认/可取值见逐项注释）
