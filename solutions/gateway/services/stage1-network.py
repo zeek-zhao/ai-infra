@@ -104,12 +104,14 @@ def gate_tailscale():
     except Exception:
         pass
     ip4 = ""
+    ip6 = ""
     dns_name = ""
     try:
         d = json.loads(run(["tailscale"] + sock + ["status", "--json"], timeout=20).stdout or "{}")
         self_node = d.get("Self") or {}
-        ip4 = (self_node.get("TailscaleIPs") or [""])[0]
-        dns_name = (self_node.get("dnsName") or "").rstrip(".")
+        ts_ips = self_node.get("TailscaleIPs") or ["", ""]
+        ip4 = ts_ips[0]
+        ip6 = ts_ips[1] if len(ts_ips) > 1 else ""
         if not dns_name:
             # 构造回退：HostName-1 + MagicDNSSuffix（tailscale 分配实际带 -1 编号——cert 拉取 500 实测修正）
             suffix = (d.get("CurrentTailnet") or {}).get("MagicDNSSuffix") or ""
@@ -122,7 +124,9 @@ def gate_tailscale():
     tls = cert_gate(dns_name) if dns_name else False
     cert_note = "官方证书已拉取（浏览器零警告）" if tls else "官方证书未就绪（回退多 SAN 自签）"
     url = f"https://{dns_name}/" if dns_name else (f"http://{ip4}:443/" if ip4 else "")
-    return {"gate": "Tailscale 门", "url": url, "artifact": f"域名={dns_name or '—'} IP={ip4 or '—'}",
+    artifact = (f"短名={TS_HOSTNAME} 长名={dns_name or '—'} "
+                f"IPv4={ip4 or '—'} IPv6={ip6 or '—'}")
+    return {"gate": "Tailscale 门", "url": url, "artifact": artifact,
             "dns_name": dns_name, "tls": tls,
             "status": "成功" if url else "⏭ 跳过", "reason": "" if url else "join 成功但 IP/域名均未取得",
             "hint": "" if url else "重新 make up 重试"}

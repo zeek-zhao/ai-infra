@@ -26,7 +26,9 @@ certs:
 	@mkdir -p "$(RUNTIME_DIR)/certs"
 	@if [ ! -s "$(RUNTIME_DIR)/certs/gateway.crt" ]; then \
 		LAN_IP=$$(hostname -I | cut -d" " -f1); \
-		bash $(CERTGEN) "$(RUNTIME_DIR)/certs" gateway.gateway.lan "IP:$$LAN_IP" "IP:10.126.126.10"; \
+		ET_IP=$$(python3 -c "import yaml,re; c=(yaml.safe_load(open('$(CONFIG_YAML)')).get('components') or {}).get('easytier') or {}; src=c.get('config_file') or ''; ip='';\
+			[ip := m.group(1) for l in open(src) for m in [re.match(r'^\s*ipv4\s*=\s*"(\d+(?:\.|\d+)*\d+)(?:/\\d+)?"', l)] if m] and ip or '10.126.126.10'" 2>/dev/null || echo "10.126.126.10"); \
+		bash $(CERTGEN) "$(RUNTIME_DIR)/certs" gateway.gateway.lan "IP:$$LAN_IP" "IP:$$ET_IP"; \
 	fi
 
 env: certs

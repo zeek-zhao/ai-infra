@@ -16,6 +16,18 @@ try:
 except OSError:
     pass
 c = cfg.get("components") or {}
+# EasyTier IP 单源化：toml ipv4 行解析派生（gate_ip 键退役——toml=唯一事实源）
+et_ip = ""
+et_src = (c.get("easytier") or {}).get("config_file") or ""
+try:
+    for line in open(et_src, encoding="utf-8"):
+        import re as _re
+        m = _re.match(r'^\s*ipv4\s*=\s*"(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?"', line)
+        if m:
+            et_ip = m.group(1)
+            break
+except OSError:
+    pass
 lan_port = cfg.get("https_host_port") or "8000"
 env = {
     "IMAGE": gwvars.get("IMAGE_REF") or cfg.get("image") or "ghcr.io/ORG/ai-infra/gateway:stable",
@@ -27,6 +39,7 @@ env = {
     "CF_EMAIL": str(c.get("cloudflared", {}).get("email", "") or ""),
     "CF_API_KEY": str(c.get("cloudflared", {}).get("api_key", "") or ""),
     "CF_HOSTNAME": str(c.get("cloudflared", {}).get("hostname", "") or ""),
+    "EASYTIER_IP": et_ip,
 }
 with open(out_path, "w", encoding="utf-8") as fh:
     for k, v in env.items():
