@@ -54,7 +54,31 @@ def gate_lan():
             "status": "成功", "reason": "宿主 LAN 网段（网关本体容器在 Stage2 挂载此网段）", "hint": ""}
 
 
+def cert_gate(dns_name):
+    """官方证书单路径（join-only/全链共用）：在位复用核验；否则拉取（300s 超时）。"""
+    cdir = os.environ.get("TS_CERT_DIR", "/etc/caddy/certs-ts")
+    crt = os.path.join(cdir, "ts.crt")
+    if os.path.isfile(crt):
+        try:
+            r = run(["openssl", "x509", "-in", crt, "-noout", "-enddate"], timeout=10)
+            if r.returncode == 0:
+                log(f"官方证书在位复用: {r.stdout.strip()}（随 state 缓存——ACME 重拉成本消除）")
+                return True
+        except Exception:
+            pass
+    try:
+        rc = run(["tailscale", "--socket=/var/run/tailscale/tailscaled.sock",
+                  "cert", "--cert-file", os.path.join(cdir, "ts.crt"),
+                  "--key-file", os.path.join(cdir, "ts.key"), dns_name], timeout=300)
+        ok = rc.returncode == 0
+        log(f"官方证书拉取: {ok}")
+        return ok
+    except Exception as exc:
+        log(f"cert 拉取异常: {str(exc)[:60]}（不影响 join 态呈现）")
+        return False
+
 def gate_tailscale():
+    state_dir = os.environ.get("TS_STATE_DIR", "/var/lib/tailscale")
     if not TS_AUTHKEY.startswith("tskey-auth-"):
         why = "缺失" if not TS_AUTHKEY else "形态错（应 tskey-auth- 开头）"
         return {"gate": "Tailscale 门", "url": "", "artifact": "", "status": "⏭ 跳过",
@@ -62,8 +86,9 @@ def gate_tailscale():
                 "hint": "login.tailscale.com→Settings→Keys 重新生成后重新 make up"}
     sock = ["--socket=/var/run/tailscale/tailscaled.sock"]
     if subprocess.run(["pgrep", "-f", "tailscaled"], capture_output=True).returncode != 0:
-        subprocess.Popen(["tailscaled", "--tun=userspace-networking",
-                          "--statedir=/var/lib/tailscale", "--socket=/var/run/tailscale/tailscaled.sock"],
+        # host 栈=kernel tun（NET_ADMIN 已注入——TS IP=宿主可达）
+        subprocess.Popen(["tailscaled", f"--statedir={state_dir}",
+                          "--socket=/var/run/tailscale/tailscaled.sock"],
                          stdout=open("/var/log/tailscaled-stage1.log", "ab"),
                          stderr=subprocess.STDOUT)
         time.sleep(3)
@@ -78,6 +103,7 @@ def gate_tailscale():
         ip4 = run(["tailscale"] + sock + ["ip", "-4"], timeout=20).stdout.strip()
     except Exception:
         pass
+    ip4 = ""
     dns_name = ""
     try:
         d = json.loads(run(["tailscale"] + sock + ["status", "--json"], timeout=20).stdout or "{}")
@@ -85,11 +111,11 @@ def gate_tailscale():
         ip4 = (self_node.get("TailscaleIPs") or [""])[0]
         dns_name = (self_node.get("dnsName") or "").rstrip(".")
         if not dns_name:
-            # 构造回退：HostName + MagicDNSSuffix（Self.dnsName 未同步时——精确等价）
+            # 构造回退：HostName-1 + MagicDNSSuffix（tailscale 分配实际带 -1 编号——cert 拉取 500 实测修正）
             suffix = (d.get("CurrentTailnet") or {}).get("MagicDNSSuffix") or ""
             hn = self_node.get("HostName") or TS_HOSTNAME
             if suffix and hn:
-                dns_name = f"{hn}.{suffix}"
+                dns_name = f"{hn}-1.{suffix}"
     except Exception:
         pass
     # cert 单路径：cert_gate（在位复用核验/300s 拉取——join-only/全链共用）
