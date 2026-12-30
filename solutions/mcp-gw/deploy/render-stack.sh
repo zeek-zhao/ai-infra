@@ -90,7 +90,7 @@ for _st, _entries in services.items():
         if _re_mod.search(r"[{}\$]", _u):
             raise SystemExit(
                 "ERROR: services.%s user 段含非法字符（{} 或 $——Caddyfile 占位符语法冲突）：%r\n"
-                "  请改为字母数字/连字符/下划线（如 rollingwireless）后重跑 make up" % (_st, _u)
+                "  请改为字母数字/连字符/下划线（如 <your-org>）后重跑 make up" % (_st, _u)
             )
   # (station, user, port, env)
 port = 18001

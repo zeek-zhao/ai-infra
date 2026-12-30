@@ -13,7 +13,7 @@ RENDER       := $(SOL_DIR)/deploy/render-stack.sh
 YAML_VARS    := $(SOL_DIR)/deploy/yaml-vars.sh
 SERVICES_DIR := $(SOL_DIR)/services
 COMPOSE_DIR  := $(SOL_DIR)/compose
-IMAGE_DFLT   := ghcr.io/rollingwireless/ai-infra/mcp-gw:stable
+IMAGE_DFLT   := ghcr.io/<your-org>/ai-infra/mcp-gw:stable
 
 .PHONY: help config env certs render up down logs check reload
 
