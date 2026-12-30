@@ -131,12 +131,12 @@ data: /message?sessionId=<uuid>
 
 **PASS 标准**：出现 `event: endpoint` 行且 data 含 `/message?sessionId=`。
 
-**b/c/d) initialize → tools/list → 真实检索（sse-call.sh 一条龙）**
+**b/c/d) initialize → tools/list → 真实检索（mcp-test.sh 一条龙）**
 
 ```bash
 cd solutions/mcp-gw/tests
-sh sse-call.sh http://127.0.0.1:8889/github/default tools/list
-sh sse-call.sh http://127.0.0.1:8889/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'
+sh tests/mcp-test.sh http://127.0.0.1:8889/github/default tools/list
+sh tests/mcp-test.sh http://127.0.0.1:8889/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'
 ```
 
 预期输出（实测形态）：`{"jsonrpc":"2.0","id":2,"result":{"tools":[…]}}`（48 工具）+
@@ -146,9 +146,9 @@ sh sse-call.sh http://127.0.0.1:8889/github/default search_repositories '{"query
 **e) 逐站路径核验（gerrit/jenkins/atlassian 同形）**
 
 ```bash
-sh sse-call.sh http://127.0.0.1:8889/gerrit/alice tools/list
-sh sse-call.sh http://127.0.0.1:8889/jenkins/alice getJobs '{}'
-sh sse-call.sh http://127.0.0.1:8889/atlassian/alice confluence_search '{"query":"type=space","limit":3}'
+sh tests/mcp-test.sh http://127.0.0.1:8889/gerrit/alice tools/list
+sh tests/mcp-test.sh http://127.0.0.1:8889/jenkins/alice getJobs '{}'
+sh tests/mcp-test.sh http://127.0.0.1:8889/atlassian/alice confluence_search '{"query":"type=space","limit":3}'
 ```
 
 （`<user>` 段=部署配置 services 对应用户名；401=该用户凭证无效——§⑦ 轮换。）
