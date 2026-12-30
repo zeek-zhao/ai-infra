@@ -61,16 +61,16 @@ cd solutions/mcp-gw && bats tests/mcp-gw.bats
 # 新版 bats（可选）：BATS_BIN=$HOME/.local/bin/bats bats --tap tests/mcp-gw.bats
 ```
 
-**逐站可复制冒烟命令**（sse-call.sh 两阶段调用器——v3 单端口 HTTP 路径路由，
+**逐站可复制冒烟命令**（mcp-test.sh 两阶段调用器——v3 单端口 HTTP 路径路由，
 每用户一个接入 URL；Streamable HTTP 形态——MCP 官方新标准；mcp-test 双传输自动识别）：
 
 ```bash
 cd solutions/mcp-gw/tests
-sh sse-call.sh http://127.0.0.1:8889/github/default tools/list                                # github 工具清单（48）
-sh sse-call.sh http://127.0.0.1:8889/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'   # github 真实检索
-sh sse-call.sh http://127.0.0.1:8889/jenkins/alice getJobs '{}'                               # jenkins 真实任务（<user>=部署配置用户）
-sh sse-call.sh http://127.0.0.1:8889/gerrit/alice get_most_recent_cl '{"user":"alice"}'       # gerrit 真实变更
-sh sse-call.sh http://127.0.0.1:8889/atlassian/alice confluence_search '{"query":"type=space","limit":3}'   # confluence 真实空间（token 须有效）
+sh tests/mcp-test.sh http://127.0.0.1:8889/github/default tools/list                                # github 工具清单（48）
+sh tests/mcp-test.sh http://127.0.0.1:8889/github/default search_repositories '{"query":"ai-infra mcp","perPage":1}'   # github 真实检索
+sh tests/mcp-test.sh http://127.0.0.1:8889/jenkins/alice getJobs '{}'                               # jenkins 真实任务（<user>=部署配置用户）
+sh tests/mcp-test.sh http://127.0.0.1:8889/gerrit/alice get_most_recent_cl '{"user":"alice"}'       # gerrit 真实变更
+sh tests/mcp-test.sh http://127.0.0.1:8889/atlassian/alice confluence_search '{"query":"type=space","limit":3}'   # confluence 真实空间（token 须有效）
 ```
 
 **BDD 场景（可选）**：`BATS_BIN=$HOME/.local/bin/bats ./features/run.sh mcp`
