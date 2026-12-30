@@ -69,29 +69,9 @@ up: render certs env
 
 check:
 	@set -eu; \
-	echo "[check 1/6] docker/compose 可达"; \
-	docker info --format '  ok: server' >/dev/null; \
-	docker compose version >/dev/null; \
-	echo "[check 2/7] mcp-gw.yaml 存在"; \
-	test -f "$(CONFIG_YAML)"; \
-	echo "[check 3/7] services 矩阵渲染"; \
-	python3 $(RENDER) $(CONFIG_YAML) $(RENDER_DIR) >/dev/null; \
-	echo "  ok: $(RENDER_DIR)"; \
-	echo "[check 4/7] ports 形态"; \
-	for pair in $$(cat $(RENDER_DIR)/host-ports.txt 2>/dev/null || true); do \
-		case "$$pair" in *:*) ;; *) echo "  ERROR: ports 形态非法: $$pair"; exit 2 ;; esac; \
-	done; \
-	echo "  ok: $$PORTS"; \
-	echo "[check 5/7] gerrit 出站 CA 链"; \
-	test -s "$(CERTS_DIR)/gerrit-chain.pem" && echo "  ok: 在位"; \
-	echo "[check 6/7] HTTP 口占用检测"; \
-	HTTP_HP=$$(cat $(RENDER_DIR)/host-ports.txt 2>/dev/null | tr ' ' '\n' | grep ':80$$' | cut -d: -f1 | head -1); \
-	if [ -n "$$HTTP_HP" ]; then \
-		TAKEN=$$(docker ps --format '{{{{.Names}}}} {{{{.Ports}}}}' | grep -E ':$$HTTP_HP(->|-)' | grep -v mcp-gw || true); \
-		[ -z "$$TAKEN" ] || { echo "  ⚠ HTTP 口 $$HTTP_HP 已被其他容器占用: $$TAKEN——请改口"; exit 2; }; \
-		echo "  ok: $$HTTP_HP 空闲"; \
-	fi; \
-	echo "[check] 全部通过"
+	for s in scripts/check.sh tests/check-*.sh; do \
+		if [ -f "$$s" ]; then bash "$$s" || exit 1; fi; \
+	done
 
 reload: render certs env
 	@set -eu; \
