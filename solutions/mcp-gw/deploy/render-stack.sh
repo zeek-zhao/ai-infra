@@ -75,7 +75,24 @@ if not services:
         services = built
         print("flat-form: 扁平官方键形态 → 每站单实例（user=%s）" % default_user)
 
-instances = []  # (station, user, port, env)
+instances = []
+# user 段校验（round-50 需求方实测：user 含 {{...}} 字面掩码=Caddyfile 占位符语法
+# 冲突→路由破坏→catch-all HTML——渲染期拒绝+修正引导）
+import re as _re_mod
+for _st, _entries in services.items():
+    _lst = _entries if isinstance(_entries, list) else [_entries]
+    for _e in _lst:
+        if not isinstance(_e, dict):
+            continue
+        _u = str(_e.get("user", ""))
+        if not _u:
+            continue
+        if _re_mod.search(r"[{}\$]", _u):
+            raise SystemExit(
+                "ERROR: services.%s user 段含非法字符（{} 或 $——Caddyfile 占位符语法冲突）：%r\n"
+                "  请改为字母数字/连字符/下划线（如 rollingwireless）后重跑 make up" % (_st, _u)
+            )
+  # (station, user, port, env)
 port = 18001
 for station in ("github", "jenkins", "gerrit", "atlassian"):
     entries = services.get(station) or []
