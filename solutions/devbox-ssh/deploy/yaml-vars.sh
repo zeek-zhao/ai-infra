@@ -1,7 +1,9 @@
 #!/bin/sh
 # solutions/devbox-ssh/deploy/yaml-vars.sh —— devbox-ssh.yaml → shell 变量（唯一解析实现）
-# 形态参照 scripts/gw-yaml-to-vars.py 语义键→变量映射（扁平双层解析、零第三方依赖）；
+# 形态参照本仓 gw-yaml-to-vars 语义键→变量映射（扁平双层解析、零第三方依赖）；
 # Makefile 与 bats（make test 注入 env）共用本脚本，消双处解析漂移。
+# 自包含纪律（需求方裁决）：仅用本方案目录内文件——零仓库外部引用（公共引擎选型否决；
+# 与其他方案 yaml-vars 分叉并存=设计使然非债）。
 #
 # 用法: yaml-vars.sh <devbox-ssh.yaml>
 # 输出: KEY='value' 行（sh eval 安全单引号形态），含缺省值兜底（配置唯一源仍是 YAML）。
@@ -58,7 +60,7 @@ name = flat("container_name", "devbox-ssh") or "devbox-ssh"
 tz = flat("tz", "Asia/Shanghai") or "Asia/Shanghai"
 puid = flat("puid", "auto") or "auto"
 pgid = flat("pgid", "auto") or "auto"
-password = flat("user_password", "123")
+password = flat("user_password", "") or ""
 fb_root = flat("filebrowser_root", "home") or "home"
 
 vols = as_dict("volumes")

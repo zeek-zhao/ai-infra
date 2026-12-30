@@ -16,6 +16,12 @@
 # entrypoint/supervisor conf 修复已随 CI 镜像 devbox-ssh:stable 固化（Dockerfile
 # alternatives 补链 + conf 参数化 + CMD 单归一链）——升级镜像后直接 make up；
 # 升级已有部署时先 docker pull 新 stable 再 make up
+# compose 形态（需求方拍板，沿 devbox-dsh PR #140 多映射 override 实测形态）：
+#   up/down/logs = compose 薄层（docker compose -f compose/docker-compose.yml
+#   --env-file .env；ports 多映射经 compose/docker-compose.ports.yml 动态 override）
+#   配置唯一源=devbox-ssh.yaml；.env=`make env` 同源渲染产物（0600 不入库）；
+#   数据目录=runtime/ 全 bind 归拢（work 同路径+/work+home；命名卷退役形态，
+#   旧卷迁移见 README）
 
 SOLUTION        := devbox-ssh
 SOL_DIR         := $(CURDIR)
@@ -25,22 +31,26 @@ YAML_VARS       := $(SOL_DIR)/deploy/yaml-vars.sh
 RUN_DIR         := $(SOL_DIR)/.run
 SSH_KEY         := $(RUN_DIR)/id_ed25519
 SERVICES_DIR    := $(SOL_DIR)/services
+COMPOSE_DIR     := $(SOL_DIR)/compose
+ENV_FILE        := $(SOL_DIR)/.env
+PORTS_OVR       := $(COMPOSE_DIR)/docker-compose.ports.yml
 SUPERVISOR_CONF := /etc/supervisor/supervisord-ssh.conf
 BATS            ?= $(shell command -v bats 2>/dev/null || echo "$(HOME)/.local/bin/bats")
 
-.PHONY: up down logs certs check reload config test help
+.PHONY: up down logs certs env check reload config test help
 
 help:
 	@echo "devbox-ssh 一键启动目标集:"
-	@echo "  make up      - 读 devbox-ssh.yaml 部署（ghcr 镜像；ports 默认零暴露；三服务就绪等待+VER 探针）"
-	@echo "                 IMAGE 切换：yaml image 键填 devbox-ssh-plus:stable 即 Plus 调试形态（+debug 工具集），make up 自动拉取"
-	@echo "  make down    - 停止并移除容器（按名过滤；home 数据卷保留）"
-	@echo "  make logs    - 容器日志（docker logs -f）"
-	@echo "  make certs   - 部署 SSH keypair 缺失生成（.run/id_ed25519[.pub]，make up 自动调用）"
+	@echo "  make up      - compose 薄层部署（up 依赖 certs+env；ports 多映射 override 动态生成；三服务就绪等待+VER 探针+横幅）"
+	@echo "  make env     - .env 渲染（devbox-ssh.yaml 经 yaml-vars 同源生成；0600 不入库；路径归一 runtime/）"
+	@echo "                 IMAGE 切换：yaml image 键填 devbox-ssh-plus:stable 即 Plus 调试形态（+debug 工具集），make env/up 自动生效"
+	@echo "  make down    - compose down（按项目移除；runtime/ 数据目录保留——bind 不删）"
+	@echo "  make logs    - compose logs -f devbox-ssh"
+	@echo "  make certs   - 部署 SSH keypair 缺失生成（.run/id_ed25519[.pub]，env/up 自动调用）"
 	@echo "  make check   - 预检（docker/yaml/镜像/端口冲突/挂载权限一致硬检测/运行态体检）"
 	@echo "  make reload  - supervisor reread+update 热加载（结构性变更仍需 down+up 重建）"
 	@echo "  make config  - 从 sample 生成 devbox-ssh.yaml（已存在则不覆盖）"
-	@echo "  make test    - bats 功能测试（tests/devbox-ssh.bats，10 用例只读实证）"
+	@echo "  make test    - bats 功能测试（tests/devbox-ssh.bats，①-⑲：功能实证+plus 门+compose 链 smoke）"
 
 config:
 	@if [ -f "$(CONFIG_YAML)" ]; then \
@@ -60,15 +70,19 @@ certs:
 		echo "[certs] 部署密钥已存在: $(SSH_KEY)"; \
 	fi
 
-up: certs
+env: certs
 	@set -eu; \
 	eval "$$(sh $(YAML_VARS) $(CONFIG_YAML))"; \
 	[ -n "$$IMAGE" ] || { echo "ERROR: devbox-ssh.yaml 缺 image（ghcr 镜像引用）"; exit 2; }; \
 	PUID_RES="$$PUID"; [ "$$PUID_RES" = "auto" ] && PUID_RES="$$(id -u)" || true; \
 	PGID_RES="$$PGID"; [ "$$PGID_RES" = "auto" ] && PGID_RES="$$(id -g)" || true; \
-	DEV_HOME="/home/$$DEV_USER"; \
 	WORK_ABS="$$(mkdir -p "$$WORK_DIR_RAW" && cd "$$WORK_DIR_RAW" && pwd)"; \
 	chown "$$PUID_RES:$$PGID_RES" "$$WORK_ABS" 2>/dev/null || true; \
+	case "$$HOME_VOL" in \
+		/*|./*) HOME_ABS="$$(mkdir -p "$$HOME_VOL" && cd "$$HOME_VOL" && pwd)" ;; \
+		*) echo "ERROR: volumes.home=$$HOME_VOL 为 named volume（make 链遗留形态）——compose 形态请用宿主路径（默认 ./runtime/dev-home）；旧卷迁移见 README §迁移"; exit 2 ;; \
+	esac; \
+	chown -R "$$PUID_RES:$$PGID_RES" "$$HOME_ABS" 2>/dev/null || true; \
 	case "$$FB_ROOT_RAW" in \[*\]) FB_LIST="$$(printf '%s' "$$FB_ROOT_RAW" | tr -d '[]' | tr ',' ' ')";; *) FB_LIST="$$FB_ROOT_RAW";; esac; \
 	first=1; FB_ROOT=""; FB_EXTRA=""; \
 	for item in $$FB_LIST; do \
@@ -88,31 +102,44 @@ up: certs
 			*) echo "ERROR: ports 形态非法: $$pair（应为 host:container 数字对）"; exit 2 ;; \
 		esac; \
 	done; \
-	docker image inspect "$$IMAGE" >/dev/null 2>&1 || docker pull "$$IMAGE" >/dev/null; \
-	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
-	docker rm -f "$$CONTAINER" >/dev/null 2>&1 || true; \
-	set --; \
-	set -- "$$@" --name "$$CONTAINER" --hostname "$$CONTAINER" --network "$$NETWORK" --restart unless-stopped; \
-	set -- "$$@" -e "PUID=$$PUID_RES" -e "PGID=$$PGID_RES" -e "DEV_USER=$$DEV_USER" -e "TZ=$$TZ"; \
-	set -- "$$@" -e "DEVBOX_SSH_PUBKEY=$$(cat $(SSH_KEY).pub)"; \
-	set -- "$$@" -e "DEVBOX_USER_PASSWORD=$$USER_PASSWORD" -e "DEVBOX_FB_ROOT=$$FB_ROOT" -e "DEVBOX_FB_EXTRA=$$FB_EXTRA"; \
-	set -- "$$@" -v "$$WORK_ABS:$$WORK_ABS"; \
-	set -- "$$@" -v "$$WORK_ABS:/work"; \
-	set -- "$$@" -v "$$HOME_VOL:$$DEV_HOME"; \
 	chmod 0755 "$(SERVICES_DIR)/entrypoint.sh"; \
 	chmod 0644 "$(SERVICES_DIR)/supervisord-main.conf" "$(SERVICES_DIR)/sshd.conf" "$(SERVICES_DIR)/ttyd.conf" "$(SERVICES_DIR)/filebrowser.conf"; \
 	[ -x "$(SERVICES_DIR)/entrypoint.sh" ] && [ -r "$(SERVICES_DIR)/supervisord-main.conf" ] || { echo "ERROR: services 文件权限就绪失败（挂载纪律）"; exit 2; }; \
-	set -- "$$@" -v "$(SERVICES_DIR):/etc/supervisor/conf.d-ssh:ro"; \
-	set -- "$$@" -v "$(SERVICES_DIR)/supervisord-main.conf:$(SUPERVISOR_CONF):ro"; \
-	set -- "$$@" -v "$(SERVICES_DIR)/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro"; \
-	for pair in $$PORTS; do set -- "$$@" -p "$$pair"; done; \
-	set -- "$$@" --entrypoint /usr/local/bin/entrypoint.sh "$$IMAGE" /usr/bin/supervisord -n -c $(SUPERVISOR_CONF); \
-	echo "[up] 镜像: $$IMAGE"; \
-	[ -n "$$PORTS" ] && echo "[up] 端口映射(调试暴露): $$PORTS" || echo "[up] 端口: 零暴露（ports 空；容器间经 $$NETWORK 容器名互通）"; \
-	echo "[up] 登录用户: $$DEV_USER (PUID=$$PUID_RES PGID=$$PGID_RES) HOME=$$DEV_HOME"; \
-	echo "[up] filebrowser_root: $$FB_ROOT（YAML $$FB_ROOT_RAW；多目录附加: $${FB_EXTRA:-无}）"; \
-	echo "[up] 登录密码: 已由 YAML user_password 注入（不回显）"; \
-	docker run -d "$$@" >/dev/null; \
+	PUB=""; [ -f "$(SSH_KEY).pub" ] && PUB="$$(cat $(SSH_KEY).pub)" || true; \
+	{ \
+		echo "CONTAINER='$$CONTAINER'"; \
+		echo "IMAGE='$$IMAGE'"; \
+		echo "NETWORK='$$NETWORK'"; \
+		echo "RESTART_POLICY='unless-stopped'"; \
+		echo "TZ='$$TZ'"; \
+		echo "DEV_USER='$$DEV_USER'"; \
+		echo "PUID='$$PUID_RES'"; \
+		echo "PGID='$$PGID_RES'"; \
+		echo "USER_PASSWORD='$$USER_PASSWORD'"; \
+		echo "SSH_PUBKEY='$$PUB'"; \
+		echo "FB_ROOT='$$FB_ROOT'"; \
+		echo "FB_EXTRA='$$FB_EXTRA'"; \
+		echo "PORTS='$$PORTS'"; \
+		echo "WORK_DIR='$$WORK_ABS'"; \
+		echo "HOME_DIR='$$HOME_ABS'"; \
+	} > "$(ENV_FILE)"; \
+	chmod 0600 "$(ENV_FILE)"; \
+	echo "[env] .env 渲染完成（同源=devbox-ssh.yaml；0600 不入库；键数 15 + 路径归一 runtime/）"
+
+up: certs env
+	@set -eu; \
+	set -a; . $(ENV_FILE); set +a; \
+	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
+	rm -f "$(PORTS_OVR)"; \
+	PORTS_OVR_ARGS=""; \
+	if [ -n "$$PORTS" ]; then \
+		{ echo "services:"; echo "  devbox-ssh:"; echo "    ports:"; for pair in $$PORTS; do echo "      - \"$$pair\""; done; } > "$(PORTS_OVR)"; \
+		PORTS_OVR_ARGS="-f compose/docker-compose.ports.yml"; \
+		echo "[up] 端口映射: $$PORTS"; \
+	else \
+		echo "[up] 端口: 零暴露（ports 空——容器名直连）"; \
+	fi; \
+	docker compose -f compose/docker-compose.yml $$PORTS_OVR_ARGS --env-file $(ENV_FILE) up -d; \
 	i=0; ok=0; \
 	while [ $$i -lt 90 ]; do \
 		n=$$(docker exec "$$CONTAINER" supervisorctl -c $(SUPERVISOR_CONF) status 2>/dev/null | grep -cE '^(sshd|ttyd|filebrowser)[[:space:]]+RUNNING' || true); \
@@ -126,23 +153,17 @@ up: certs
 	docker exec "$$CONTAINER" sh -c 'printf "  %s\n" "zsh=$$(zsh --version 2>/dev/null | head -1)" "vim=$$(vim --version 2>/dev/null | head -1)" "node=$$(node --version 2>/dev/null)" "python3=$$(python3 --version 2>&1 | head -1)" "go=$$(go version 2>/dev/null | cut -d" " -f3)" "ttyd=$$(ttyd --version 2>&1 | head -1)" "filebrowser=$$(filebrowser version 2>&1 | head -1)" "sshd=$$(sshd -V 2>&1 | head -1)"'; \
 	MAP_REAL="$$(docker port "$$CONTAINER" 2>/dev/null | tr '\n' ' ' | sed 's/ *$$//')"; \
 	echo "[devbox] 容器 IP: $$(docker inspect "$$CONTAINER" --format '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' 2>/dev/null)  登录用户: $$DEV_USER@$$CONTAINER  工作区: /work（~/work 入口）"; \
-	[ -n "$$MAP_REAL" ] && echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081  宿主映射: $$MAP_REAL" || echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081  宿主映射: 零暴露（容器名直连）"
+	[ -n "$$MAP_REAL" ] && echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081  宿主映射: $$MAP_REAL" || echo "[devbox] 服务端口: sshd 22 | ttyd 7681 | filebrowser 8081  宿主映射: 零暴露（容器名直连）"; \
+	echo "[devbox] compose 形态: 环境配置=.env（make env 同源渲染）；数据目录=runtime/（用户自管，见 README）"
 
 down:
-	@set -eu; \
-	C="$(SOLUTION)"; H=""; \
-	if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML) 2>/dev/null || true)" && C="$$CONTAINER" && H="$$HOME_VOL" || true; fi; \
-	if docker rm -f "$$C" 2>/dev/null; then \
-		echo "[down] devbox-ssh 容器已移除: $$C（home 数据卷 $${H:-devbox-ssh-home} 保留；重建 make up）"; \
-	else \
-		echo "[down] 容器不存在: $$C"; \
-	fi
+	@[ -f "$(ENV_FILE)" ] || { echo "ERROR: .env 缺失（先 make env）"; exit 2; }; \
+	docker compose -f compose/docker-compose.yml --env-file $(ENV_FILE) down; \
+	echo "[down] 容器已移除（compose 项目；runtime/ 数据目录保留——bind 不删）"
 
 logs:
-	@set -eu; \
-	C="$(SOLUTION)"; \
-	if [ -f "$(CONFIG_YAML)" ]; then eval "$$(sh $(YAML_VARS) $(CONFIG_YAML) 2>/dev/null || true)" && C="$$CONTAINER" || true; fi; \
-	exec docker logs -f "$$C"
+	@[ -f "$(ENV_FILE)" ] || { echo "ERROR: .env 缺失（先 make env）"; exit 2; }; \
+	docker compose -f compose/docker-compose.yml --env-file $(ENV_FILE) logs -f devbox-ssh
 
 check:
 	@set -eu; \

@@ -53,9 +53,9 @@ pgid: auto
 
 # ── 登录密码 ────────────────────────────────────────────────────────
 # dev_user 的 SSH 密码登录密码（entrypoint chpasswd 设置；sshd PasswordAuthentication
-# 由 entrypoint drop-in 开启）。缺省 123（需求方拍板）——弱密码仅供开发调试，
-# 部署态请修改为强密码；正式值不入公开仓（本文件=样例）。
-user_password: "123"
+# 由 entrypoint drop-in 开启）。默认空 = 不启用密码登录（公钥登录不受影响；P0 对齐
+# devbox-dsh #123）——需要密码登录时填写强随机值；部署态不入公开仓（本文件=样例）。
+user_password: ""
 
 # ── 端口（默认零暴露；映射规则需求方拍板）───────────────────────────
 # 容器内服务监听端口（容器内 ss -tlnp 实测 2026-12-27，镜像端口真源 config/ports.yaml）：
@@ -71,15 +71,17 @@ user_password: "123"
 # ports: {"2222": 22, "7681": 7681, "8081": 8081}
 ports: {}
 
-# ── 卷挂载 ──────────────────────────────────────────────────────────
+# ── 卷挂载（compose 形态：runtime/ 全 bind 归拢——命名卷退役形态）─────────
 volumes:
   # 用户数据 bind mount（D25：宿主↔容器同路径挂载 + 容器内固定 /work 工作区双映射，
-  # 权限一致可创建可删除——entrypoint 启动归一 + make up 预创建兜底）
+  # 权限一致可创建可删除——entrypoint 启动归一 + make env 预创建兜底）
   # 默认：.（=本方案目录）；可取值：任意宿主绝对路径（同路径可见 + 容器内 /work 可见）
   work: .
-  # 持久 HOME 数据卷（/home/<dev_user>；跨 make down/up 保留用户文件与 authorized_keys）
-  # 默认：devbox-ssh-home（named volume）；可取值：volume 名或宿主绝对路径（bind 形态）
-  home: devbox-ssh-home
+  # 持久 HOME（/home/<dev_user>；compose 形态默认落 runtime/dev-home——用户自管
+  # git 备份仓根；named volume（如 devbox-ssh-home）为 make 链遗留形态，compose
+  # 形态拒绝（make env 报错引导）——旧卷迁移：docker run --rm -v devbox-ssh-home:/from
+  # -v ./runtime/dev-home:/to alpine sh -c 'cp -a /from/. /to/'
+  home: ./runtime/dev-home
 
 # ── FileBrowser 挂载根（配置化；支持多目录）─────────────────────────
 # filebrowser 数据视图根（容器内路径）。形态一=单根（字符串）：

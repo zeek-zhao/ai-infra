@@ -4,3 +4,9 @@
 
 # 部署密钥与运行产物不入库（AGENTS.md 硬约束 1：密钥零入库）
 /.run/
+
+# compose 形态渲染产物与数据目录（配置唯一源=devbox-ssh.yaml；.env 0600 不入库；
+# runtime/=用户数据 bind 目录——用户自管 git 备份仓根）
+/.env
+/compose/docker-compose.ports.yml
+/runtime/

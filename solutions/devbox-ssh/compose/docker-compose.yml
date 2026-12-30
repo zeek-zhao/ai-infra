@@ -1,0 +1,42 @@
+# docker-compose.yml —— devbox-ssh compose 样本（需求方拍板实施；沿 devbox-dsh PR #140
+# 多映射 override 实测形态）
+# 全参数 env 化（零硬编码）；配置唯一源=.env（gitignore 不入库；模板=compose/.env.example）
+# 选型记录：.env 由 `make env` 从 devbox-ssh.yaml 经 yaml-vars 同源渲染生成（零漂移——
+# sample yaml 仍为人工编辑唯一事实源，.env=渲染产物不入库）
+# 网络名定版 ai-infra-net（compose mapping key 不支持变量插值——自定义网络名走 make
+# 链或改本文件）
+name: devbox-ssh
+
+services:
+  devbox-ssh:
+    image: ${IMAGE:-ghcr.io/ORG/ai-infra/devbox-ssh:stable}
+    container_name: ${CONTAINER:-devbox-ssh}
+    hostname: ${CONTAINER:-devbox-ssh}
+    restart: ${RESTART_POLICY:-unless-stopped}
+    networks:
+      - ai-infra-net
+    entrypoint: /usr/local/bin/entrypoint.sh
+    command: ["/usr/bin/supervisord", "-n", "-c", "/etc/supervisor/supervisord-ssh.conf"]
+    environment:
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      DEV_USER: ${DEV_USER:-dev}
+      TZ: ${TZ:-Asia/Shanghai}
+      DEVBOX_SSH_PUBKEY: ${SSH_PUBKEY}
+      DEVBOX_USER_PASSWORD: ${USER_PASSWORD}
+      DEVBOX_FB_ROOT: ${FB_ROOT:-/work}
+      DEVBOX_FB_EXTRA: ${FB_EXTRA:-}
+    # 端口映射：动态 override（compose/docker-compose.ports.yml 由 make up 按 .env
+    # PORTS 生成——多映射全支持，拍板形态 2222:22/7681:7681/8081:8081）；无该文件=
+    # 零暴露（默认；容器间容器名互通）
+    volumes:
+      - ${WORK_DIR:-./runtime/work}:${WORK_DIR:-./runtime/work}
+      - ${WORK_DIR:-./runtime/work}:/work
+      - ${HOME_DIR:-./runtime/dev-home}:/home/${DEV_USER:-dev}
+      - ../services:/etc/supervisor/conf.d-ssh:ro
+      - ../services/supervisord-main.conf:/etc/supervisor/supervisord-ssh.conf:ro
+      - ../services/entrypoint.sh:/usr/local/bin/entrypoint.sh:ro
+
+networks:
+  ai-infra-net:
+    external: true

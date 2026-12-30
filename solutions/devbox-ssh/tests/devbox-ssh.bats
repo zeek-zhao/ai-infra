@@ -168,6 +168,7 @@ curl -s -H "X-Auth: $tok" "http://'"$CONTAINER"':8081/api/resources/"'
 }
 
 @test "⑪ SSH 密码登录: sshpass -p \$DEVBOX_USER_PASSWORD（user_password 配置生效）" {
+    [ -n "$USER_PASSWORD" ] || skip "user_password 空（密码登录未启用——P0 对齐 devbox-dsh #123；需要时填强密码）"
     run docker run --rm --network "$NET" \
         --entrypoint /usr/bin/sshpass "$HELPER_IMAGE" \
         -p "$USER_PASSWORD" /usr/bin/ssh \
@@ -205,7 +206,7 @@ feature_ready() {
 }
 
 @test "⑬ ttyd 启动目录=/work（登录即工作区——非仅回显）" {
-    docker exec "$CONTAINER" grep -q 'cd /work' /etc/supervisor/conf.d/devbox.conf \
+    docker exec "$CONTAINER" grep -q 'cd /work' /etc/supervisor/conf.d-ssh/ttyd.conf \
         || skip "镜像未含 ttyd cwd 特性（CI 重建后生效）"
     probe="$(dirname "$BATS_TEST_FILENAME")/ttyd-ws-probe.py"
     run docker run --rm --network "$NET" \
@@ -319,5 +320,25 @@ plus_gate() {
         echo "  镜像零烘焙 ✓（无 devbox.conf/conf.d-ssh/主配/motd 残留）" >&3
     else
         skip "镜像为瘦身重建前版本（CI 重建 devbox-ssh:stable 后全量）"
+    fi
+}
+
+@test "⑲ compose 链形态: compose 项目标签 + .env/ports override 产物一致" {
+    proj=$(docker inspect "$CONTAINER" --format '{{index .Config.Labels "com.docker.compose.project"}}' 2>/dev/null || true)
+    if [ -z "$proj" ]; then
+        skip "非 compose 形态部署（直连 docker run 遗留形态；compose 链 make up 后全量）"
+    fi
+    echo "  compose 项目: $proj" >&3
+    [ "$proj" = "devbox-ssh" ]
+    root="$(dirname "$BATS_TEST_FILENAME")/.."
+    [ -f "$root/.env" ]
+    echo "  .env 渲染产物在位（0600 不入库）" >&3
+    if [ -n "$EXPECTED_PORTS" ]; then
+        [ -f "$root/compose/docker-compose.ports.yml" ]
+        echo "  ports override 产物在位（多映射动态生成）" >&3
+        grep -q 'ports:' "$root/compose/docker-compose.ports.yml"
+    else
+        [ ! -f "$root/compose/docker-compose.ports.yml" ]
+        echo "  零暴露：无 ports override 产物（容器名直连）" >&3
     fi
 }
