@@ -8,7 +8,7 @@ name: mcp-gw
 
 services:
   mcp-gw:
-    image: ${IMAGE:-ghcr.io/rollingwireless/ai-infra/mcp-gw:stable}
+    image: ${IMAGE:?IMAGE 必填（make env 从 mcp-gw.yaml 渲染——零硬编码）}
     container_name: ${CONTAINER_NAME:-mcp-gw}
     restart: unless-stopped
     networks: [ai-infra-net]

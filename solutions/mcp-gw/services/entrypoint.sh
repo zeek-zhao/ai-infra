@@ -71,13 +71,20 @@ if [ -n "${GERRIT_URL:-}" ]; then
   fi
 fi
 
-# gerrit TLS 证书链注入（运行态挂载 services/gerrit-chain.pem → 系统 CA 库——
-# gerrit 站 HTTPS 出站校验依赖；root 阶段执行，gosu 降权前完成）
-CHAIN_SRC="/etc/mcp-gw/tls/gerrit-chain.pem"
-if [ -r "$CHAIN_SRC" ]; then
-  cp "$CHAIN_SRC" /usr/local/share/ca-certificates/gerrit-chain.crt 2>/dev/null || true
-  update-ca-certificates >/dev/null 2>&1 || true
-  echo "[entrypoint] gerrit CA 链已注入系统信任库"
+# gerrit TLS 证书链 TOFU 运行时拉取（round-41 需求方拍板：入库件退役=运行时生成物——
+# 从 GERRIT_URL openssl s_client 拉链→CA 注入；LAN 内网=TOFU 首拉风险可接受已知情；
+# 证书轮换=重启自动重拉 ✓）
+GERRIT_URL=$(grep -h '^GERRIT_URL=' /etc/mcp-gw/render/env/gerrit-*.sh 2>/dev/null | head -1 | sed -E "s/^GERRIT_URL='?([^']*)'?/\1/")
+if [ -n "$GERRIT_URL" ]; then
+  GH=$(printf '%s' "$GERRIT_URL" | sed -E 's|^https?://||;s|/.*$||')
+  CHAIN=$(timeout 15 sh -c "echo | openssl s_client -connect $GH:443 -servername $GH 2>/dev/null" | sed -n '/BEGIN CERT/,/END CERT/p')
+  if [ -n "$CHAIN" ]; then
+    printf '%s\n' "$CHAIN" > /usr/local/share/ca-certificates/gerrit-chain.crt 2>/dev/null
+    update-ca-certificates >/dev/null 2>&1 || true
+    echo "[entrypoint] gerrit CA 链 TOFU 拉取注入: $GH（$(printf '%s' "$CHAIN" | grep -c BEGIN) 证书）"
+  else
+    echo "[entrypoint] ⚠ gerrit 链拉取失败（出站校验降级——GERRIT_URL=$GERRIT_URL）"
+  fi
 fi
 
 # v3 单端口 HTTPS：部署侧渲染产物在位（Makefile 挂载 /etc/mcp-gw/render 只读）→

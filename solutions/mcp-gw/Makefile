@@ -41,6 +41,10 @@ env:
 	@mkdir -p $(COMPOSE_DIR)
 	@sh $(YAML_VARS) $(CONFIG_YAML) > $(COMPOSE_DIR)/.env.raw
 	@grep -E '^(IMAGE|NETWORK|PORTS|PUID|PGID)=' $(COMPOSE_DIR)/.env.raw > $(COMPOSE_DIR)/.env
+	HTTP_HP=$$(grep -E ":80$$" $(RENDER_DIR)/host-ports.txt 2>/dev/null | head -1 | cut -d: -f1); \
+	[ -n "$$HTTP_HP" ] && echo "HTTP_HOST_PORT=$$HTTP_HP" >> $(COMPOSE_DIR)/.env && echo "[env] HTTP_HOST_PORT=$$HTTP_HP（:80 映射派生——单源零硬编码）"; \
+	[ -n "$$HTTP_HP" ] && echo "HTTP_HOST_PORT=$$HTTP_HP" >> $(COMPOSE_DIR)/.env && echo "[env] HTTP_HOST_PORT=$$HTTP_HP（PORTS :80 映射派生——单源）"; \
+	true
 	@if grep -q '^PUID=.*auto' $(COMPOSE_DIR)/.env; then \
 		sed -i "s/^PUID=.*/PUID=$$(id -u)/;s/^PGID=.*/PGID=$$(id -g)/" $(COMPOSE_DIR)/.env; \
 		echo "[env] PUID/PGID auto→数值解析: $$(id -u)/$$(id -g)"; \
@@ -51,8 +55,7 @@ env:
 
 certs:
 	@mkdir -p $(CERTS_DIR)
-	@cp $(SERVICES_DIR)/gerrit-chain.pem $(CERTS_DIR)/gerrit-chain.pem
-	@echo "[certs] gerrit 出站 CA 链已同步 output/certs/（随 /etc/mcp-gw/tls ro 挂载进入容器）"
+	@if [ -f $(SERVICES_DIR)/gerrit-chain.pem ]; then cp $(SERVICES_DIR)/gerrit-chain.pem $(CERTS_DIR)/gerrit-chain.pem; echo "[certs] gerrit 出站 CA 链已同步"; else echo "[certs] 链源已退役（TOFU 运行时拉取——entrypoint 启动自动重拉）"; fi
 
 render:
 	@python3 $(RENDER) $(CONFIG_YAML) $(RENDER_DIR)
