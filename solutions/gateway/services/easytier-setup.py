@@ -51,8 +51,9 @@ def main():
     try:
         with open(TOML, encoding="utf-8") as fh:
             for line in fh:
-                m = re.search(r'"(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?"', line)
-                if m and not line.strip().startswith("uri"):
+                # 收紧：仅 ^ipv4 行（消 listeners/其他段 IP 误命中）
+                m = re.match(r'^\s*ipv4\s*=\s*"(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?"', line)
+                if m:
                     static_ip = m.group(1)
                     break
     except OSError:
@@ -79,8 +80,37 @@ def main():
             pass
         if p.poll() is not None:
             break
-    write_state({"ok": p.poll() is None, "ip4": ip4, "mode": mode, "static_ip": static_ip})
-    log(f"EasyTier IPv4: {ip4 or '未捕获'}")
+    # tun0 IPv4 绑定校验（SIOCGIFADDR ioctl——静态 IP 确绑校验；冲突/内核拒绝=未绑）
+    bound_ip = ""
+    try:
+        import socket as _sock
+        import struct as _struct
+        import fcntl as _fcntl
+        names = os.listdir("/sys/class/net")
+        sck = _sock.socket(_sock.AF_INET, _sock.SOCK_DGRAM)
+        for ifname in names:
+            if ifname.startswith("tun"):
+                try:
+                    packed = _fcntl.ioctl(sck.fileno(), 0x8915,
+                                          _struct.pack("256s", ifname[:15].encode()))
+                    bound_ip = _sock.inet_ntoa(packed[20:24])
+                    break
+                except (IOError, OSError):
+                    continue
+    except OSError:
+        pass
+    ok_now = p.poll() is None
+    if bound_ip != static_ip:
+        # 冲突拒绝启动语义（不重试）：静态 IP 未绑到 tun=疑冲突或内核拒绝
+        write_state({"ok": False, "ip4": bound_ip or ip4, "mode": mode,
+                     "static_ip": static_ip,
+                     "detail": f"静态 IP 疑冲突或内核拒绝（tun 绑定={bound_ip or '无'}）",
+                     "hint": "改 toml ipv4 或确认 10.126.126.10 网内独占"})
+        log(f"tun 绑定校验失败: 绑定={bound_ip or '无'} 静态={static_ip}——拒绝启动（不重试）")
+        return 0
+    write_state({"ok": ok_now, "ip4": ip4, "mode": mode, "static_ip": static_ip,
+                 "conflict_note": "冲突探测需对端在线（easytier-cli route）——离线如实标注"})
+    log(f"EasyTier IPv4: {ip4 or '未捕获'}（tun0 绑定={bound_ip} ✓ 静态校验通过）")
     return 0
 
 

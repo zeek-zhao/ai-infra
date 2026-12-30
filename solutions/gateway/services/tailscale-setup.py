@@ -51,6 +51,30 @@ def sh(cmd, timeout=120):
     return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
 
 
+def cert_gate(dns_name):
+    """官方证书单路径（join-only/全链共用）：在位复用核验；否则拉取（300s 超时）。"""
+    cdir = os.environ.get("TS_CERT_DIR", "/etc/caddy/certs-ts")
+    crt = os.path.join(cdir, "ts.crt")
+    if os.path.isfile(crt):
+        try:
+            r = run(["openssl", "x509", "-in", crt, "-noout", "-enddate"], timeout=10)
+            if r.returncode == 0:
+                log(f"官方证书在位复用: {r.stdout.strip()}（随 state 缓存——ACME 重拉成本消除）")
+                return True
+        except Exception:
+            pass
+    try:
+        rc = run(["tailscale", "--socket=/var/run/tailscale/tailscaled.sock",
+                  "cert", "--cert-file", os.path.join(cdir, "ts.crt"),
+                  "--key-file", os.path.join(cdir, "ts.key"), dns_name], timeout=300)
+        ok = rc.returncode == 0
+        log(f"官方证书拉取: {ok}")
+        return ok
+    except Exception as exc:
+        log(f"cert 拉取异常: {str(exc)[:60]}（不影响 join 态呈现）")
+        return False
+
+
 def find_named():
     st, d = api("GET", "/tailnet/-/devices")
     devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
@@ -63,25 +87,38 @@ def main():
     if not (TS_AUTHKEY and TS_API_KEY and TS_NAME):
         log("TS 三键缺失（authkey/api_key/name）——跳过按名流程")
         return 0
-    # 1) 按名查 → 下线 → 删（同名额占用清理）
-    hits = find_named()
-    for d in hits:
-        did = d.get("id")
-        log(f"按名命中: id={did} name={d.get('hostname', '?')[:30]}")
-        st, _ = api("POST", f"/device/{did}/expire")
-        log(f"下线(expire) rc={st}")
-        st, _ = api("DELETE", f"/device/{did}")
-        log(f"删除(delete) rc={st}")
-        time.sleep(2)
-    if not hits:
-        log(f"按名未命中既有设备（TS_NAME={TS_NAME}）——直接新建")
+    # 1) 状态持久化分支（IP 漂移根治）：tailscaled state 在位=同节点复用
+    #    跳过按名删建（同 IP/免删建/证书缓存随 state）；缺失=首启按名删建
+    state_dir = os.environ.get("TS_STATE_DIR", "/var/lib/tailscale")
+    if os.path.isfile(os.path.join(state_dir, "tailscaled.state")):
+        log(f"tailscaled state 在位——同节点身份复用，跳过按名删建（IP 稳定）")
+    else:
+        hits = find_named()
+        for d in hits:
+            did = d.get("id")
+            log(f"按名命中: id={did} name={d.get('hostname', '?')[:30]}")
+            st, _ = api("POST", f"/device/{did}/expire")
+            log(f"下线(expire) rc={st}")
+            if st != 200:
+                log(f"expire 失败 rc={st}——中止 up（防双节点）")
+                write_state({"ok": False, "mode": "expire-fail", "rc": st})
+                return 0
+            st, _ = api("DELETE", f"/device/{did}")
+            log(f"删除(delete) rc={st}")
+            if st != 200:
+                log(f"删除失败 rc={st}——中止 up（防双节点）")
+                write_state({"ok": False, "mode": "delete-fail", "rc": st})
+                return 0
+            time.sleep(2)
+        if not hits:
+            log(f"按名未命中既有设备（TS_NAME={TS_NAME}）——直接新建")
     # 2) 容器内 userspace tailscaled（后台驻留）+ authkey up
     state = "/var/lib/tailscale/tailscaled.state"
     os.makedirs(os.path.dirname(state), exist_ok=True)
     tsd = subprocess.Popen(["tailscaled", "--tun=userspace-networking",
                             f"--state={state}",
                             "--socket=/var/run/tailscale/tailscaled.sock",
-                            "--statedir=/var/lib/tailscale"],
+                            f"--statedir={os.environ.get('TS_STATE_DIR', '/var/lib/tailscale')}"],
                            stdout=open("/var/log/tailscaled.log", "ab"),
                            stderr=subprocess.STDOUT)
     time.sleep(3)
@@ -97,6 +134,18 @@ def main():
             write_state({"ok": False, "mode": "login-url", "url": url})
             return 0
         # Stage1 join-only 模式：单次 up 快速失败不挂等待（IP 清单即时如实标注）
+        if os.environ.get("TS_JOIN_ONLY") == "1" and r.returncode == 0:
+            ip4 = sh(["tailscale"] + sock + ["ip", "-4"]).stdout.strip()
+            dns_name = ""
+            st2, d2 = api("GET", "/tailnet/-/devices")
+            for x in (d2.get("tailnet") or {}).get("devices") or d2.get("devices") or []:
+                if (x.get("hostname") or x.get("name", "")).split(".")[0] == TS_NAME.split(".")[0]:
+                    dns_name = (x.get("name") or x.get("hostname") or "").rstrip(".")
+                    break
+            cert_ok = cert_gate(dns_name) if dns_name else False
+            write_state({"ok": True, "ip4": ip4, "name": TS_NAME,
+                         "dns_name": dns_name, "tls": cert_ok})
+            return 0
         if os.environ.get("TS_JOIN_ONLY") == "1" and r.returncode != 0:
             log(f"join-only: tailscale up 失败 rc={r.returncode}: {(r.stderr or '')[-160:]}（单次快速失败——凭据核验后重试）")
             write_state({"ok": False, "mode": "error", "detail": (r.stderr or "")[-160:]})
@@ -144,20 +193,11 @@ def main():
         if (x.get("hostname") or x.get("name", "")).split(".")[0] == TS_NAME.split(".")[0]:
             dns_name = (x.get("name") or x.get("hostname") or "").rstrip(".")
             break
-    if dns_name:
-        os.makedirs(os.environ.get("TS_CERT_DIR", "/etc/caddy/certs-ts"), exist_ok=True)
-        cdir = os.environ.get("TS_CERT_DIR", "/etc/caddy/certs-ts")
-        rc3 = sh(["tailscale"] + sock + ["cert",
-                  "--cert-file", os.path.join(cdir, "ts.crt"),
-                  "--key-file", os.path.join(cdir, "ts.key"),
-                  dns_name], timeout=180)
-        if rc3.returncode == 0:
-            log(f"官方证书拉取成功: {dns_name}（Let's Encrypt——浏览器零警告）")
-            write_state({"ok": True, "ip4": "", "name": TS_NAME, "dns_name": dns_name,
-                         "tls": True})
-            return 0
-        log(f"tailscale cert 失败 rc={rc3.returncode}——tailnet HTTPS 未开启? "
-            "管理面开启 MagicDNS+HTTPS 后重试（回退自签证书门）")
+    if dns_name and cert_gate(dns_name):
+        write_state({"ok": True, "ip4": "", "name": TS_NAME, "dns_name": dns_name,
+                     "tls": True})
+        return 0
+    log("tailscale cert 未就绪——tailnet HTTPS 未开启或 ACME 慢（回退自签证书门；join 态已持久）")
     # 3) IPv4
     for _ in range(30):
         r = sh(["tailscale"] + sock + ["ip", "-4"])
