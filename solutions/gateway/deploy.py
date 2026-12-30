@@ -636,8 +636,9 @@ def deploy_suite_run(argv):
                                          "CF_API_KEY": "CF_KEY_REF"}.get(env_key, "")))
             if val:
                 run_net += ["-e", f"{env_key}={val}"]
-        os.makedirs(os.path.join(sol_dir, "output", "reports", "vpn"), exist_ok=True)
-        os.makedirs(os.path.join(sol_dir, "output", "certs-ts"), exist_ok=True)
+        os.makedirs(os.path.join(sol_dir, "reports", "vpn"), exist_ok=True)
+        os.makedirs(os.path.join(sol_dir, "certs-ts"), exist_ok=True)
+        os.makedirs(os.path.join(sol_dir, "state", "tailscale"), exist_ok=True)
         run_net += ["--entrypoint", "python3"]
         net_args = run_net + [declkv["image"], "/opt/ai-infra/scripts/stage1-network.py"]
         r = _sh(["/bin/sh", DOCKER_CLI, "dk_cli"] + net_args, capture=True)
