@@ -12,9 +12,10 @@ ST=$(printf '%s' "$BASE" | sed -E 's|.*/([a-z]+)/[^/]*$|\1|')
 U=$(printf '%s' "$BASE" | sed -E 's|.*/([a-z]+)/([^/]*$)|\2|')
 T0=$(date +%s%3N)
 LOG=$(mktemp /tmp/mcpt-XXXX.log)
+CURL_PID=""
 SESSION=""
 say() { printf '%s\n' "$*"; }
-strip() { grep '^data: ' | sed 's/^data: //' | head -1; }
+strip() { D=$(grep '^data: ' | sed 's/^data: //' | head -1); [ -n "$D" ] && printf '%s\n' "$D" || cat; }
 
 # ═══ L1: 传输发现 ═══
 L1_T0=$(date +%s%3N)
@@ -48,7 +49,7 @@ rpc() { # <id> <method> <params-json>
   HDR=""
   [ -n "$SESSION" ] && HDR="-H Mcp-Session-Id:$SESSION"
   if [ "$TRANSPORT" = "streamable-http" ]; then
-    curl -gs --max-time "${MCP_WAIT:-60}" -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' $HDR -d "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"$2\",\"params\":$3}" "$MURL" 2>/dev/null | strip
+    curl -gs --max-time "${MCP_WAIT:-60}" -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' $HDR -d "{\"jsonrpc\":\"2.0\",\"id\":$1,\"method\":\"$2\",\"params\":$3}" "$MURL" 2>/dev/null
   else
     printf '{"jsonrpc":"2.0","id":%s,"method":"%s","params":%s}\n' "$1" "$2" "$3" \
       | curl -gs -X POST -H 'Content-Type: application/json' --data-binary @- --max-time "${MCP_WAIT:-60}" "$MURL" -o /dev/null 2>/dev/null
@@ -58,12 +59,42 @@ rpc() { # <id> <method> <params-json>
 }
 
 # ═══ L2: initialize 结果核验（L1 已发；streamable=响应在 INIT；sse=wait LOG）═══
+# JSON 字段提取（容器内无 jq——python3 解析；形态容错：SSE 帧 data: 行/裸 JSON/全文）
+jget() { # <raw> <py-expr（d=解析后 JSON 对象）>
+  printf '%s' "$1" | python3 -c "
+import json, sys
+raw = sys.stdin.read()
+j = None
+for line in raw.splitlines():
+    line = line.strip()
+    if line.startswith('data: '):
+        line = line[6:]
+    if not line:
+        continue
+    try:
+        j = json.loads(line)
+        break
+    except Exception:
+        continue
+if j is None:
+    try:
+        j = json.loads(raw)
+    except Exception:
+        sys.exit(1)
+d = j
+try:
+    print(eval(sys.argv[1]))
+except Exception:
+    sys.exit(1)
+" "$2" 2>/dev/null
+}
+
 L2_T0=$(date +%s%3N)
 if [ "$TRANSPORT" = "sse" ]; then
   INIT=$(grep '"id":1' "$LOG" 2>/dev/null | head -1 | sed 's/^data: //')
 fi
 L2_T1=$(date +%s%3N)
-PV=$(printf '%s' "$INIT" | jq -r '.result.protocolVersion // empty' 2>/dev/null)
+PV=$(jget "$INIT" "d['result']['protocolVersion']")
 if [ -z "$INIT" ]; then
   say "L2 FAIL ($((L2_T1-L2_T0))ms) initialize 无响应: $(tail -2 "$LOG" 2>/dev/null | head -c 200)"
   [ -n "$CURL_PID" ] && kill $CURL_PID 2>/dev/null
@@ -77,7 +108,7 @@ rpc 2 notifications/initialized '{}'
 L3_T0=$(date +%s%3N)
 TL=$(rpc 3 tools/list '{}')
 L3_T1=$(date +%s%3N)
-TC=$(printf '%s' "$TL" | jq -r '.result.tools | length' 2>/dev/null || echo 0)
+TC=$(jget "$TL" "len(d['result']['tools'])")
 if [ "${TC:-0}" -lt 1 ]; then
   say "L3 FAIL ($((L3_T1-L3_T0))ms) tools/list 空: $(printf '%s' "$TL" | head -c 200)"
   [ -n "$CURL_PID" ] && kill $CURL_PID 2>/dev/null
@@ -98,8 +129,8 @@ esac
 if [ -n "$TOOL" ]; then
   CALL=$(rpc 4 tools/call "{\"name\":\"$TOOL\",\"arguments\":$ARGS}")
   L4_T1=$(date +%s%3N)
-  ISERR=$(printf '%s' "$CALL" | jq -r '.result.isError // false' 2>/dev/null)
-  TXT=$(printf '%s' "$CALL" | jq -r '.result.content[0].text // empty' 2>/dev/null | head -c 100)
+  ISERR=$(jget "$CALL" "d['result'].get('isError', False)")
+  TXT=$(jget "$CALL" "d['result']['content'][0]['text'][:100]")
   if [ "$ISERR" = "true" ]; then
     say "L4 WARN ($((L4_T1-L4_T0))ms) $TOOL isError=true（上游凭证/权限——协议层通）: $TXT"
   else

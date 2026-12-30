@@ -9,3 +9,4 @@ state/
 backups/
 preflight-reports/
 deploy.log
+compose/.env
