@@ -1,6 +1,6 @@
 # magpie-gw：compose 化方案 + 文档优化 + 冗余清理清单（草稿 v0.1）
 
-> 形态：草稿（需求方确认后实施——本文档=方案设计，零功能代码改动）
+> 形态：已实施（需求方拍板 A-D 全落：A=override 文件形态/B=TLS 本轮不做/C=USAGE 并入 README/D=prune 三脚本合一 scripts/prune-tags.py）
 > 产出物：`compose/docker-compose.yml` + `compose/.env.example` + `compose/.gitignore`（样本草稿）+ 本文档
 > 参照：solutions/devbox-dsh/compose（bridge 形态先例）/ solutions/gateway/compose（host 形态）/
 >       docs/local/devbox-dsh/COMPOSE-PLAN.md（方案文档先例）/ solutions/mcp-gw/USAGE.md（USAGE 先例）
@@ -64,7 +64,7 @@
 |---|---|---|---|
 | R1 | solutions/magpie-gw/deploy-args.py | compose 化后职责全迁移（docker run 拼装→compose；host-port/端口归一→yaml-vars；ensure-key0→up 钩子） | **实施时退役删除** |
 | R2 | Makefile 变量 GW_PORT/PROVIDER_ID/SEED_KEYS | 播种钩子仍用后两者；GW_PORT→.env 渲染 | 实施时清理 GW_PORT |
-| R3 | scripts/prune-list.py + prune-magpie-list.py + .github/ci/prune-dsh-list.py 三件分叉 | 各自离线单测纪律 vs 维护面 | **拍板项 D**：合并为单参数化脚本（--pattern/--sort）或维持分叉（现状各自稳定） |
+| R3 | 三件分叉 | **已落地（拍板 D）**：scripts/prune-tags.py 统一实现（--date-retain/--anchor-prefix/--anchor-retain 参数组合覆盖三形态；语义排序实测） |
 | R4 | registry bases.magpie-upstream 注释陈旧（B2 二进制安装时代措辞 v0.1.7220） | 陈旧 | 更新为 digest 滚动语义注记 |
 | R5 | registry bases.magpie-upstream.digest 滞后（cf68 vs 上游 1c357a…） | 陈旧 | nightly mirror-sync 恒 SYNC bug 伴生——修复后自动回写，或本批顺手更 |
 | R6 | mirror-sync-run.py 对 magpie 条目恒 SYNC 不幂等（source 无 @sha256 比对恒不等） | 已知缺陷 | 与 R5 同源——修脚本比对逻辑（需求方已批"合 main 时统一处理"范畴） |

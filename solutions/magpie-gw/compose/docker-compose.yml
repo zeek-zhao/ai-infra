@@ -1,4 +1,4 @@
-# docker-compose.yml —— magpie-gw compose 样本（草稿：需求方确认后实施）
+# docker-compose.yml —— magpie-gw compose（已实施；需求方拍板 A-D 落地）
 # 全参数 env 化（零硬编码）；配置唯一源=.env（gitignore；模板=compose/.env.example）
 # 选型记录：.env 由 `make env` 从 magpie-gw.yaml 经 deploy/yaml-vars 同源渲染生成
 # （sample yaml 仍为人工编辑唯一事实源，.env=渲染产物不入库 0600）
