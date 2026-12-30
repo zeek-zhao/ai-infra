@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
-# deploy/yaml-vars —— magpie-gw.yaml（配置唯一源）→ shell eval 片段/.env 渲染 + 端口一致性断言
+# deploy/yaml-vars —— magpie-gw.yaml（配置唯一源）→ compose/.env 渲染 + 端口一致性断言
 # （magpie 自包含渲染器：零共享依赖；devbox-dsh deploy/yaml-vars.sh 同职责同构）
 #
 # 用法：
-#   yaml-vars <config.yaml>                 # stdout 输出 KEY=value 行（shell 可 eval/.env 可直接消费）
-#   yaml-vars <config.yaml> --env-file      # 写 .env（0600，gitignore）而非 stdout；输出路径
+#   yaml-vars <config.yaml> --env-file      # 写 compose/.env（0600，gitignore）而非 stdout；输出路径
 #   yaml-vars <config.yaml> --check-ports --name <容器名>
 #                                           # 端口发布一致性断言（F2）：声明 vs docker port 逐条比对
+#   yaml-vars <config.yaml>                 # stdout：KEY=value 行（shell 消费；含空格/引号值加引号）
 #
-# 纪律：凭据值原样透传（调用方落 0600 .env / stdin，零日志零 argv）；compose 不消费的
+# 纪律：凭据值原样透传（落 0600 .env / stdin，零日志零 argv）；compose 不消费的
 #       键（backend_api 三项亦供播种钩子）一并渲染——单源全量。
 # 端口解析：ports 声明 → 容器端口对应宿主端口（未映射=容器端口自身；形态兼容
 #   int/数字串/ip:宿主端口/宿主:容器/完整右值/列表）。
@@ -81,8 +81,6 @@ def render_vars(d: dict) -> dict:
     elif isinstance(ports, list):
         ports_raw = " ".join(str(v) for v in ports)
     return {
-        "COMPOSE_PROJECT_NAME": str(d.get("name") or "magpie-gw"),
-        "CONTAINER": str(d.get("name") or "magpie-gw"),
         "IMAGE": str(d.get("image") or "ghcr.io/ORG/ai-infra/magpie-gw:stable"),
         "RESTART_POLICY": str(d.get("restart") or "unless-stopped"),
         "NETWORK": str(d.get("network") or "ai-infra-net"),
@@ -103,7 +101,7 @@ def render_vars(d: dict) -> dict:
 
 
 def check_ports(d: dict, container: str) -> None:
-    """F2 端口发布一致性断言：声明 vs docker port 逐条比对"""
+    """端口发布一致性断言：声明 vs docker port 逐条比对"""
     declared_tokens = ports_tokens(d)
     pub = subprocess.run(["docker", "port", container], capture_output=True, text=True).stdout
     if not declared_tokens:
@@ -134,7 +132,7 @@ def main() -> None:
     d = load(cfg_path)
 
     if check_mode:
-        # 参数解析（F2 加固：--name 旗标显式解析，防旗标误当容器名/路径——同 ensure-key0 家族）
+        # --name 显式解析（防止旗标误当容器名——同 ensure/seed 家族加固）
         container = "magpie-gw"
         if "--name" in argv:
             i = argv.index("--name")
@@ -148,13 +146,15 @@ def main() -> None:
     vars_ = render_vars(d)
     lines = [f"{k}={v}" for k, v in vars_.items()]
     if to_file:
-        env_path = os.path.join(os.path.dirname(os.path.abspath(cfg_path)), ".env")
+        # .env 落位 compose/（与 docker-compose.yml 同目录就近；compose/.gitignore 已含 .env）
+        env_path = os.path.join(os.path.dirname(os.path.abspath(cfg_path)), "compose", ".env")
+        os.makedirs(os.path.dirname(env_path), exist_ok=True)
         with open(env_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
         os.chmod(env_path, 0o600)
         print(env_path)
     else:
-        # shell eval 形态：含空格/单引号的值才加引号（其余裸值——避免 sed/cut 提取带引号壳）
+        # shell 消费形态：含空格/单引号的值才加引号（其余裸值——避免 sed/cut 提取带引号壳）
         for ln in lines:
             k, v = ln.split("=", 1)
             if "'" in v or " " in v:

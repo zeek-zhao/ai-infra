@@ -17,7 +17,7 @@ YAML_VARS   := $(CURDIR)/deploy/yaml-vars
 SEED_KEYS   := $(CURDIR)/deploy/seed-gateway-keys.py
 SEED_PROVIDER := $(CURDIR)/deploy/seed-provider.py
 CERTS_DIR   := $(CURDIR)/certs
-ENV_FILE    ?= $(CURDIR)/.env
+ENV_FILE    ?= $(CURDIR)/compose/.env
 COMPOSE_DIR := $(CURDIR)/compose
 PROVIDER_ID ?= ai-infra-backend
 FORCE_RECREATE ?=
@@ -56,7 +56,7 @@ env:
 		cp $(SAMPLE_YAML) $(CONFIG_YAML) && chmod 600 $(CONFIG_YAML) && \
 		echo "magpie-gw.yaml 缺席——已从 sample 引导生成（请按注释填写 backend_api 后重跑 make env）"; \
 	fi
-	@OUT=$$(python3 $(SEED_KEYS) --ensure-key0 $(CONFIG_YAML)); \
+	@OUT=$$(python3 $(SEED_KEYS) $(CONFIG_YAML)); \
 	case "$$OUT" in GENERATED*) echo "gateway_keys[0].key 留空——已自动生成并写回 magpie-gw.yaml（请自行抄存）: $${OUT#GENERATED }";; esac
 	@python3 $(YAML_VARS) $(CONFIG_YAML) --env-file && chmod 600 $(ENV_FILE) && \
 		echo "已渲染 $(ENV_FILE)（0600 gitignore；compose --env-file 消费）"
@@ -115,9 +115,9 @@ up: env
 	if ! docker exec $(NAME) curl -sf http://127.0.0.1:3425/v1/models >/dev/null 2>&1; then \
 		echo "网关未就绪（容器内 3425）"; docker logs --tail 20 $(NAME); exit 1; \
 	fi
-	@python3 deploy/seed-provider.py $(CONFIG_YAML) --name $(NAME) --provider-id $(PROVIDER_ID)
+	@python3 deploy/seed-provider.py --env-file $(ENV_FILE) --name $(NAME) --provider-id $(PROVIDER_ID)
 	@echo "provider 播种完成（操作→验证→重试；上游/凭据问题如实报红）"
-	@python3 $(SEED_KEYS) $(CONFIG_YAML) --name $(NAME)
+	@python3 $(SEED_KEYS) --env-file $(ENV_FILE) --name $(NAME)
 	@HOST_IP=$$(hostname -I 2>/dev/null | awk '{print $$1}'); \
 	API_HP=$$(grep -E '^MAGPIE_API_PORT=' $(ENV_FILE) | cut -d= -f2); \
 	PANEL_HP=$$(grep -E '^MAGPIE_PANEL_PORT=' $(ENV_FILE) | cut -d= -f2); \
@@ -149,7 +149,7 @@ reload: env
 	@$(MAKE) --no-print-directory up FORCE_RECREATE=--force-recreate
 	@echo "reload 完成：全链重建（--force-recreate+播种钩子；凭证/配置改后热生效口径=重新 make up）"
 down:
-	@VOL=$$(python3 $(YAML_VARS) $(CONFIG_YAML) | sed -n 's/^MAGPIE_DATA_VOLUME=//p'); \
+	@VOL=$$(grep -E '^MAGPIE_DATA_VOLUME=' $(ENV_FILE) 2>/dev/null | cut -d= -f2-); \
 	[ -n "$$VOL" ] || VOL=magpie-gw-config; \
 	docker compose -f $(COMPOSE_DIR)/docker-compose.yml down; \
 	echo "── ⚠ 销毁警示：删除数据卷 $$VOL（providers/keys/插件/usage 数据不可恢复；重建=make up 声明式全量重播种）──"; \
@@ -164,7 +164,7 @@ down:
 	echo "── 当前处于 down 态：网页/API 停服——恢复=make up（声明式全量重播种）──"
 
 logs:
-	@docker compose -f $(COMPOSE_DIR)/docker-compose.yml logs -f $(NAME)
+	@$(COMPOSE) logs --no-log-prefix $(NAME)
 
 check:
 	@test -f "$(CONFIG_YAML)" || { echo "缺 $(CONFIG_YAML)（make config 生成）"; exit 1; }

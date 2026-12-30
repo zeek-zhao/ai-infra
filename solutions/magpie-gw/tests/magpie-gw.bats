@@ -109,7 +109,7 @@ remove_test_provider() {
 @test "⑤端口对齐配置语义：默认零暴露；PORTS 非空则映射生效" {
     # 环境自适应：.env PORTS 空（默认）→ docker port 必须为空；PORTS 非空（需求方映射调试）→ 映射必须存在
     local ports_declared
-    ports_declared=$(grep -E '^PORTS=' .env 2>/dev/null | cut -d= -f2 | tr -d '"' || true)
+    ports_declared=$(grep -E '^PORTS=' compose/.env 2>/dev/null | cut -d= -f2 | tr -d '"' || true)
     run docker port "$NAME"
     [ "$status" -eq 0 ]
     if [ -z "$ports_declared" ]; then
