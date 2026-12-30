@@ -39,7 +39,13 @@ config:
 
 env:
 	@mkdir -p $(COMPOSE_DIR)
-	@sh $(YAML_VARS) $(CONFIG_YAML) | sed -nE 's/^(IMAGE|NETWORK|PUID|PGID)=/\1=/' > $(COMPOSE_DIR)/.env
+	@sh $(YAML_VARS) $(CONFIG_YAML) | sed -nE 's/^(IMAGE|NETWORK|PUID|PGID)=/\1=/' > $(COMPOSE_DIR)/.env; \
+	PUID_VAL=$$(grep '^PUID=' $(COMPOSE_DIR)/.env | cut -d= -f2); \
+	PGID_VAL=$$(grep '^PGID=' $(COMPOSE_DIR)/.env | cut -d= -f2); \
+	if [ "$$PUID_VAL" = "auto" ] || [ -z "$$PUID_VAL" ]; then \
+		sed -i "s/^PUID=.*/PUID=$$(id -u)/;s/^PGID=.*/PGID=$$(id -g)/" $(COMPOSE_DIR)/.env; \
+	fi; \
+	chmod 0600 $(COMPOSE_DIR)/.env
 	@chmod 0600 $(COMPOSE_DIR)/.env
 	@echo "[env] compose .env 渲染完成（0600 不入库）：$(COMPOSE_DIR)/.env"
 

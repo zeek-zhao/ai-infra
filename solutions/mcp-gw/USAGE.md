@@ -6,6 +6,15 @@
 > 内容纪律：全部条目来自 round-1~8 实测（镜像内组件/工具清单/键名/错误形态/SSE 流形态均为实证），标注「实测」的字样均有对应验证记录。
 
 
+## 部署形态（compose 唯一；round-37）
+
+```
+make env      # mcp-gw.yaml 同源渲染 compose .env（0600 不入库；PUID/PGID=auto 自动解析宿主数值）
+make up       # render certs env → docker compose up -d（唯一部署形态）
+```
+- .env=生成物非维护文件（模板=mcp-gw.sample.yaml；.env 0600 不入库）。
+- 部署 uid=宿主 uid（PUID/PGID=auto 自动解析——容器内进程与宿主挂载权限一致）。
+
 ## 接入形态（round-19 拍板 A+B）
 
 | 形态 | URL | 配置文件 | 适用 |
