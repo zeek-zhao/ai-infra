@@ -185,10 +185,8 @@ jobs:
           stubs = glob.glob('docker/Dockerfile.mirror.*')
           chk(len(stubs) == 18, f'mirror stub 18（实际 {len(stubs)}）')
 
-          # ── gateway 部署声明模板 ──
-          g = open('solutions/gateway/deploy/declaration.tpl', encoding='utf-8').read()
-          chk('host_port_https' in g and 'host_port_vpn' in g, 'gateway 模板宿主映射可配')
-          chk('gateway_tailscale' in g, 'gateway 模板组网件渲染位（收敛 v2：服务类开关废止）')
+          # ── gateway 部署声明模板 ──（v4.3 compose 形态退役——declaration.tpl 已删）
+          # 断言同步：declaration.tpl 退役（PR #163 八命令流），compose 形态无声明渲染
 
           # ── prune-tags 单测（统一脚本；keep-3/锚点语义与原 prune-list 等价 + §8 扩展）──
           out = subprocess.run(['python3', 'scripts/prune-tags.py', '--tags',
