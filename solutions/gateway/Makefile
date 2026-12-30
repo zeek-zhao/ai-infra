@@ -12,7 +12,7 @@ COMPOSE       := docker compose -f $(SOL_DIR)/compose/docker-compose.yml
 CERTGEN       := $(SOL_DIR)/../../docker/gateway/certgen.sh
 VARS_SCRIPT   := $(SOL_DIR)/../../scripts/gw-yaml-to-vars.py
 
-.PHONY: config certs env up down logs check next help
+.PHONY: config certs env up reload down logs check next help
 
 config:
 	@if [ -f "$(CONFIG_YAML)" ]; then \
@@ -72,11 +72,10 @@ logs:
 	$(COMPOSE) logs -f --tail=100
 
 check:
-	@echo "[check] 双容器状态"; docker ps --format "{{.Names}} {{.Status}}" | grep gateway; \
-	echo "[check] 三门探针"; \
-	curl -sk -o /dev/null -w "  LAN 8000=%{http_code}\n" https://127.0.0.1:443/ || true; \
-	R=$$(curl -sk -o /dev/null -w "%{http_code}" https://10.126.126.10:443/ 2>/dev/null); \
-	echo "  ET 10.126.126.10=$$R"
+	@mkdir -p "$(RUNTIME_DIR)/logs"
+	@bash "$(SOL_DIR)/services/check.sh" "$(RUNTIME_DIR)" | tee "$(RUNTIME_DIR)/logs/check-report.txt"
+
+reload: up
 
 help:
 	@echo "make config     生成 gateway.yaml（sample 副本）"
@@ -85,4 +84,5 @@ help:
 	@echo "make up         一命令全自动（Stage1 网络→探针→Stage2 服务→终态清单）"
 	@echo "make down       双容器停止+状态清"
 	@echo "make logs       双容器日志"
-	@echo "make check      部署后自检（容器+三门探针）"
+	@echo "make check      部署后自检（容器/三门/证书/名录——报告落 runtime/logs）"
+	@echo "make reload     凭据/配置改后热生效（=重新 make up 全链重建）"

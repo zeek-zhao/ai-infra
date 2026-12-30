@@ -1,68 +1,64 @@
 # gateway
 
-> 这份文档管什么：gateway 方案的目录结构、一键启动、端口/访问入口与故障排查。
-> version: 1.0.0
+> 统一入口网关（TLS 反代+空 homepage+四门组网接入）——八命令流（compose 薄层形态）。
 
-## 1 目录结构（gateway 四件套）
+## 快速开始
 
-方案目录（v3 平铺+统一输出目录）：
+```
+make config  # 生成 gateway.yaml（sample 副本——按注释填写凭据/端口）
+make env     # 渲染 compose/.env（gateway.yaml → compose 变量，同源零漂移）
+make up      # 一命令全自动：Stage1 网络→探针→Stage2 服务→终态清单
+make check   # 部署后自检（容器/三门/证书/发现器名录——报告落 runtime/logs）
+```
+
+## 八命令流
+
+| 命令 | 做什么 | 预期输出 | 排障 |
+|---|---|---|---|
+| `make config` | 生成 gateway.yaml（sample 副本；已存在即不动） | 「已生成/已存在: gateway.yaml」 | 文件在别处=`CONFIG_YAML=路径` 显式传入 |
+| `make env` | gateway.yaml → compose/.env（同源渲染；凭据零入库） | 「compose/.env 渲染完成（9 键）」 | gateway.yaml 缺失=❌ 先 make config |
+| `make up` | 一命令全自动：Stage1 网络（四门 join/tun/tunnel+连通探针）→ Stage2 网关本体（caddy 三门+发现器）→ 终态清单 | 状态表逐项（✓成功/⏭跳过+原因）+汇总 N/4 | 某门 ⏭=原因+下一步指引在表内；补齐凭据重新 make up |
+| `make check` | 部署后自检：容器×2/三门 curl/证书有效期/发现器名录 | 自检报告（PASS/FAIL 计数）| 报告落 runtime/logs/check-report.txt |
+| `make reload` | 凭据/配置改后热生效（=重新 make up 全链重建） | 同 make up | — |
+| `make logs` | 双容器日志跟随 | compose logs | — |
+| `make down` | 双容器停止+stage1 状态清 | 「双容器与 stage1 状态已清」 | runtime/ 保留（数据不丢） |
+| `make help` | 命令清单 | — | — |
+
+## 目录结构
 
 ```
 solutions/gateway/
-├── cli.sh              ← 单一命令入口（cli.sh gateway <function> [args...]）
-├── gateway.sh          ← 功能层（gw_* 渲染/校验/组件管理）
-├── deploy.py           ← 部署编排（五步：定位/预检/渲染/拉起/自检+报告）
-├── Makefile            ← 一键启动七目标（make up/down/logs/certs/check/reload/config）
-├── gateway.sample.yaml ← 配置样例（v3 精简形态）
-├── gateway.yaml        ← 正式配置（gitignore；cp sample → 填写）
-├── deploy/             ← 部署声明模板
-├── tests/              ← gateway.bats 一键体验薄壳（九断言）
-└── output/             ← 统一输出目录（gitignore）
-    ├── certs/              ← certgen 产物（容器 ro 挂载）
-    ├── render/            ← Caddyfile + services/ 服务片段（静态轨）
-    ├── state/             ← 声明渲染/answers（0600）
-    └── reports/           ← deploy 三份报告 + selfcheck/ 周期质检 + preflight/
+├── Makefile            ← 八命令 compose 薄层
+├── compose/            ← docker-compose.yml（.env=make env 渲染产物 gitignore）
+├── services/           ← 运行态挂载群（entrypoint/四门 setup/net-discover/check 等）
+├── gateway.sample.yaml ← 配置唯一事实源（v4.2 直接值形态）
+├── runtime/            ← 全部挂载产物（gitignore：certs/certs-ts/state/shared-conf/homepage/logs）
+├── tests/gateway.bats  ← 断言
+└── README.md           ← 本文档
 ```
 
-## 2 快速开始
+## 凭据纪律
 
-```bash
-cd solutions/gateway
-cp gateway.sample.yaml gateway.yaml   # 若仓库无 gateway.yaml
-vim gateway.yaml                       # 填写（image/https_port/组网开关…）
-make up                                # 非交互部署（certs/config 就绪+拉起+VER）
-```
+- 凭据=直接值空串占位（sample）——**真实值仅落本地 gateway.yaml（gitignore 零入库）**
+- 编排直接经 env 传导容器（零文件间接层）
+- Tailscale authkey：login.tailscale.com→Settings→Keys（reusable 推荐）
+- Tailscale API key：api.tailscale.com→Settings→Keys
+- Cloudflare：dash.cloudflare.com→My Profile→API Tokens→**Global API Key**（37hex 双头认证）+ 登录邮箱
+- EasyTier：唯一文件引用例外（toml 含网络密钥——config_file 填实际路径）
 
-浏览器验收：`https://<宿主>:<https_port>/`（homepage 200；自检卡片点击出报告）。
+## 门地址（部署后）
 
-## 3 常用 make 目标表
-
-| 目标 | 作用 | 说明 |
+| 门 | 地址 | 证书 |
 |---|---|---|
-| make up | 非交互部署 | deploy_suite_run（读 config.yaml 唯一源；certs/config 就绪） |
-| make down | 停容器 | docker rm -f gateway（certs/render/config 保留） |
-| make logs | 容器日志 | docker logs -f gateway |
-| make certs | certgen/核验 | 自签 825 天（已在位跳过） |
-| make check | preflight 预检 | 端口占用/镜像在位 |
-| make reload | 重渲染+热加载 | route-sync 触发重渲染 + caddy reload |
-| make config | 生成 config.yaml | 缺省=探测+登记值（PUID=id -u） |
+| LAN | https://\<宿主IP\>:8000/ | 多 SAN 自签（首访手动信任） |
+| Tailscale | https://gateway-\<N\>.\<tailnet\>.ts.net/ | Let's Encrypt 官方（零警告） |
+| EasyTier | https://10.126.126.10/（固定） | 多 SAN 自签 |
+| cloudflared | https://vpn.\<zone\>/ | CF 边缘（隧道终止） |
 
-## 4 端口与访问入口表
+## Stage2 compose 双服务
 
-| 入口 | 地址 |
-|---|---|
-| homepage UI | https://<宿主>:8000/ |
-| 统一质检报告 | https://<宿主>:8000/selfcheck/ |
-| 服务路由 | /mcp/ /ttyd/ /files/（标签动态发现自动渲染） |
-| SSH（devbox-ssh） | ssh -p 8888 dev@<宿主> |
-| VPN 端口 | <宿主>:9999（组件启用时生效） |
+- **gateway-net**：TS tailscaled（host 栈 kernel tun）+ET easytier-core——网络状态保持常驻
+- **gateway-app**：net-discover（ai-infra-net 发现→caddy 热加载）+caddy 单进程（多 SAN+TS SNI 三门站点）
+- 安全收敛：NET_ADMIN（tun 必需）+/dev/net/tun+docker.sock 只读——无特权容器
 
-## 5 故障排查
-
-| 现象 | 排查 |
-|---|---|
-| make up 后 VER-001 回滚 | docker logs gateway；渲染产物缺失时先 make certs 再 make reload；配置错误核对 config.yaml |
-| /svc/ 路由未出现 | 服务容器需带 ai-infra.service.* 标签且与 gateway 同网（ai-infra-net）；route-sync 巡检 60s（ROUTE_SYNC_INTERVAL 可配） |
-| /selfcheck/ 报告空 | docker logs gateway 查 selfcheck；sock ro 挂载需在位 |
-| 证书告警 | certgen 自签预期（LAN 首访手动信任） |
-| 组件不生效 | config.yaml gateway_tailscale/easytier/cloudflared 需 true 且重部署 |
+version: 4.3.0

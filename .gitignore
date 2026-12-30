@@ -43,3 +43,4 @@ solutions/gateway/config.yaml
 # preflight 运行报告（不入库）
 solutions/preflight-reports/
 solutions/gateway/gateway/
+solutions/gateway/compose/.env
