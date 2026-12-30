@@ -92,18 +92,8 @@ up: env
 	if ! docker exec $(NAME) curl -sf http://127.0.0.1:3425/v1/models >/dev/null 2>&1; then \
 		echo "网关未就绪（容器内 3425）"; docker logs --tail 20 $(NAME); exit 1; \
 	fi
-	@if [ "$$($(BACKEND_GET) endpoint)" != "" ] && [ "$$($(BACKEND_GET) model)" != "" ]; then \
-		E=$$($(BACKEND_GET) endpoint); M=$$($(BACKEND_GET) model); K=$$($(BACKEND_GET) api_key); \
-		E=$${E%/chat/completions}; \
-		docker exec $(NAME) magpie provider rm $(PROVIDER_ID) >/dev/null 2>&1 || true; \
-		docker exec -i -e MG_URL="$$E" -e MG_MODEL="$$M" $(NAME) \
-			sh -c 'exec magpie provider add $(PROVIDER_ID) url="$$MG_URL" key=- models="$$MG_MODEL"' >/dev/null && \
-		printf '%s' "$$K" | docker exec -i $(NAME) magpie provider key $(PROVIDER_ID) - >/dev/null || { \
-			echo "provider 注册失败: 检查 backend_api endpoint/key"; exit 1; }; \
-		echo "provider 已注册: $(PROVIDER_ID) → backend（模型经网关 /v1 可用）"; \
-	else \
-		echo "backend_api 未配全——裸网关启动（/v1/models 为空目录；测试用例②自配临时 provider）"; \
-	fi
+	@python3 deploy/seed-provider.py $(CONFIG_YAML) --name $(NAME) --provider-id $(PROVIDER_ID)
+	@echo "provider 播种完成（操作→验证→重试；上游/凭据问题如实报红）"
 	@python3 $(SEED_KEYS) $(CONFIG_YAML) --name $(NAME)
 	@HOST_IP=$$(hostname -I 2>/dev/null | awk '{print $$1}'); \
 	API_HP=$$(grep -E '^MAGPIE_API_PORT=' $(ENV_FILE) | cut -d= -f2); \
@@ -165,15 +155,8 @@ check:
 reload:
 	@test -f "$(CONFIG_YAML)" || { echo "缺 $(CONFIG_YAML)"; exit 1; }
 	@docker ps --format '{{.Names}}' | grep -qx '$(NAME)' || { echo "容器未运行：先 make up"; exit 1; }
-	@docker exec $(NAME) magpie provider rm $(PROVIDER_ID) >/dev/null 2>&1 || true
 	@if [ "$$($(BACKEND_GET) endpoint)" != "" ] && [ "$$($(BACKEND_GET) model)" != "" ]; then \
-		E=$$($(BACKEND_GET) endpoint); M=$$($(BACKEND_GET) model); K=$$($(BACKEND_GET) api_key); \
-		E=$${E%/chat/completions}; \
-		docker exec -i -e MG_URL="$$E" -e MG_MODEL="$$M" $(NAME) \
-			sh -c 'exec magpie provider add $(PROVIDER_ID) url="$$MG_URL" key=- models="$$MG_MODEL"' >/dev/null && \
-		printf '%s' "$$K" | docker exec -i $(NAME) magpie provider key $(PROVIDER_ID) - >/dev/null && \
-		docker exec $(NAME) magpie provider refresh $(PROVIDER_ID) >/dev/null 2>&1 || { \
-			echo "provider 注册失败: 检查 backend_api endpoint/key"; exit 1; }; \
+		python3 deploy/seed-provider.py $(CONFIG_YAML) --name $(NAME) --provider-id $(PROVIDER_ID) && \
 		echo "reload 完成: provider $(PROVIDER_ID) 已重注册（端口/镜像变更须 make up 重建）"; \
 	else \
 		echo "backend_api 未配全——reload 仅清除既有 provider（配置后重跑生效）"; \
