@@ -7,6 +7,7 @@ docker events（只读 socket）监听容器启停 → name↔IP 名录（shared
 """
 import json
 import os
+import socket as _s
 import re
 import subprocess
 import sys
@@ -27,7 +28,6 @@ SOCKET = os.environ.get("DOCKER_SOCKET", "/var/run/docker.sock")
 
 def _api(method, path, timeout=15):
     """docker socket HTTP API（只读形态——events/inspect/ps 全走 API 零 CLI 依赖）。"""
-    import socket as _s
     sck = _s.socket(_s.AF_UNIX, _s.SOCK_STREAM)
     sck.settimeout(timeout)
     sck.connect(SOCKET)
@@ -65,7 +65,62 @@ def build_registry():
     return rows
 
 
+def chown_sweep():
+    """root 服务产物权限 sweep：runtime 挂载点文件/目录 → HOST_UID:HOST_GID（普通用户一致）。"""
+    uid = os.environ.get("HOST_UID", "")
+    gid = os.environ.get("HOST_GID", "")
+    if not uid or not gid:
+        return
+    targets = [SHARED_DIR, "/var/log/gw", "/etc/caddy"]
+    for t in targets:
+        if not os.path.isdir(t):
+            continue
+        r = subprocess.run(["chown", "-R", f"{uid}:{gid}", t], capture_output=True)
+        if r.returncode != 0:
+            log(f"chown sweep 失败 {t}: {(r.stderr or b'')[-60:]}")
+
+
 def render():
+    # Caddyfile 种子（gateway-app 挂载 shared-conf 整目录=caddy 配置源——单点生成零时序竞争）
+    try:
+        caddy_dir = os.path.join(SHARED_DIR, "caddy")
+        os.makedirs(caddy_dir, exist_ok=True)
+        if not os.path.isfile(os.path.join(caddy_dir, "Caddyfile")):
+            with open(os.path.join(caddy_dir, "Caddyfile"), "w", encoding="utf-8") as fh:
+                fh.write("""{
+\tadmin localhost:2019
+}
+https://:443 {
+\ttls /certs/gateway.crt /certs/gateway.key
+\troot * /srv/homepage
+\tfile_server
+\timport /etc/caddy/discover.caddy
+}
+http://:8000 {
+\troot * /srv/homepage
+\tfile_server
+}
+""")
+        if not os.path.isfile(os.path.join(caddy_dir, "discover.caddy")):
+            with open(os.path.join(caddy_dir, "discover.caddy"), "w", encoding="utf-8") as fh:
+                fh.write("# BEGIN ai-infra-discover（发现器渲染——勿手改）\n# END ai-infra-discover\n")
+    except Exception as exc:
+        log(f"Caddyfile 种子失败: {str(exc)[:80]}")
+    # ET toml 中转（gateway.yaml config_file → shared-conf/easytier/config.toml——
+    # compose 目录挂载形态下 mountpoint 不可预建——目录挂载+启动前 cp 的单点实现）
+    try:
+        cfg_path = os.environ.get("CONFIG_YAML", "")
+        if cfg_path and os.path.isfile(cfg_path):
+            import yaml as _yaml
+            et_src = ((_yaml.safe_load(open(cfg_path, encoding="utf-8")).get("components") or {})
+                      .get("easytier") or {}).get("config_file") or ""
+            if et_src and os.path.isfile(et_src):
+                import shutil
+                os.makedirs(os.path.join(SHARED_DIR, "easytier"), exist_ok=True)
+                shutil.copy(et_src, os.path.join(SHARED_DIR, "easytier", "config.toml"))
+                log(f"ET toml 中转: {et_src} → shared-conf/easytier/config.toml")
+    except Exception as exc:
+        log(f"ET toml 中转失败: {str(exc)[:80]}")
     rows = build_registry()
     os.makedirs(SHARED_DIR, exist_ok=True)
     with open(os.path.join(SHARED_DIR, "registry.json"), "w", encoding="utf-8") as fh:
@@ -88,7 +143,7 @@ def reload_caddy():
     """caddy admin API 热加载（localhost:2019——host 栈零 exec）。"""
     try:
         import urllib.request
-        with open(os.path.join(SHARED_DIR, "..", "caddy", "Caddyfile"), "rb") as fh:
+        with open(os.path.join(SHARED_DIR, "caddy", "Caddyfile"), "rb") as fh:
             cfg = fh.read()
         req = urllib.request.Request(f"http://{CADDY_ADMIN}/load", data=cfg, method="POST")
         req.add_header("Content-Type", "text/caddyfile")
@@ -102,23 +157,40 @@ def main():
     render()  # 起始全量
     if "--once" in sys.argv:
         return
-    # docker events 事件触发（容器启停——network 过滤）
-    body = _api("GET", f"/events?filters={{\"network\": [\"{NETWORK}\"]}}&filters={{\"event\": [\"start\", \"stop\", \"die\"]}}", timeout=None)
-    log("docker events 监听中（ai-infra-net 启停——事件触发渲染+热加载）")
-    for raw in body.splitlines():
-        if not raw.strip():
-            continue
-        try:
-            ev = json.loads(raw)
-        except Exception:
-            continue
-        name = ((ev.get("Actor") or {}).get("Attributes") or {}).get("name", "")
-        action = ev.get("Action", "")
-        if name:
-            log(f"事件: {name} {action}")
-        time.sleep(2)  # 事件抖动收敛
-        render()
-
+    # supervisor 常驻语义（exit 0 快退=supervisord FATAL 实测修复——events 流阻塞驻留）
+    import urllib.parse as _up
+    _filters = _up.quote('{"network": ["ai-infra-net"]}')
+    try:
+        _sck = _s.socket(_s.AF_UNIX, _s.SOCK_STREAM)
+        _sck.settimeout(None)
+        _sck.connect(SOCKET)
+        _sck.sendall(f"GET /events?filters={_filters} HTTP/1.1\r\nHost: docker\r\n\r\n".encode())
+        log("docker events 监听中（socket 流式——事件触发渲染+热加载）")
+        _buf = b""
+        while True:
+            chunk = _sck.recv(65536)
+            if not chunk:
+                break
+            _buf += chunk
+            while b"\r\n" in _buf:
+                line, _buf = _buf.split(b"\r\n", 1)
+                text = line.decode(errors="replace")
+                if not text.startswith("{"):
+                    continue
+                try:
+                    ev = json.loads(text)
+                except Exception:
+                    continue
+                name = ((ev.get("Actor") or {}).get("Attributes") or {}).get("name", "")
+                action = ev.get("Action", "")
+                if name:
+                    log(f"事件: {name} {action}")
+                    time.sleep(2)
+                    render()
+    except Exception as exc:
+        log(f"events 流异常（30s 后重连）: {str(exc)[:80]}")
+        time.sleep(30)
+        main()
 
 if __name__ == "__main__":
     main()

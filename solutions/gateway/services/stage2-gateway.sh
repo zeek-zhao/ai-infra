@@ -59,7 +59,7 @@ PYEOF
 
 # 1.5) 发现器起始全量（discover.caddy 生成——Caddyfile import 前置产物）
 mkdir -p "$ROOT"
-docker run --rm --network host -v /home/jenkins/.zeek/infra/work-gateway/solutions/gateway/services:/opt/ai-infra/scripts:ro -v "$ROOT:/opt/ai-infra/shared-conf"   -v /var/run/docker.sock:/var/run/docker.sock:ro   --entrypoint python3 ghcr.io/zeek-zhao/ai-infra/gateway:stable   /opt/ai-infra/scripts/net-discover.py --once > /dev/null 2>&1 ||   echo "stage2: 发现器起始渲染失败（继续——caddy import 缺省空）"
+docker run --rm --network host -v /home/jenkins/.zeek/infra/work-gateway/solutions/gateway/services:/opt/ai-infra/scripts:ro -v /home/jenkins/.zeek/infra/work-gateway/solutions/gateway/services:/opt/ai-infra/scripts:ro -v "$ROOT:/opt/ai-infra/shared-conf"   -v /var/run/docker.sock:/var/run/docker.sock:ro   --entrypoint python3 ghcr.io/zeek-zhao/ai-infra/gateway:stable   /opt/ai-infra/scripts/net-discover.py --once > /dev/null 2>&1 ||   echo "stage2: 发现器起始渲染失败（继续——caddy import 缺省空）"
 
 # 2) 最小 Caddyfile（三门站点：多 SAN catch-all + TS 官方证书 SNI）
 mkdir -p "$ROOT/caddy"
@@ -80,8 +80,8 @@ suffix = (d.get('CurrentTailnet') or {}).get('MagicDNSSuffix') or ''
 print((s.get('dnsName') or '').rstrip('.') or ((s.get('HostName') or '') + '.' + suffix if suffix else ''))
 " 2>/dev/null || true)
 fi
-if [ -n "$TS_DNS" ] && [ ! -f "$TS_CRT" ]; then
-  # cert 缺失=拉取兜底（net 容器 tailscale cert 一次——ACME 慢/失败=回退多 SAN+make next 补）
+# cert 缺失=拉取兜底（net 容器 tailscale cert 一次——ACME 慢/失败=回退多 SAN+make next 补）
+if [ -n "$TS_DNS" ] && [ ! -f "/home/jenkins/.zeek/infra/work-gateway/solutions/gateway/runtime/certs-ts/ts.crt" ]; then
   log "TS 证书缺失——net 容器 tailscale cert 拉取（300s）: $TS_DNS"
   docker exec "$Net" tailscale --socket=/var/run/tailscale/tailscaled.sock \
     cert --cert-file /etc/caddy/certs-ts/ts.crt --key-file /etc/caddy/certs-ts/ts.key \
@@ -111,14 +111,16 @@ fi
   echo "	root * /srv/homepage"
   echo "	file_server"
   echo "}"
-  echo "https://$TS_DNS {"
-  echo "	tls /certs-ts/ts.crt /certs-ts/ts.key"
-  echo "	root * /srv/homepage"
-  echo "	file_server"
-  echo "}"
-} > "$ROOT/caddy/Caddyfile"
+  if [ -f "/home/jenkins/.zeek/infra/work-gateway/solutions/gateway/runtime/certs-ts/ts.crt" ]; then
+    echo "https://$TS_DNS {"
+    echo "	tls /certs-ts/ts.crt /certs-ts/ts.key"
+    echo "	root * /srv/homepage"
+    echo "	file_server"
+    echo "}"
+  fi
+} > "$ROOT/shared-conf/caddy/Caddyfile"
 # 发现器反代段拷入 caddy 配置目录（caddyfile import 路径=同目录）
-cp "$ROOT/discover.caddy" "$ROOT/caddy/discover.caddy" 2>/dev/null || true
+cp "$ROOT/discover.caddy" "$ROOT/shared-conf/caddy/discover.caddy" 2>/dev/null || true
 log "Caddyfile 渲染完成（TS 站点: ${TS_DNS:-无——官方证书未就绪，回退多 SAN}）"
 
 # 3) 本体容器（v4.3 host 栈形态）：caddy 单进程+发现器（docker events 只读）
@@ -127,7 +129,7 @@ log "Caddyfile 渲染完成（TS 站点: ${TS_DNS:-无——官方证书未就�
 docker rm -f gateway-app 2>/dev/null || true
 docker run -d --name gateway-app \
   --network host \
-  -v "$ROOT/caddy:/etc/caddy" \
+  -v "$ROOT/shared-conf/caddy:/etc/caddy" \
   -v "$ROOT/homepage:/srv/homepage:ro" \
   -v "$CERT_DIR:/certs:ro" \
   -v "$ROOT/certs-ts:/certs-ts:ro" \

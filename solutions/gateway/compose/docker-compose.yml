@@ -34,11 +34,11 @@ services:
       - ../runtime/certs-ts:/etc/caddy/certs-ts
       - ../runtime/reports/vpn:/opt/ai-infra/reports/vpn
       - ../runtime/shared-conf:/opt/ai-infra/shared-conf
+      - ../runtime/logs/gw:/var/log/gw
       - /var/run/docker.sock:/var/run/docker.sock:ro
-      - /etc/easytier:/etc/easytier:ro
       - ../runtime/shared-conf/easytier:/etc/easytier:ro
     entrypoint: ["sh", "-c"]
-    command: ["mkdir -p /etc/easytier && exec python3 /opt/ai-infra/scripts/stage1-network.py"]
+    command: ["mkdir -p /etc/easytier /var/log/gw && supervisord -n -c /opt/ai-infra/scripts/supervisord-net.conf"]
 
   gateway-app:
     image: ${IMAGE:-ghcr.io/ORG/ai-infra/gateway:stable}
@@ -49,11 +49,11 @@ services:
       - gateway-net
     volumes:
       - ../services:/opt/ai-infra/scripts:ro
-      - ../runtime/caddy:/etc/caddy
+      - ../runtime/shared-conf/caddy:/etc/caddy
       - ../runtime/homepage:/srv/homepage:ro
       - ../runtime/certs:/certs:ro
       - ../runtime/certs-ts:/certs-ts:ro
       - ../runtime/shared-conf:/opt/ai-infra/shared-conf:ro
       - /var/run/docker.sock:/var/run/docker.sock:ro
     entrypoint: ["sh", "-c"]
-    command: ["python3 /opt/ai-infra/scripts/net-discover.py >> /var/log/net-discover.log 2>&1 & caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
+    command: ["mkdir -p /var/log/gw && supervisord -n -c /opt/ai-infra/scripts/supervisord-app.conf"]

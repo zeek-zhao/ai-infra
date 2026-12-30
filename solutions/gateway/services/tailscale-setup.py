@@ -92,6 +92,25 @@ def main():
     state_dir = os.environ.get("TS_STATE_DIR", "/var/lib/tailscale")
     if os.path.isfile(os.path.join(state_dir, "tailscaled.state")):
         log(f"tailscaled state 在位——同节点身份复用，跳过按名删建（IP 稳定）")
+        # 非本身份同名残留节点清理（双机制共存——复用+清残留；rc 判断既有）
+        import json as _json
+        try:
+            sj = sh(["tailscale", "--socket=/var/run/tailscale/tailscaled.sock", "status", "--json"])
+            self_id = str((_json.loads(sj.stdout or "{}").get("Self") or {}).get("ID", ""))
+        except Exception:
+            self_id = ""
+        st, d = api("GET", "/tailnet/-/devices")
+        devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
+        for x in devs:
+            hn = (x.get("hostname") or x.get("name", "")).split(".")[0]
+            if hn.startswith("gateway") and str(x.get("id")) != self_id:
+                log(f"残留清理: id={x.get('id')} name={hn}")
+                rc1, _ = api("POST", f"/device/{x.get('id')}/expire")
+                if rc1 != 200:
+                    log(f"残留 expire 失败 rc={rc1}（继续）")
+                rc2, _ = api("DELETE", f"/device/{x.get('id')}")
+                log(f"残留 delete rc={rc2}（{'成功' if rc2 == 200 else '失败——需求方侧核对'}）")
+                time.sleep(2)
     else:
         hits = find_named()
         for d in hits:
