@@ -18,7 +18,7 @@ make check                                 # 4. 预检（只读：配置结构/�
 - **凭据红线**：backend_api.api_key 只落本地 magpie-gw.yaml（gitignore），零入库零硬编码。
 - **gateway_keys（声明式，网页与 API 共用）**：列表 `[{name, key}]`；key 填值→幂等注册为该值（同名值同=跳过，值异=换值保名）；key 留空→启动自动生成并打印一次。网页（3430）登录与 API（3425）`Authorization: Bearer <key>` 用同一把 key（值须 16+ 位，仅字母数字与 `- . _ ~`）。缺 key 经宿主端口访问=401。
 - **端口**：默认零暴露 `ports: {}`（D29，出口统一走 gateway 反代）；1:1 映射预设已注释预写——取消 `# ports: {"3425": 3425, "3430": 3430}` 注释即生效。3425=gateway API（常驻）；3430=web 面板（需 `web_enable: true`）。
-- **网页访问三步**：`web_enable: true` → ports 取消 1:1 预设注释（含 3430）→ 浏览器 `http://<宿主IP>:3430/?k=<key>`（key=gateway_keys 首条声明值）。
+- **网页访问四步**：`web_enable: true` → ports 取消 1:1 预设注释（含 3430）→ `make up` → `make check` 确认端口发布实态 → 浏览器 `http://<宿主IP>:3430/?k=<key>`（key=gateway_keys 首条声明值）。
 - **数据**：/config 命名卷（providers/keys/usage），换镜像不换卷。
 
 ## 测试覆盖（bats 六用例）
