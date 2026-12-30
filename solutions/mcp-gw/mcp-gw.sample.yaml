@@ -20,9 +20,9 @@
 # ── 基础 ──
 # mcp-gw 镜像引用（升级换版本改此 tag；digest 锁定形态亦可）
 image: ghcr.io/zeek-zhao/ai-infra/mcp-gw:stable
-# 宿主入口端口映射（1:1 规则特例：宿主 8889 → 容器 80 HTTP——单端口 HTTP 入口）
-# 默认注释态=零暴露（验收手动打开：取消注释 → make up → http://<宿主IP>:8889/...）
-# ports: ["8889": 80]
+# 宿主入口端口映射（1:1 规则特例：宿主 8888 → 容器 80 HTTP——单端口 HTTP 入口）
+# 默认注释态=零暴露（验收手动打开：取消注释 → make up → http://<宿主IP>:8888/...）
+# ports: ["8888": 80]
 # 容器内进程运行身份（entrypoint 继承式归一——与宿主挂载权限一致）
 # 默认：auto（=宿主 id -u/id -g）；可取值：auto | 数值
 puid: auto

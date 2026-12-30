@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # solutions/mcp-gw/deploy/render-stack.sh —— mcp-gw.yaml（services 矩阵）→ 部署栈渲染
-# 需求方 2026-12-28 拍板 v3：单端口 HTTPS（caddy :80 HTTP+路径路由+SSE 透传）+
+# round-22 拍板：单端口 HTTP（caddy :80+路径路由+Streamable HTTP 透传）+
 # supergateway 实例×N（内网端口自动分配）+ supervisor conf 由 services 矩阵渲染生成
 # （配置驱动——静态 conf 缺失根除）。
 #
@@ -12,8 +12,8 @@
 #   <out>/gerrit/<user>.json        gerrit 官方配置文件（0600）
 # 依赖: python3 + PyYAML（宿主侧工具）
 #
-# URL 形态: http://<宿主>:<ports 映射口>/<station>/<user>/sse（caddy :80 HTTP +
-# handle_path 剥前缀 → supergateway 实例 /sse）；/message 同路由透传。
+# URL 形态: http://<宿主>:<ports 映射口>/<station>/<user>/mcp（caddy :80 HTTP；
+# handle_path 剥前缀 → supergateway streamable 端点 /mcp）。
 import json
 import os
 import re
@@ -210,7 +210,7 @@ for station, user, _, env in instances:
 
 print("render ok: instances=%d" % len(instances))
 for station, user, iport, _ in instances:
-    print("  /%s/%s/sse -> 127.0.0.1:%d" % (station, user, iport))
+    print("  /%s/%s/mcp -> 127.0.0.1:%d" % (station, user, iport))
 
 # ── 宿主端口映射（ports 键三形态归一；round-41 需求方实测 8888 裸数字形态）──
 # 形态：缺省/注释态=零暴露 | 裸数字 8888（=HTTP 口 host:80 映射）| 列表 ["8888": 80,...] | 字符串
@@ -259,7 +259,7 @@ for pair in hp:
             break
     except ValueError:
         continue
-entry_port = entry_port or "8889"
+entry_port = entry_port or "8888"
 mcp_servers = {}
 rows = []
 for station, user, _, _ in instances:
@@ -278,7 +278,7 @@ page = """<!DOCTYPE html>
 code{background:#f4f4f4;padding:.1rem .3rem}table{border-collapse:collapse}td,th{border:1px solid #ccc;padding:.3rem .6rem}
 .note{background:#fff8e1;padding:.6rem 1rem;border-left:4px solid #f0ad4e}</style></head><body>
 <h1>mcp-gw MCP 聚合网关</h1>
-<p>本服务将 github / jenkins / gerrit / atlassian 四站 MCP server 聚合为统一 SSE 接入点（单端口 HTTP，round-22 拍板 HTTPS 移除）。</p>
+<p>本服务将 github / jenkins / gerrit / atlassian 四站 MCP server 聚合为统一 MCP 接入点（单端口 HTTP；round-22 拍板 HTTPS 移除；传输=Streamable HTTP 官方新标准）。</p>
 <h2>接入 URL（逐站清单——复制即用）</h2>
 <table><tr><th>站</th><th>用户</th><th>SSE URL</th></tr>
 __ROWS__
@@ -286,9 +286,9 @@ __ROWS__
 <h2>一键导入配置</h2>
 <p><a href="/mcp-config.json"><b>下载 mcp-config.json（HTTP 导入即连形态）</b></a>——全部站+用户条目一次打包。
 <h2>HTTP 导入即连形态启用步骤</h2>
-<p>部署配置 ports 取消注释并含 <code>["8889": 80]</code> → <code>make reload</code> → 客户端导入 <a href="/mcp-config.json">mcp-config.json</a> 即连（零登录零 TLS）。口占用由 make check/up 预检拦截（撞车即报错引导改口）。</p>
+<p>部署配置 ports 取消注释并含 <code>["8888": 80]</code> → <code>make reload</code> → 客户端导入 <a href="/mcp-config.json">mcp-config.json</a> 即连（零登录零 TLS）。口占用由 make check/up 预检拦截（撞车即报错引导改口）。</p>
 <h2>接入方式</h2>
-<p>通用 MCP 客户端（mcpServers JSON 形态）——将下载的 JSON 合并进客户端配置即可（传输=Streamable HTTP，MCP 官方新标准；旧 SSE 形态客户端请用各条目 URL 去 /mcp 改 /sse——supergateway 兼容双形态）；DSH/Magpie 在 MCP 配置落点粘贴同形条目。</p>
+<p>通用 MCP 客户端（mcpServers JSON 形态）——将下载的 JSON 合并进客户端配置即可（传输=Streamable HTTP（MCP 官方新标准——round-37 拍板全面 streamable））；DSH/Magpie 在 MCP 配置落点粘贴同形条目。</p>
 <h2>注意事项</h2>
 <ul>
 <li>凭证轮换：修改部署配置后 <code>make reload</code> 即热生效。</li>
