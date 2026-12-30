@@ -89,16 +89,19 @@ def main() -> None:
 
     lines = [f"{k}={v}" for k, v in vars_.items()]
     if to_file:
+        # .env（compose --env-file）：值原样不引号（compose 原生解析）
         env_path = os.path.join(os.path.dirname(os.path.abspath(cfg_path)), ".env")
         with open(env_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
         os.chmod(env_path, 0o600)
         print(env_path)
     else:
+        # shell eval 形态：含空格/单引号的值才加引号（其余裸值——避免 sed/cut 提取带引号壳）
         for ln in lines:
-            # shell eval 安全：值内单引号转义为 '\''（eval "…'…'…" 形态由调用方包引号）
-            v = ln.split("=", 1)[1].replace("'", "'\\''")
-            print(f"{ln.split('=', 1)[0]}='{v}'")
+            k, v = ln.split("=", 1)
+            if "'" in v or " " in v:
+                v = "'" + v.replace("'", "'\\''") + "'"
+            print(f"{k}={v}")
 
 
 if __name__ == "__main__":
