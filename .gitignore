@@ -44,3 +44,4 @@ solutions/gateway/config.yaml
 solutions/preflight-reports/
 solutions/gateway/gateway/
 solutions/gateway/compose/.env
+/Makefile
