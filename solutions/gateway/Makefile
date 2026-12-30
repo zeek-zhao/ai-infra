@@ -93,7 +93,7 @@ next: $(DEPLOY_CFG)
 # 全链形态（Stage1 网络+网关本体+探针——bats ①~⑫ 断言对象；字面量零变量依赖）
 .PHONY: full
 full: certs $(DEPLOY_CFG)
-	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/output/state
+	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/runtime/state
 	@/bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
@@ -185,7 +185,7 @@ up: certs perm-check $(DEPLOY_CFG)
 	@if [ ! -f "$(CONFIG_YAML)" ]; then \
 		echo "❌ 未找到 gateway.yaml——请 make config 生成副本并填写，或显式指定 CONFIG_YAML=/path/to/gateway.yaml"; \
 		exit 1; fi
-	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/output/state
+	@mkdir -p $(SOL_DIR)/logs $(SOL_DIR)/runtime/state
 	@GATEWAY_STAGE=$(STAGE) /bin/sh $(DEPLOY_CLI) gateway deploy_suite_run \
 		--deploy-root $(DEPLOY_ROOT) \
 		--solution $(SOLUTION) \
@@ -198,7 +198,7 @@ up: certs perm-check $(DEPLOY_CFG)
 
 down:
 	docker rm -f gateway gateway-net 2>/dev/null || true
-	@rm -f $(SOL_DIR)/state/stage1.done $(SOL_DIR)/output/state/stage1.done 2>/dev/null || true
+	@rm -f $(SOL_DIR)/state/stage1.done $(SOL_DIR)/runtime/state/stage1.done 2>/dev/null || true
 	@echo "gateway/gateway-net 容器与 stage1 状态已清（output/ 保留）"
 
 logs:
