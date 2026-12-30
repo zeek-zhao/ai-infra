@@ -7,6 +7,7 @@
 #             已注册但值不同→rotate --key -（stdin，换值保名/保限流）
 #   key 留空：未注册→add（magpie 自动生成，凭据在 make 输出打印一次）；已注册→skip（沿用既有值）
 # 凭据红线：key 值全程 stdin→容器进程，零 argv 零日志入库；stdout 只出状态行与自动生成凭据（一次性）。
+import os
 import subprocess
 import sys
 import time
@@ -47,6 +48,21 @@ def find(rows, name):
 
 def main() -> None:
     argv = sys.argv[1:]
+    if "--ensure-key0" in argv:
+        # gateway_keys[0].key 留空 → 自动生成（32 位 hex，网页/API 兼容）并写回本地 yaml（0600）
+        # （原 deploy-args --ensure-key0 职责迁移于此——R1 退役）
+        if not argv or argv[0].startswith("--"):
+            fail("缺配置文件参数")
+        cfg = yaml.safe_load(open(argv[0], encoding="utf-8")) or {}
+        ks = cfg.get("gateway_keys") or []
+        if ks and isinstance(ks[0], dict) and not (ks[0].get("key") or "").strip():
+            import secrets
+            gen = secrets.token_hex(16)
+            ks[0]["key"] = gen
+            yaml.safe_dump(cfg, open(argv[0], "w", encoding="utf-8"), allow_unicode=True, sort_keys=False)
+            os.chmod(argv[0], 0o600)
+            print(f"GENERATED {gen}")
+        return
     container = ""
     if "--name" in argv:
         i = argv.index("--name")
