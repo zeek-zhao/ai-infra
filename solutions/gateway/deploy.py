@@ -449,7 +449,7 @@ def deploy_suite_run(argv):
     argv = argv2
     if stage == "stage2":
         done_mark = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                 "output", "state", "stage1.done")
+                                 "runtime", "state", "stage1.done")
         if os.path.isfile(done_mark):
             emit("INFO", "Stage2 前置 ✓ stage1.done 在位（" + open(done_mark, encoding="utf-8").read().strip()[:80] + "）")
         else:

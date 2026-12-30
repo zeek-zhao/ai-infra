@@ -1,0 +1,57 @@
+# docker-compose.yml —— gateway 双服务 host 形态（v4.3 网络架构优化）
+# 全参数 env 化（零硬编码）；配置唯一源=.env（gitignore；模板=compose/.env.example）
+# .env 由 `make env` 从 gateway.yaml 经 yaml-vars 渲染生成（同源渲染零漂移）
+# 网络形态：双服务 --network host（TS kernel tun/ET tun0/caddy 绑宿主 443+8000——无端口映射）
+# 安全收敛：NET_ADMIN（tun 必需）+ /dev/net/tun + docker.sock **只读**挂载——无特权容器
+
+services:
+  gateway-net:
+    image: ${IMAGE:-ghcr.io/ORG/ai-infra/gateway:stable}
+    container_name: gateway-net
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_API_KEY: ${TS_API_KEY}
+      TS_HOSTNAME: ${TS_HOSTNAME:-gateway}
+      EASYTIER_CONFIG_FILE: ${EASYTIER_CONFIG_FILE}
+      CF_EMAIL: ${CF_EMAIL}
+      CF_API_KEY: ${CF_API_KEY}
+      CF_HOSTNAME: ${CF_HOSTNAME}
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_CERT_DIR: /etc/caddy/certs-ts
+      VPN_REPORT_DIR: /opt/ai-infra/reports/vpn
+      SHARED_CONF_DIR: /opt/ai-infra/shared-conf
+      DOCKER_SOCKET: /var/run/docker.sock
+      LAN_PORT: ${LAN_PORT:-8000}
+    volumes:
+      - ../services:/opt/ai-infra/scripts:ro
+      - ../runtime/state/tailscale:/var/lib/tailscale
+      - ../runtime/certs-ts:/etc/caddy/certs-ts
+      - ../runtime/reports/vpn:/opt/ai-infra/reports/vpn
+      - ../runtime/shared-conf:/opt/ai-infra/shared-conf
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - /etc/easytier:/etc/easytier:ro
+    command: ["python3", "/opt/ai-infra/scripts/stage1-network.py"]
+
+  gateway-app:
+    image: ${IMAGE:-ghcr.io/ORG/ai-infra/gateway:stable}
+    container_name: gateway-app
+    restart: unless-stopped
+    network_mode: host
+    depends_on:
+      - gateway-net
+    volumes:
+      - ../services:/opt/ai-infra/scripts:ro
+      - ../runtime/caddy:/etc/caddy
+      - ../runtime/homepage:/srv/homepage:ro
+      - ../runtime/certs:/certs:ro
+      - ../runtime/certs-ts:/certs-ts:ro
+      - ../runtime/shared-conf:/opt/ai-infra/shared-conf:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    command: ["sh", "-c",
+      "python3 /opt/ai-infra/scripts/net-discover.py >> /var/log/net-discover.log 2>&1 & caddy run --config /etc/caddy/Caddyfile --adapter caddyfile"]
