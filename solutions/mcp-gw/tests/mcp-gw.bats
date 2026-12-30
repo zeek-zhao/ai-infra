@@ -254,3 +254,10 @@ print(n)" 2>/dev/null || echo 0)
   [ "$S" = "$E" ] || fail "实例($S)≠env 文件($E)"
   echo "渲染完整性: 配置 $CNT = 路由 $R = 实例 $S = env $E ✓"
 }
+
+@test "㉓渲染 user 校验：掩码/占位符字符拒绝+修正引导（round-50 需求方实测形态）" {
+  printf 'ports: 8888\nservices:\n  github:\n    - user: "{{SECRET_TEST}}"\n      GITHUB_PERSONAL_ACCESS_TOKEN: "x"\n' > /tmp/guard-bats.yaml
+  R=$(python3 deploy/render-stack.sh /tmp/guard-bats.yaml /tmp/guard-bats-out 2>&1 | head -1)
+  echo "$R" | grep -q '非法字符' || fail "掩码 user 未被拒绝: $R"
+  rm -rf /tmp/guard-bats.yaml /tmp/guard-bats-out
+}
