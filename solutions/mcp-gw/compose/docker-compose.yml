@@ -3,7 +3,7 @@
 # 单容器：supervisord 内编排 supergateway×N+caddy——实例由 deploy/render-stack.sh
 # 渲染生成（非 compose 服务级）；渲染/证书链/entrypoint=宿主 bind 挂载（运行态）。
 # 用法：make env（yaml-vars 同源渲染 .env 0600）→ make render certs → make up（compose up -d）
-# 端口：${HTTP_HOST_PORT:-8889}:80（缺省注释态=零暴露；HTTP-only 唯一形态——round-22）
+# 端口：${HTTP_HOST_PORT:-8888}:80（缺省注释态=零暴露；HTTP-only 唯一形态——round-22）
 name: mcp-gw
 
 services:
@@ -13,7 +13,7 @@ services:
     restart: unless-stopped
     networks: [ai-infra-net]
     ports:
-      - "${HTTP_HOST_PORT:-8889}:80"
+      - "${HTTP_HOST_PORT:-8888}:80"
     volumes:
       - ../output/render:/etc/mcp-gw/render:ro
       - ../output/render/supervisord.conf:/etc/supervisor/conf.d-mcp/supervisord.conf:ro

@@ -65,7 +65,7 @@ up: render certs env
 	docker compose -f $(COMPOSE_DIR)/docker-compose.yml --env-file $(COMPOSE_DIR)/.env up -d; \
 	sleep 5; \
 	docker exec mcp-gw curl -s -o /dev/null --max-time 3 http://127.0.0.1:80/ 2>/dev/null && echo "[up] mcp-gw 就绪（caddy :80 HTTP+supergateway 实例×N）" || echo "[up] 启动中（curl http://127.0.0.1:80 稍后复测）"; \
-	echo "[up] 接入 URL: http://<LAN-IP>:8889/<station>/<user>/mcp（mcp-config.json 已渲染）"
+	echo "[up] 接入 URL: http://<LAN-IP>:8888/<station>/<user>/mcp（mcp-config.json 已渲染）"
 
 check:
 	@set -eu; \
