@@ -1,13 +1,13 @@
 # =====================================================================
 # mcp-gw.sample.yaml —— mcp-gw 单端口 HTTPS v3 配置样例（需求方 2026-12-28 确认）
 # =====================================================================
-# 架构：caddy :80 HTTP + services 矩阵路径路由（/<station>/<user>/sse）+
+# 架构：caddy :80 HTTP + services 矩阵路径路由（/<station>/<user>/mcp）+
 #       supergateway 实例×N（内网端口自动分配，supervisord 编排自动重启）
 # 用法：
 #   1) make config（= cp mcp-gw.sample.yaml mcp-gw.yaml）
 #   2) 填写 services 矩阵（每站多用户多凭证——列表形态，每条=一个独立实例+接入 URL）
 #   3) make up（渲染 supervisord+Caddyfile → 直连部署 caddy :80 HTTP）
-# 接入：http://<宿主IP>:<宿主口>/<station>/<user>/sse（HTTP 导入即连；详见 USAGE §②）
+# 接入：http://<宿主IP>:<宿主口>/<station>/<user>/mcp（Streamable HTTP=MCP 官方新标准；mcp-config.json 已含形态）
 # =====================================================================
 # 说明：
 #   a) 值行禁加行内注释——注释一律写在键的上一行。
@@ -32,7 +32,7 @@ pgid: auto
 network: ai-infra-net
 
 # ── services 矩阵（每站列表形态：每条=一个用户实例+独立 sse 端点）──
-# 接入 URL：http://<宿主IP>:<宿主口>/<station>/<user>/sse
+# 接入 URL：http://<宿主IP>:<宿主口>/<station>/<user>/mcp
 # 键名=各站官方 env 键名（直读零翻译注入实例）；逐项注释：语义/来源站/必填性
 
 # github 站（单实例聚合；token 可选——空=公共只读子集，真实检索数据需有效 token）

@@ -10,7 +10,7 @@
 
 | 形态 | URL | 配置文件 | 适用 |
 |---|---|---|---|
-| HTTP 导入即连（唯一形态） | `http://<LAN-IP>:8889/<station>/<user>/sse` | `/mcp-config.json` | 全客户端导入即连（LAN 明文=可信环境假设；启用=ports 含 `"8889": 80` → make reload；口撞车由 check/up 预检拦截） |
+| Streamable HTTP（唯一形态——MCP 官方新标准） | `http://<LAN-IP>:8889/<station>/<user>/mcp` | `/mcp-config.json` | 全客户端导入即连（LAN 明文=可信环境假设；启用=ports 含 `"8889": 80` → make reload；口撞车由 check/up 预检拦截） |
 
 
 ## 目录
@@ -41,17 +41,17 @@ mcp-gw = MCP 聚合网关：一个容器聚合四站 MCP server，对客户端�
 > 实名口径：gerrit 无 list_projects（用 get_most_recent_cl）；jenkins 工具为 camelCase
 > （getJobs 非 get_jobs）；atlassian 0.25.x 为 confluence_* 前缀体系（无 get_confluence_spaces）。
 
-### 访问形态（两种+单端口 HTTP 路径路由）
+### 访问形态（两种+单端口 HTTP 路径路由（Streamable HTTP 传输））
 
 | 形态 | 路径 | 状态 |
 |---|---|---|
-| ① gateway 反代（默认） | gateway 按 label 动态发现本容器，反代 `/mcp/*` → 容器 443 TLS（同网容器名解析） | 部署即生效（label 已内置） |
+| ① gateway 反代（默认） | gateway 按 label 动态发现本容器，反代 `/mcp/*` → 容器 80 HTTP（同网容器名解析） | 部署即生效（label 已内置） |
 | ② ports 直连（可选） | sample 取消注释 `ports: ["8889": 80]` → 宿主 8889 → 容器 80 HTTP 入口（1:1 规则特例：宿主 8889=容器 80） | **直连编排已支持**——取消注释 + make up 即生效（实测 http://127.0.0.1:8889/... 全链可达）；默认注释态=零暴露 |
 
 ### URL 形态（v3 单端口 HTTP——每用户实例一个接入路径，需求方 2026-12-28 确认）
 
 ```
-http://<宿主IP>:<宿主口>/<station>/<user>/sse
+http://<宿主IP>:<宿主口>/<station>/<user>/mcp
 ```
 
 | <station>/<user> 路径段 | 站 | tools/list 实测（render-stack 渲染实例） |
@@ -73,16 +73,16 @@ sh tests/mcp-test.sh http://<宿主IP>:8889/<station>/<user>
 分层输出（每层 PASS/FAIL+耗时+错误原文）：L1 SSE endpoint 捕获 → L2 initialize 握手（协议版本/能力）→ L3 tools/list 全量（工具数）→ L4 代表性工具真实调用（github=search_repositories/jenkins=getJobs/gerrit=get_most_recent_cl/atlassian=confluence_search——按 URL 站段自动分发）+ FUNCTIONAL-OK/FAIL 总结论。
 超时调优：`MCP_WAIT=120 sh tests/mcp-test.sh ...`（atlassian 冷启动形态）。
 
-## ② URL 接入（任意 MCP 客户端通用形态——单端口 HTTP 路径路由）
+## ② URL 接入（任意 MCP 客户端通用形态——单端口 HTTP 路径路由（Streamable HTTP 传输））
 
 ### 2.1 接入 URL 两分支
 
 | 分支 | URL | 适用场景 | 实测状态 |
 |---|---|---|---|
-| a) ports 映射直连 | `http://<宿主IP>:8889/<station>/<user>/sse` | 局域网直接接入（1:1 规则特例：宿主 8889=容器 443 TLS） | **直连编排已支持**——sample 取消注释 ports 行 → make up → 宿主 8889 即 TLS 入口（实测全链） |
-| b) gateway 反代 | `https://<gateway>:<口>/<station>/<user>/sse`（路径以 gateway 渲染为准） | 零暴露统一入口形态 | gateway route-sync 就绪后形态即此（当前渲染未含 mcp 路由段——如实标注） |
+| a) ports 映射直连 | `http://<宿主IP>:8889/<station>/<user>/mcp` | 局域网直接接入（1:1 规则特例：宿主 8889=容器 80 HTTP） | **直连编排已支持**——sample 取消注释 ports 行 → make up → 宿主 8889 即 HTTP 入口（实测全链） |
+| b) gateway 反代 | `http://<gateway>:<口>/<station>/<user>/mcp`（路径以 gateway 渲染为准） | 零暴露统一入口形态 | gateway route-sync 就绪后形态即此（当前渲染未含 mcp 路由段——如实标注） |
 
-> 当前立即可用替代：同网客户端 `http://mcp-gw:80/<station>/<user>/sse`（容器名直连）；
+> 当前立即可用替代：同网客户端 `http://mcp-gw:80/<station>/<user>/mcp`（容器名直连）；
 > 宿主上经 docker exec 包裹形态见 2.3。
 
 ### 2.2 通用接入配置（可直接复制——每用户一条 sse 条目）
@@ -101,7 +101,7 @@ mcpServers 条目，凭证零出容器**（部署侧已按用户注入实例）�
 }
 ```
 
-- 同网容器名形态：`http://mcp-gw:80/<station>/<user>/sse`；
+- 同网容器名形态：`http://mcp-gw:80/<station>/<user>/mcp`；
 - DSH 配置落点见 [§③](#③-接入-dsh-步骤stdio-形态)；Magpie 见 [§④](#④-接入-magpie-等-agent-步骤stdio-形态)；
 - stdio 形态（docker exec 逐站条目）保留 §③④——两种形态互补。
 
@@ -110,7 +110,7 @@ mcpServers 条目，凭证零出容器**（部署侧已按用户注入实例）�
 **a) curl SSE 端点连通（起始事件实测形态）**
 
 ```bash
-curl -sN --max-time 8 http://127.0.0.1:8889/github/default/sse
+curl -sN --max-time 8 http://127.0.0.1:8889/github/default/mcp
 ```
 
 预期输出（实测原文）：
@@ -283,7 +283,7 @@ stdio 形态见 §③/§④；URL（sse）形态见 §②。
 | 维度 | gateway 反代（默认） | ports 直连（可选） |
 |---|---|---|
 | 宿主端口 | 8000（HTTPS，gateway 终止 TLS） | 8889（1:1） |
-| 客户端可达 | 集群内经 gateway 统一入口（`https://<宿主>:8000/mcp/sse`） | 局域网直接 `http://<宿主>:8889/sse` |
+| 客户端可达 | 集群内经 gateway 统一入口（`http://<宿主>:8000/mcp/mcp`） | 局域网直接 `http://<宿主>:8889/mcp` |
 | 前置 | gateway 部署同网 + route-sync 渲染 mcp 路由段（label 已内置；渲染就绪状态实测见 §②） | 取消注释生效——**直连编排已支持（make up 按 ports 注入 -p 1:1）** |
 | 适用 | 统一入口/审计/凭证不出容器 | 局域网内临时直连调试 |
 

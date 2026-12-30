@@ -62,7 +62,7 @@ cd solutions/mcp-gw && bats tests/mcp-gw.bats
 ```
 
 **逐站可复制冒烟命令**（sse-call.sh 两阶段调用器——v3 单端口 HTTP 路径路由，
-每用户一个接入 URL；HTTP 导入即连形态）：
+每用户一个接入 URL；Streamable HTTP 形态——MCP 官方新标准；mcp-test 双传输自动识别）：
 
 ```bash
 cd solutions/mcp-gw/tests
