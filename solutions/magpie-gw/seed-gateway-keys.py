@@ -51,9 +51,9 @@ def main() -> None:
     if "--ensure-key0" in argv:
         # gateway_keys[0].key 留空 → 自动生成（32 位 hex，网页/API 兼容）并写回本地 yaml（0600）
         # （原 deploy-args --ensure-key0 职责迁移于此——R1 退役）
-        if not argv or argv[0].startswith("--"):
+        if len(argv) < 2 or not argv[1] or argv[1].startswith("--"):
             fail("缺配置文件参数")
-        cfg = yaml.safe_load(open(argv[0], encoding="utf-8")) or {}
+        cfg = yaml.safe_load(open(argv[1], encoding="utf-8")) or {}
         ks = cfg.get("gateway_keys") or []
         if ks and isinstance(ks[0], dict) and not (ks[0].get("key") or "").strip():
             import secrets
