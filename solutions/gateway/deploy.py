@@ -614,8 +614,11 @@ def deploy_suite_run(argv):
         if decl_network:
             _sh(["/bin/sh", DOCKER_CLI, "dk_cli", "network", "create", decl_network],
                 capture=True)
+        # 宿主 LAN 映射挂 net 容器（Stage2 本体=network_mode 共享栈——三门流量直达 caddy）
+        lan_port = answers.get("HTTPS_HOST_PORT") or "8000"
         run_net = ["run", "-d", "--name", net_name,
                    "--network", (declkv.get("network") or "bridge"),
+                   "-p", f"{lan_port}:443",
                    "--cap-add", "NET_ADMIN", "--device", "/dev/net/tun",
                    "-v", os.path.join(sol_dir, "reports", "vpn") + ":/opt/ai-infra/reports/vpn",
                    "-v", os.path.join(sol_dir, "certs-ts") + ":/etc/caddy/certs-ts",

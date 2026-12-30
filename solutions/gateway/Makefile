@@ -101,6 +101,11 @@ full: certs $(DEPLOY_CFG)
 		--config $(DEPLOY_CFG) > $(SOL_DIR)/logs/deploy-full.log 2>&1 \
 		|| { tail -12 $(SOL_DIR)/logs/deploy-full.log; exit 1; }
 	@echo "gateway 全链部署完成（verdict 见 output/reports/report.yaml）"
+
+# Stage2 最小实现：空 homepage 三门可访问（net 容器常驻持有网络状态；本体=caddy 单进程共享栈）
+.PHONY: stage2
+stage2:
+	@bash $(SOL_DIR)/../services/stage2-gateway.sh $(OUTPUT_DIR) $(CONFIG_YAML)
 .DELETE_ON_ERROR:
 
 .PHONY: up down logs certs check reload config perm-check help

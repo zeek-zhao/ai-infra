@@ -81,20 +81,23 @@ def gate_tailscale():
     dns_name = ""
     try:
         d = json.loads(run(["tailscale"] + sock + ["status", "--json"], timeout=20).stdout or "{}")
-        dns_name = ((d.get("Self") or {}).get("dnsName") or "").rstrip(".")
+        self_node = d.get("Self") or {}
+        ip4 = (self_node.get("TailscaleIPs") or [""])[0]
+        dns_name = (self_node.get("dnsName") or "").rstrip(".")
+        if not dns_name:
+            # 构造回退：HostName + MagicDNSSuffix（Self.dnsName 未同步时——精确等价）
+            suffix = (d.get("CurrentTailnet") or {}).get("MagicDNSSuffix") or ""
+            hn = self_node.get("HostName") or TS_HOSTNAME
+            if suffix and hn:
+                dns_name = f"{hn}.{suffix}"
     except Exception:
         pass
-    cert_note = "官方证书未拉取"
-    if dns_name:
-        try:
-            rc = run(["tailscale"] + sock + ["cert", "--cert-file", os.path.join(CERT_DIR, "ts.crt"),
-                                             "--key-file", os.path.join(CERT_DIR, "ts.key"), dns_name],
-                     timeout=300)
-            cert_note = "官方证书已拉取（浏览器零警告）" if rc.returncode == 0 else "官方证书拉取超时/失败（可 make next 补）"
-        except Exception as exc:
-            cert_note = f"官方证书拉取异常: {str(exc)[:60]}"
+    # cert 单路径：cert_gate（在位复用核验/300s 拉取——join-only/全链共用）
+    tls = cert_gate(dns_name) if dns_name else False
+    cert_note = "官方证书已拉取（浏览器零警告）" if tls else "官方证书未就绪（回退多 SAN 自签）"
     url = f"https://{dns_name}/" if dns_name else (f"http://{ip4}:443/" if ip4 else "")
     return {"gate": "Tailscale 门", "url": url, "artifact": f"域名={dns_name or '—'} IP={ip4 or '—'}",
+            "dns_name": dns_name, "tls": tls,
             "status": "成功" if url else "⏭ 跳过", "reason": "" if url else "join 成功但 IP/域名均未取得",
             "hint": "" if url else "重新 make up 重试"}
 
@@ -274,6 +277,11 @@ def main():
             entry = {"gate": name, "url": "", "artifact": "", "status": "⏭ 跳过",
                      "reason": f"{type(exc).__name__}: {str(exc)[:80]}（已记录，继续）", "hint": ""}
         table.append(entry)
+        # 各门 json 落盘（宿主挂载可见——stage2 TS 站点渲染/既有脚本消费）
+        gate_file = {"tailscale": "tailscale.json", "easytier": "easytier.json",
+                     "cloudflared": "cloudflared.json"}.get(name)
+        if gate_file:
+            write_gate(gate_file, entry)
         ok = entry.get("status") == "成功"
         mark = "✓" if ok else "⏭"
         print(f"  {mark} {entry.get('gate')}: {entry.get('url') or '—'}  [{entry.get('status')}]"
