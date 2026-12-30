@@ -75,6 +75,17 @@ up: env
 	@set -eu; \
 	eval "$$(python3 $(YAML_VARS) $(CONFIG_YAML))"; \
 	export COMPOSE_PROJECT_NAME CONTAINER IMAGE RESTART_POLICY NETWORK MAGPIE_ADDR MAGPIE_DATA_VOLUME MAGPIE_WEB_ENABLE MAGPIE_PANEL_ADDR PORTS MAGPIE_WEB_KEY; \
+	if ! docker manifest inspect "$$IMAGE" >/dev/null 2>&1; then \
+		if [ -n "$${GH_TOKEN:-}" ]; then \
+			echo "ghcr 登录尝试（GH_TOKEN）…"; \
+			echo "$$GH_TOKEN" | docker login ghcr.io -u "$${GH_USER:-$$(id -un)}" --password-stdin >/dev/null 2>&1 || true; \
+		fi; \
+		if docker manifest inspect "$$IMAGE" >/dev/null 2>&1; then \
+			echo "ghcr 登录完成——镜像已可拉取"; \
+		else \
+			echo "提示: 镜像需 ghcr 登录——docker login ghcr.io -u <用户> --password-stdin（read:packages token；或 export GH_TOKEN 后重试 make up）"; \
+		fi; \
+	fi; \
 	docker network inspect "$$NETWORK" >/dev/null 2>&1 || docker network create "$$NETWORK" >/dev/null; \
 	OVR="$(COMPOSE_DIR)/docker-compose.ports.yml"; \
 	rm -f "$$OVR"; \
@@ -125,7 +136,14 @@ up: env
 	else \
 		echo "── API ── backend_api 未配全，路由暂不可用（填写后 make reload）──"; \
 	fi
-	@echo "magpie-gw 已部署（容器 $(NAME)；宿主映射见 docker port $(NAME)，默认零暴露经 gateway 反代）"
+	@echo "── 发布实态 ──"; \
+	PUB=$$(docker port $(NAME) 2>/dev/null | tr '\n' ' '); \
+	if [ -n "$$PUB" ]; then \
+		echo "  已发布: $$PUB"; \
+	else \
+		echo "  零暴露（3425 API/3430 面板经 gateway 反代；对外启用=magpie-gw.yaml ports 取消注释后 make up）"; \
+	fi; \
+	echo "magpie-gw 已部署（容器 $(NAME)；宿主映射见 docker port $(NAME)，默认零暴露经 gateway 反代）"
 
 reload: env
 	@$(MAKE) --no-print-directory up FORCE_RECREATE=--force-recreate
@@ -133,15 +151,17 @@ reload: env
 down:
 	@VOL=$$(python3 $(YAML_VARS) $(CONFIG_YAML) | sed -n 's/^MAGPIE_DATA_VOLUME=//p'); \
 	[ -n "$$VOL" ] || VOL=magpie-gw-config; \
-	docker compose -f $(COMPOSE_DIR)/docker-compose.yml down 2>/dev/null || true; \
+	docker compose -f $(COMPOSE_DIR)/docker-compose.yml down; \
 	echo "── ⚠ 销毁警示：删除数据卷 $$VOL（providers/keys/插件/usage 数据不可恢复；重建=make up 声明式全量重播种）──"; \
-	docker compose -f $(COMPOSE_DIR)/docker-compose.yml down >/dev/null 2>&1 || true; \
 	docker volume rm "$$VOL" >/dev/null 2>&1 \
 		|| { sleep 2; docker volume rm "$$VOL" >/dev/null 2>&1; } \
-		&& echo "已删除数据卷 $$VOL（重播种=make up）" \
-		|| { docker volume inspect "$$VOL" >/dev/null 2>&1 \
-			&& echo "⚠ 卷 $$VOL 删除失败（容器占用——按名过滤保留现场）" \
-			|| echo "卷 $$VOL 不存在（已清）"; }
+		|| true; \
+	if docker volume inspect "$$VOL" >/dev/null 2>&1; then \
+		echo "⚠ 卷 $$VOL 删除失败（容器占用或权限——按名过滤保留现场）"; \
+	else \
+		echo "卷 $$VOL 已清 ✓"; \
+	fi; \
+	echo "── 当前处于 down 态：网页/API 停服——恢复=make up（声明式全量重播种）──"
 
 logs:
 	@docker compose -f $(COMPOSE_DIR)/docker-compose.yml logs -f $(NAME)
@@ -152,6 +172,7 @@ check:
 		$(COMPOSE) config -q && echo "compose config ✓"
 	@docker manifest inspect $$(grep -E '^IMAGE=' $(ENV_FILE) | cut -d= -f2-) >/dev/null 2>&1 && echo "镜像可达: $$(grep -E '^IMAGE=' $(ENV_FILE) | cut -d= -f2-)" || \
 		docker manifest inspect ghcr.io/yetone/magpie:latest >/dev/null && echo "镜像可达: ghcr.io/yetone/magpie:latest（回退口径）"
+	@python3 $(YAML_VARS) $(CONFIG_YAML) --check-ports --name $(NAME)
 	@if docker ps --format '{{.Names}}' | grep -qx '$(NAME)'; then \
 		docker exec $(NAME) curl -sf http://127.0.0.1:3425/v1/models >/dev/null && \
 		echo "网关就绪: 容器内 3425（/v1/models 应答）"; \

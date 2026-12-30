@@ -1,22 +1,27 @@
 #!/usr/bin/env python3
-# deploy/yaml-vars —— magpie-gw.yaml（配置唯一源）→ shell eval 片段/.env 渲染
+# deploy/yaml-vars —— magpie-gw.yaml（配置唯一源）→ shell eval 片段/.env 渲染 + 端口一致性断言
 # （magpie 自包含渲染器：零共享依赖；devbox-dsh deploy/yaml-vars.sh 同职责同构）
 #
 # 用法：
-#   yaml-vars <config.yaml>            # stdout 输出 KEY=value 行（shell 可 eval/.env 可直接消费）
-#   yaml-vars <config.yaml> --env-file # 写 .env（0600，gitignore）而非 stdout；输出路径
+#   yaml-vars <config.yaml>                 # stdout 输出 KEY=value 行（shell 可 eval/.env 可直接消费）
+#   yaml-vars <config.yaml> --env-file      # 写 .env（0600，gitignore）而非 stdout；输出路径
+#   yaml-vars <config.yaml> --check-ports --name <容器名>
+#                                           # 端口发布一致性断言（F2）：声明 vs docker port 逐条比对
 #
 # 纪律：凭据值原样透传（调用方落 0600 .env / stdin，零日志零 argv）；compose 不消费的
 #       键（backend_api 三项亦供播种钩子）一并渲染——单源全量。
 # 端口解析：ports 声明 → 容器端口对应宿主端口（未映射=容器端口自身；形态兼容
 #   int/数字串/ip:宿主端口/宿主:容器/完整右值/列表）。
 import os
+import re
+import subprocess
 import sys
 
 import yaml
 
 
 def host_port(ports, cp: str) -> str:
+    """ports 声明 → 容器端口 cp 对应的宿主端口（未映射=容器端口自身）"""
     v = None
     if isinstance(ports, dict):
         v = ports.get(cp, ports.get(int(cp)) if cp.isdigit() else None)
@@ -39,34 +44,43 @@ def host_port(ports, cp: str) -> str:
     return cp
 
 
-def main() -> None:
-    argv = sys.argv[1:]
-    to_file = "--env-file" in argv
-    if to_file:
-        argv.remove("--env-file")
-    if not argv:
-        print("缺配置文件参数", file=sys.stderr)
-        sys.exit(1)
-    cfg_path = argv[0]
+def ports_tokens(d) -> list:
+    """声明端口 token 列表（dict=宿主绑定值 / list=右值字符串）"""
+    ports = d.get("ports") or {}
+    if isinstance(ports, dict):
+        return [str(v) for v in ports.values()]
+    if isinstance(ports, list):
+        return [str(v) for v in ports]
+    return []
 
+
+def fail(msg: str) -> None:
+    print(f"yaml-vars: {msg}", file=sys.stderr)
+    sys.exit(1)
+
+
+def load(path: str) -> dict:
+    if not os.path.isfile(path):
+        fail(f"配置不存在: {path}（先 make config）")
     try:
-        d = yaml.safe_load(open(cfg_path, encoding="utf-8")) or {}
+        with open(path, encoding="utf-8") as f:
+            return yaml.safe_load(f) or {}
     except yaml.YAMLError as e:
-        print(f"YAML 语法错误: {e}", file=sys.stderr)
-        sys.exit(1)
+        fail(f"YAML 语法错误: {e}")
 
+
+def render_vars(d: dict) -> dict:
     ports = d.get("ports") or {}
     gk = (d.get("gateway_keys") or [{}])[0] if isinstance(d.get("gateway_keys"), list) and d.get("gateway_keys") else {}
+    if not isinstance(gk, dict):
+        gk = {}
     backend = d.get("backend_api") or {}
-
     ports_raw = ""
     if isinstance(ports, dict):
         ports_raw = " ".join(str(v) for v in ports.values())
     elif isinstance(ports, list):
         ports_raw = " ".join(str(v) for v in ports)
-
-    web_key = gk.get("key", "") if isinstance(gk, dict) else ""
-    vars_ = {
+    return {
         "COMPOSE_PROJECT_NAME": str(d.get("name") or "magpie-gw"),
         "CONTAINER": str(d.get("name") or "magpie-gw"),
         "IMAGE": str(d.get("image") or "ghcr.io/ORG/ai-infra/magpie-gw:stable"),
@@ -78,18 +92,62 @@ def main() -> None:
         "MAGPIE_DATA_VOLUME": str(d.get("volume") or "magpie-gw-config"),
         "MAGPIE_WEB_ENABLE": "true" if d.get("web_enable") else "false",
         "MAGPIE_PANEL_ADDR": str(d.get("panel_addr") or "0.0.0.0:3430"),
-        "MAGPIE_WEB_KEY": web_key,
+        "MAGPIE_WEB_KEY": str(gk.get("key") or ""),
         "PORTS": ports_raw,
         "BACKEND_API_ENDPOINT": str((backend.get("endpoint") or "").strip()).removesuffix("/chat/completions"),
         "BACKEND_API_MODEL": str(backend.get("model") or ""),
         "BACKEND_API_KEY": str(backend.get("api_key") or ""),
-        "GATEWAY_KEY_NAME": str(gk.get("name") or "dev-key") if isinstance(gk, dict) else "dev-key",
-        "GATEWAY_KEY_VALUE": str(gk.get("key") or "") if isinstance(gk, dict) else "",
+        "GATEWAY_KEY_NAME": str(gk.get("name") or "dev-key"),
+        "GATEWAY_KEY_VALUE": str(gk.get("key") or ""),
     }
 
+
+def check_ports(d: dict, container: str) -> None:
+    """F2 端口发布一致性断言：声明 vs docker port 逐条比对"""
+    declared_tokens = ports_tokens(d)
+    pub = subprocess.run(["docker", "port", container], capture_output=True, text=True).stdout
+    if not declared_tokens:
+        if pub.strip():
+            print("端口发布实态: PORTS 未声明但存在映射 ✗\n" + pub, file=sys.stderr)
+            sys.exit(1)
+        print("端口发布实态: 零暴露 ✓（PORTS 未声明）")
+        return
+    for tok in declared_tokens:
+        cp = str(tok).split(":")[-1]
+        if not re.search(rf"^{cp}/tcp\s*->", pub, re.M):
+            print(f"端口发布实态: 缺失映射 ✗ 声明 [{tok}] 容器端口 {cp} 未发布\n{pub}", file=sys.stderr)
+            sys.exit(1)
+    print(f"端口发布实态: 声明映射全部在位 ✓（{len(declared_tokens)} 条）")
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    check_mode = "--check-ports" in argv
+    if check_mode:
+        argv.remove("--check-ports")
+    to_file = "--env-file" in argv
+    if to_file:
+        argv.remove("--env-file")
+    if not argv:
+        fail("缺配置文件参数")
+    cfg_path = argv[0]
+    d = load(cfg_path)
+
+    if check_mode:
+        # 参数解析（F2 加固：--name 旗标显式解析，防旗标误当容器名/路径——同 ensure-key0 家族）
+        container = "magpie-gw"
+        if "--name" in argv:
+            i = argv.index("--name")
+            if i + 1 >= len(argv):
+                fail("--name 缺值")
+            container = argv[i + 1]
+            del argv[i:i + 2]
+        check_ports(d, container)
+        return
+
+    vars_ = render_vars(d)
     lines = [f"{k}={v}" for k, v in vars_.items()]
     if to_file:
-        # .env（compose --env-file）：值原样不引号（compose 原生解析）
         env_path = os.path.join(os.path.dirname(os.path.abspath(cfg_path)), ".env")
         with open(env_path, "w", encoding="utf-8") as f:
             f.write("\n".join(lines) + "\n")
