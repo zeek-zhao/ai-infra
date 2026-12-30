@@ -65,6 +65,14 @@ http://<宿主IP>:<宿主口>/<station>/<user>/sse
 > 实例失败自动重启）+ caddy :80 HTTP（无 TLS 终止）+ 路径路由 + SSE 透传
 > （flush_interval -1）。多用户=多实例并存（每实例注入该用户凭证——凭证零出容器）。
 
+## 功能级测试（一条命令全测——round-32）
+
+```
+sh tests/mcp-test.sh http://<宿主IP>:8889/<station>/<user>
+```
+分层输出（每层 PASS/FAIL+耗时+错误原文）：L1 SSE endpoint 捕获 → L2 initialize 握手（协议版本/能力）→ L3 tools/list 全量（工具数）→ L4 代表性工具真实调用（github=search_repositories/jenkins=getJobs/gerrit=get_most_recent_cl/atlassian=confluence_search——按 URL 站段自动分发）+ FUNCTIONAL-OK/FAIL 总结论。
+超时调优：`MCP_WAIT=120 sh tests/mcp-test.sh ...`（atlassian 冷启动形态）。
+
 ## ② URL 接入（任意 MCP 客户端通用形态——单端口 HTTP 路径路由）
 
 ### 2.1 接入 URL 两分支
