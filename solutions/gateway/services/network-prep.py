@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""stage1-network.py —— 第一阶段纯网络准备（最小网络容器执行体；无网关服务）。
+"""network-prep.py —— 第一阶段纯网络准备（最小网络容器执行体；无网关服务）。
 
 四门顺序 try/except 全包裹：任意门异常=跳过+原因入状态表，继续其余门；
 恒 exit 0。输出=逐项「成功=IP/域名 | 跳过=原因」四行+汇总行（N/4）+
-状态表 JSON（/opt/ai-infra/reports/vpn/stage1-status.json——宿主挂载可见）。
+状态表 JSON（/opt/ai-infra/reports/vpn/network-status.json——宿主挂载可见）。
 容器执行完本脚本即退出（无长驻进程）——Stage2（待需求方定义）再拉起网关本体。
 """
 import json
@@ -21,7 +21,7 @@ ET_CONFIG = os.environ.get("EASYTIER_CONFIG_FILE", "")
 CF_EMAIL = os.environ.get("CF_EMAIL", "")
 CF_API_KEY = os.environ.get("CF_API_KEY", "")
 CF_HOSTNAME = os.environ.get("CF_HOSTNAME", "")
-TABLE_PATH = os.path.join(REPORT_DIR, "stage1-status.json")
+TABLE_PATH = os.path.join(REPORT_DIR, "network-status.json")
 
 
 def run(args, timeout=240):
@@ -29,7 +29,7 @@ def run(args, timeout=240):
 
 
 def log(msg):
-    print("stage1-network:", msg, flush=True)
+    print("network-prep:", msg, flush=True)
 
 
 def write_gate(name, entry):
@@ -323,7 +323,7 @@ def main():
     with open(TABLE_PATH, "w", encoding="utf-8") as fh:
         json.dump(table, fh, ensure_ascii=False, indent=2)
     # 网络容器常驻维持（ET tun/TS join 状态保持——Stage2 网关本体容器替换时移交）
-    print("stage1-network: 状态表已落盘——网络容器保持常驻（网络状态维持；Stage2 部署时替换）", flush=True)
+    print("network-prep: 状态表已落盘——网络容器保持常驻（网络状态维持；Stage2 部署时替换）", flush=True)
     while True:
         time.sleep(3600)
     return 0

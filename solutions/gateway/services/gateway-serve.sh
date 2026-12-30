@@ -1,13 +1,13 @@
 #!/bin/bash
-# stage2-gateway.sh —— 第二阶段最小实现：空 homepage 三门可访问（网关本体=caddy 单进程）
+# gateway-serve.sh —— 第二阶段最小实现：空 homepage 三门可访问（网关本体=caddy 单进程）
 # 形态选型（需求方拍板容器载体）：
 #   net 容器（gateway-net，Stage1 常驻）持有 TS/ET 网络状态；
 #   本体容器 --network container:gateway-net **共享网络栈**——TS tun/ET tun/端口
 #   全在共享栈，caddy 443 三门流量直达（零状态文件接力）；state/certs 挂载同宿主目录。
 # 三门：LAN=宿主 8000→443 多 SAN 自签；TS=MagicDNS 域名官方证书 SNI；ET=固定 IP 多 SAN。
-# 用法: stage2-gateway.sh <部署根> <CONFIG_YAML>
+# 用法: gateway-serve.sh <部署根> <CONFIG_YAML>
 set -u
-ROOT="${1:?用法: stage2-gateway.sh <部署根> <CONFIG_YAML>}"
+ROOT="${1:?用法: gateway-serve.sh <部署根> <CONFIG_YAML>}"
 CFG="${2:?缺 CONFIG_YAML}"
 Vpn="$ROOT/reports/vpn"
 Net="gateway-net"
@@ -27,7 +27,7 @@ docker inspect "$Net" > /dev/null 2>&1 || { echo "❌ gateway-net 不在位—�
 log "前置 ✓ $Net 常驻（Stage1 网络状态保持）"
 
 # 1) 状态表 → 空 homepage index.html 渲染
-python3 - "$Vpn/stage1-status.json" "$ROOT/homepage" << 'PYEOF'
+python3 - "$Vpn/network-status.json" "$ROOT/homepage" << 'PYEOF'
 import json, sys, os, time
 status_path, out_dir = sys.argv[1], sys.argv[2]
 os.makedirs(out_dir, exist_ok=True)
@@ -112,11 +112,13 @@ fi
   echo "	file_server"
   echo "}"
   if [ -f "/home/jenkins/.zeek/infra/work-gateway/solutions/gateway/runtime/certs-ts/ts.crt" ]; then
-    echo "https://$TS_DNS {"
-    echo "	tls /certs-ts/ts.crt /certs-ts/ts.key"
-    echo "	root * /srv/homepage"
-    echo "	file_server"
-    echo "}"
+    if [ -f "$ROOT/certs-ts/ts.crt" ]; then
+      echo "https://$TS_DNS {"
+      echo "	tls /certs-ts/ts.crt /certs-ts/ts.key"
+      echo "	root * /srv/homepage"
+      echo "	file_server"
+      echo "}"
+    fi
   fi
 } > "$ROOT/shared-conf/caddy/Caddyfile"
 # 发现器反代段拷入 caddy 配置目录（caddyfile import 路径=同目录）
