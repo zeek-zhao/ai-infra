@@ -33,3 +33,12 @@
 
 - UID/GID auto+dev_user 参数化归一；Makefile 七目标；端口默认零暴露；bats 功能实证
 - ttyd --writable 根因修复；密码登录；FB 挂载根配置化；组网件开关移除
+
+## 2026-12-30 端口互斥裁决落位（本轮）
+
+- 默认=内部端口零暴露（sample/.env.example/README 三处口径统一：映射示例改自选空闲
+  宿主端口；2222/7681/8081 与 devbox-dsh 在跑部署互斥注记落 sample/.env.example/README）
+- README 访问节重写：默认零暴露（容器名直连/gateway 反代）+调试暴露=用户手动开映射
+  三步指南（自选端口→make up→make check 冲突自查）
+- 验证：默认 docker port 零发布断言+容器名直连三服务实测（SSH/ttyd/FB）；手动开映射
+  形态宿主访问实测（ssh -p 12222/curl 17681/18081）+bats 回归
