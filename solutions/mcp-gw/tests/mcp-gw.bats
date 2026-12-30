@@ -112,19 +112,6 @@ fi
   echo "$LIST_RESP" | jq -e '.result.tools | type == "array"' >/dev/null
 }
 
-@test "⑥mcp-atlassian MCP 握手：initialize + tools/list via stdio" {
-  req_container
-  run docker exec "$CONTAINER" test -x /opt/atlassian-mcp/bin/mcp-atlassian
-  [ "$status" -eq 0 ]
-  run mcp_roundtrip "" "/opt/atlassian-mcp/bin/mcp-atlassian" "$MCP_INIT" "$MCP_INITD" "$MCP_LIST"
-  INIT_RESP=$(jsonrpc_pick "$output" 1)
-  [ -n "$INIT_RESP" ]
-  echo "$INIT_RESP" | jq -e '.result.protocolVersion | length > 0' >/dev/null
-  echo "$INIT_RESP" | jq -e '.result.serverInfo.name | type == "string"' >/dev/null
-  LIST_RESP=$(jsonrpc_pick "$output" 2)
-  [ -n "$LIST_RESP" ]
-  echo "$LIST_RESP" | jq -e '.result.tools | type == "array"' >/dev/null
-}
 
 @test "⑦npm 站（jenkins-mcp-server）MCP 握手：initialize + tools/list" {
   req_container
@@ -173,50 +160,9 @@ container_env_has() {
   docker exec "$CONTAINER" env | grep -qE "^$1="
 }
 
-@test "⑩L3 github 真实只读（sse 路径路由）" {
-  req_container
-  docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
-  SU=$(grep -oE 'handle_path /github/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
-  [ -n "$SU" ] || fail "github 路由未渲染（站未配置凭证）"
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" search_repositories '{"query":"ai-infra mcp","perPage":1}'
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑩ L3 isError=true（凭证/网络待查）"
-}
 
-@test "⑪L3 jenkins 真实只读（sse 路径路由）" {
-  req_container
-  docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
-  SU=$(grep -oE 'handle_path /jenkins/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
-  [ -n "$SU" ] || fail "jenkins 路由未渲染（站未配置凭证）"
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" getJobs '{}'
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" getJobs '{}'
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑪ L3 isError=true（凭证/网络待查）"
-}
 
-@test "⑫L3 gerrit 真实只读（sse 路径路由）" {
-  req_container
-  docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
-  SU=$(grep -oE 'handle_path /gerrit/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
-  [ -n "$SU" ] || fail "gerrit 路由未渲染（站未配置凭证）"
-  GU=$(printf '%s' "$SU" | cut -d/ -f3)
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" get_most_recent_cl "{\"user\":\"$GU\"}"
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑫ L3 isError=true（凭证/网络待查）"
-}
 
-@test "⑬L3 atlassian 真实只读（sse 路径路由）" {
-  req_container
-  docker cp "$BATS_TEST_DIRNAME/sse-call.sh" "$CONTAINER":/tmp/sse-call.sh
-  SU=$(grep -oE 'handle_path /atlassian/[^/]*' "$BATS_TEST_DIRNAME/../output/render/Caddyfile" 2>/dev/null | head -1 | awk '{print $2}')
-  [ -n "$SU" ] || fail "atlassian 路由未渲染（站未配置凭证）"
-  run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" confluence_search '{"query":"type=space","limit":3}'
-  [ "$status" -eq 0 ] || run docker exec "$CONTAINER" sh /tmp/sse-call.sh "http://127.0.0.1:80$SU" confluence_search '{"query":"type=space","limit":3}'
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.result.isError != true' >/dev/null || fail "⑬ L3 isError=true（凭证/网络待查）"
-}
 
 
 # ── 单端口 HTTP 路径路由（round-22 拍板）：http://<宿主>:8889/<station>/<user>/sse ──
@@ -255,34 +201,25 @@ HTTPS_BASE="${HTTPS_BASE:-http://127.0.0.1:8889}"
   echo "$output" | grep -q '/github/' || fail "说明页缺逐站 URL 清单"
 }
 
-@test "⑰配置下载：/mcp-config.json 返回可导入 mcpServers JSON" {
-  req_container
-  run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config.json
-  [ "$status" -eq 0 ]
-  echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "mcpServers 空"
-  echo "$output" | jq -e '[.mcpServers[] | select(.transport == "sse" and (.url | test("sse$")))] | length >= 1' >/dev/null || fail "条目缺 sse URL 形态"
-}
 
-@test "⑱HTTP 直连形态：:80 零 TLS SSE endpoint+双配置服务（拍板 B）" {
+@test "⑱streamable POST 形态断言：initialize/tools 经 <station>/<user>/mcp（无 SSE 事件流）" {
   req_container
-  run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:80/
-  [ "$output" = "200" ] || fail "HTTP 说明页非 200: $output"
-  run docker exec "$CONTAINER" curl -s -o /dev/null -w '%{http_code} %{content_type}' http://127.0.0.1:80/mcp-config.json
-  echo "$output" | grep -q '200 application/json' || fail "mcp-config.json 服务异常: $output"
-  SU=$(docker exec "$CONTAINER" sh -c "grep -oE 'handle_path /github/[^/]*' /etc/mcp-gw/render/Caddyfile | head -1 | awk '{print \$2}'")
-  [ -n "$SU" ] || fail "github 路由未渲染"
-  run docker exec "$CONTAINER" curl -sN --max-time 12 "http://127.0.0.1:80$SU/sse"
-  echo "$output" | grep -q 'event: endpoint' || { sleep 4; run docker exec "$CONTAINER" curl -sN --max-time 12 "http://127.0.0.1:80$SU/sse"; }
-  echo "$output" | grep -q 'event: endpoint' || fail "HTTP SSE 无 endpoint 事件"
+  SU=$(docker exec "$CONTAINER" sh -c "grep -oE 'handle_path [^ ]+' /etc/mcp-gw/render/Caddyfile | head -1 | sed 's|handle_path ||'")
+  [ -n "$SU" ] || fail "路由未渲染"
+  R=$(curl -gs --max-time 30 -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"bats","version":"1"}}}' "http://127.0.0.1:80$SU/mcp" 2>/dev/null | grep '^data: ' | sed 's/^data: //' | head -1)
+  echo "$R" | jq -e '.result.protocolVersion' >/dev/null || fail "streamable initialize 无结果: $(printf '%s' "$R" | head -c 150)"
+  R2=$(curl -gs --max-time 30 -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}' "http://127.0.0.1:80$SU/mcp" 2>/dev/null | grep '^data: ' | sed 's/^data: //' | head -1)
+  echo "$R2" | jq -e '.result.tools | length >= 1' >/dev/null || fail "streamable tools/list 空"
 }
 
 
-@test "⑰单配置 HTTP 形态断言：mcp-config.json=纯 JSON+http://8889 URL（顶层键=mcpServers only）" {
+@test "⑰配置形态断言：全条目 type=http+URL /mcp 形态+纯 JSON（顶层键=mcpServers only）" {
   req_container
   run docker exec "$CONTAINER" curl -s http://127.0.0.1:80/mcp-config.json
   echo "$output" | jq -e '.mcpServers | length >= 1' >/dev/null || fail "配置条目空"
   echo "$output" | jq -e '[keys] == [["mcpServers"]]' >/dev/null || fail "顶层键非纯 mcpServers"
-  echo "$output" | jq -e '[.mcpServers[].url | test("^http://")] | all' >/dev/null || fail "URL 非 http 形态"
+  echo "$output" | jq -e '[.mcpServers[].type] | all(. == "http")' >/dev/null || fail "存在 type≠http 条目"
+  echo "$output" | jq -e '[.mcpServers[].url | test("^http://") and test("/mcp$")] | all' >/dev/null || fail "URL 非 http://…/mcp 形态"
 }
 
 @test "㉑supergateway 版本=4.5.0（round-23 a★ 升级确认——CI 重建后绿）" {

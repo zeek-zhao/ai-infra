@@ -252,7 +252,7 @@ rows = []
 for station, user, _, _ in instances:
     name = "mcp-gw-%s-%s" % (station, user)
     url = "http://%s:%s/%s/%s/mcp" % (entry_host, entry_port, station, user)
-    mcp_servers[name] = {"url": url, "transport": "sse"}
+    mcp_servers[name] = {"url": url, "type": "http"}
     rows.append("<tr><td>%s</td><td>%s</td><td><code>%s</code></td></tr>" % (station, user, url))
 mc = {"mcpServers": mcp_servers}
 open(os.path.join(out, "mcp-config.json"), "w", encoding="utf-8").write(json.dumps(mc, ensure_ascii=False, indent=2) + "\n")
