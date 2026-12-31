@@ -1,0 +1,35 @@
+# =====================================================================
+# gateway-net.sample.yaml —— gateway-net 配置单源模板（v8；唯一模板）
+# =====================================================================
+# 链路：make config（复制为 gateway-net.yaml）→ 需求方填写 → make env（env-render
+# 渲染 compose/.env）→ make up。实件 gateway-net.yaml/compose/.env 均 gitignore。
+# 凭据纪律：真值只填 gateway-net.yaml；本模板零真值（空串占位）；零入库零回显。
+# 凭据获取方式逐项见 docs/design.md §7（凭据来源章）。
+# =====================================================================
+
+# gateway 镜像引用（CI 构建推送唯一通道——D23；升级换 tag 或 digest 锁定）
+image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
+
+# 三网络组件（gateway-net 范围=仅 tailscale/easytier/cloudflared；caddy/discover
+# 归 gateway-app 域零涉及——边界见 design.md §2）
+components:
+  tailscale:
+    # Tailscale authkey（管理控制台→Settings→Keys 生成；reusable 推荐）
+    authkey: ""
+    # Tailscale API key（同控制台→Settings→Keys；按名流程管理 API）
+    api_key: ""
+    # 设备名（按名流程：下线→查→删→建；MagicDNS 域名=<hostname>.<tailnet>.ts.net）
+    hostname: gateway
+  easytier:
+    # 宿主 toml 绝对路径（唯一 bind ro 挂载；yaml 改路径→挂载跟随——变量驱动。
+    # toml 含组网网络名/密钥/tun ipv4——实件不入库；tun IP/设备名按 toml 匹配，
+    # 当前事实值 ipv4=10.126.126.10/24 dev_name=tun0——需求方拍板口径）
+    config_file: ""
+  cloudflared:
+    # CF 登录邮箱（dash.cloudflare.com→My Profile；Global API Key 双头认证成对；
+    # 亦可填 API Token 形态 key——脚本双形态自动探测）
+    email: ""
+    # CF Global API Key（My Profile→API Tokens）或 API Token
+    api_key: ""
+    # 公网域名（空=自动 vpn.<主 zone>——zone 核验推导）
+    hostname: ""
