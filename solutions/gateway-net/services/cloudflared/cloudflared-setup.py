@@ -46,7 +46,7 @@ def api(method, path, body=None):
     req = urllib.request.Request(API + path, data=data, method=method)
     base = _headers()
     for hk in base.header_items():
-        req.add_header(hk[0], hk[1][0])
+        req.add_header(hk[0], hk[1])
     if body:
         req.add_header("Content-Type", "application/json")
     try:

@@ -58,17 +58,25 @@ if [ -n "$BIND_IP" ]; then
 else
   bad "tun IP 确绑" "绑定=无"
 fi
-# 3) 局域网发现+ping≥1 通（子网前缀按 toml ipv4 推导——零硬编码；扫描窗 .1-.30）
+# 3) 局域网发现+ping≥1 通（子网前缀按 toml ipv4 推导——零硬编码；/24 全段并行探测秒级完成）
 peers_found=0
+peer_list=""
 if [ -n "$STATIC_IP" ]; then
   prefix=$(echo "$STATIC_IP" | cut -d. -f1-3)
-  for n in $(seq 1 30); do
+  tmpd=$(mktemp -d)
+  for n in $(seq 1 254); do
     peer="$prefix.$n"
     [ "$peer" = "$STATIC_IP" ] && continue
-    if ping -c1 -W1 "$peer" >/dev/null 2>&1; then peers_found=$((peers_found+1)); fi
+    ( ping -c1 -W1 "$peer" >/dev/null 2>&1 && echo "$peer" >> "$tmpd/hits" ) &
   done
+  wait
+  if [ -f "$tmpd/hits" ]; then
+    peers_found=$(wc -l < "$tmpd/hits")
+    peer_list=$(sort -t. -k4 -n "$tmpd/hits" | tr '\n' ' ')
+  fi
+  rm -rf "$tmpd"
 fi
-[ "$peers_found" -gt 0 ] && ok "局域网发现+ping≥1 通（发现 $peers_found）" || bad "局域网发现/ping" "0 通——对端离线或扫描窗未命中（外部依赖，如实判不就绪）"
+[ "$peers_found" -gt 0 ] && ok "局域网发现+ping≥1 通（发现 $peers_found: ${peer_list}）" || bad "局域网发现/ping" "0 通——对端离线或虚拟网未互联（外部依赖，如实判不就绪）"
 # 4) setup 核验在位（easytier.json）
 J="${NET_REPORT_DIR:-/data/reports}/easytier.json"
 [ -f "$J" ] && ok "setup 核验在位（easytier.json）" || bad "setup 核验" "easytier.json 未落（toml 未挂载或 setup 未跑）"
