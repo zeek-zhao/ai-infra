@@ -14,7 +14,7 @@
 ### 1.1 Tailscale 平面（TS 门）
 - join：tailscaled 常驻 + tailscale up 按 authkey 入网；authkey 经 .env 渲染传导（TS_AUTHKEY），零硬编码零入库。
 - state：tailscaled 状态入 **gateway-net-data 卷子路径**（持久化——容器重建零重登录、设备身份不漂移）。
-- MagicDNS：启用 accept-dns，节点按 hostname 注册 MagicDNS 名称（`<hostname>.<tailnet>.ts.net`）——TS 门地址=MagicDNS 名；按名流程（下线→查→删→建）沿用 gateway 侧手动指引（ts-magicdns-guide.md 随服务下沉）。
+- MagicDNS：节点按 hostname 注册 MagicDNS 名称（`<hostname>.<tailnet>.ts.net`）——TS 门地址=MagicDNS 名；容器内 resolv 零覆写（up 参数 accept-dns=false——实施实测口径）；按名流程（下线→查→删→建）沿用 gateway 侧手动指引（ts-magicdns-guide.md 随服务下沉）。
 - 官方证书拉取：tailscale cert 按 MagicDNS 名拉官方证书（ts.crt/ts.key）→ 卷内 certs-ts 子路径；前置=tailnet HTTPS 开启（管理面一次性动作，见手动指引）。证书供 caddy（gateway-app 域）直接消费，零自签混用。
 
 ### 1.2 EasyTier 平面（ET 门）
@@ -168,7 +168,7 @@ solutions/gateway-net/
 ### 5.5 services/easytier/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
-| easytier-setup.py | toml 校验+certgen SAN 对齐（按 toml 匹配值动态生成） | Makefile up 链 / 容器内前置 | /etc/easytier/config.toml（bind ro 读） |
+| easytier-setup.py | toml 核验（dev_name/ipv4/dhcp 提取——toml 驱动零写死；core 常驻归 supervisord） | supervisord-easytier.conf（自启一次性） | easytier.json（卷内 reports）；cert-gen.sh SAN 依据 |
 | easytier-check.sh | ET 门探针+就绪判据（按 toml 匹配 tun 设备/IP；局域网发现/ping≥1） | 本目录 Makefile check；scripts/check/gateway-net-check.sh | 终端+汇总 |
 | Makefile | start/reload/stop/restart/check（et-check） | 人工 / 顶层 Makefile | supervisorctl -c supervisord-easytier.conf |
 | supervisord-easytier.conf | easytier-core 单 program | compose entrypoint | 容器内进程管理（单服务重启隔离） |

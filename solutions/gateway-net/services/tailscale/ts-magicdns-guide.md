@@ -14,7 +14,7 @@ Tailscale 管理控制台（login.tailscale.com → DNS 标签页）有两个一
 3. **MagicDNS** → Enable（一次性；后不可关除非明确降级）
 4. **HTTPS Certificates** → Enable（一次性）
 5. 容器内 tailscale cert gateway.<tailnet>.ts.net 即可拉取成功
-6. 重跑 make stage2（Caddyfile TS 站点条件渲染——证书在位即生效）
+6. 证书在位后由网关编排刷新 Caddyfile TS 站点条件渲染（gateway-app 域动作——证书经卷交接，本指引到官方证书落卷为止）
 
 ## 开/不开对照
 | 状态 | TS 域名形态 | 证书 | 浏览器 |

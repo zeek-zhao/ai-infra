@@ -51,5 +51,6 @@
 | make logs | 三服务日志跟随 |
 | host override 演练 | -f 叠加起 host 形态后回落 shared 零残留 |
 | 单服务重启隔离 | supervisorctl -c supervisord-easytier.conf restart easytier-core：tailscale/cloudflared 零扰动 |
+| 隔离自测（NET_CT_NAME 注入改名容器） | gwnet-selftest 全链起——三实例状态+restart tailscale conf 后 easytier-core PID 不变+三探针容器内实测 | — | 隔离 PASS；占位凭据下非绿项=外部依赖如实呈现（P5 证据） |
 | 重启输出刷新 | 单服务重启后卷内该服务输出子目录刷新（证书/状态表/报告恒最新） |
 | 三门 200 端到端（LAN/TS/ET 经 caddy） | gateway-app 域联调项——依赖 app 侧在场，非本方案单方验收口径 |
