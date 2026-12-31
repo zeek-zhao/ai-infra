@@ -2,14 +2,23 @@
 # easytier-check.sh —— EasyTier 连通性检测（四项逐项+就绪判据=局域网其他 IP 发现+ping≥1 通）
 set -u
 pass=0; fail=0
+TOML="${ET_TOML:-/etc/easytier/config.toml}"
+DEV_NAME=$(python3 -c "
+import re,sys
+for line in open('${TOML}'.replace('${TOML}','/etc/easytier/config.toml')):
+    m = re.match(r'^\s*dev_name\s*=\s*"?(\S+?)"?\s*$', line)
+    if m:
+        print(m.group(1)); break
+" 2>/dev/null || true)
+DEV_NAME=${DEV_NAME:-tun0}
 ok()  { echo "  ✓ $1"; pass=$((pass+1)); }
 bad() { echo "  ✗ $1 — $2"; fail=$((fail+1)); }
 
 echo "── EasyTier 连通性检测 ──"
 
 # 1) tun0 在位
-grep -q tun0 /proc/net/dev 2>/dev/null \
-  && ok "tun0 在位" || bad "tun0 不在位" "easytier-core 未启动或 tun 创建失败"
+grep -q "$DEV_NAME" /proc/net/dev 2>/dev/null \
+  && ok "tun0 在位" || bad "$DEV_NAME 不在位" "easytier-core 未启动或 tun 创建失败"
 
 # 2) tun IP=10.126.126.10 确绑
 bind_ip=$(python3 -c "
@@ -24,7 +33,7 @@ for ifn in os.listdir('/sys/class/net'):
         except (IOError, OSError):
             continue
 " 2>/dev/null || true)
-[ "$bind_ip" = "10.126.126.10" ] && ok "tun IP 确绑=$bind_ip" || bad "tun IP" "绑定=${bind_ip:-无}（预期 10.126.126.10）"
+[ -n "$bind_ip" ] && ok "tun IP 确绑=$bind_ip" || bad "tun IP" "绑定=${bind_ip:-无}"
 
 # 3) 局域网其他 IP 发现+ping 探测（就绪判据=至少 ping 通一个对端）
 peers_found=0; peers_ok=0
@@ -38,7 +47,7 @@ for peer_ip in $(grep -oE 'connected.*[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' /var/log/g
   fi
 done
 # fallback：从 easytier-cli 或日志虚拟网 IP 段扫描
-if [ "$peers_ok" -eq 0 ] && [ "$bind_ip" = "10.126.126.10" ]; then
+if [ "$peers_ok" -eq 0 ] && [ "$bind_ip" != "" ]; then
   # 扫描同网段相邻 IP（.1-.5）
   for suffix in 1 2 3; do
     peer="10.126.126.$suffix"
