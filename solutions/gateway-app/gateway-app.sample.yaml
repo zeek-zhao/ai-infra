@@ -1,0 +1,65 @@
+# =====================================================================
+# gateway-app.sample.yaml —— gateway-app 配置单源模板（v1 直接值形态）
+# =====================================================================
+# 用法：
+#   1) make config（= cp gateway-app.sample.yaml gateway-app.yaml，gitignore 不入公开仓）
+#   2) 填写各项（语义/默认/可取值见逐项注释）
+#   3) make env → make up（种子时序链全自动：discover 先起→名录/种子渲染→caddy 后起）
+#   4) 配置/条目改后 make reload（热生效）
+# 配置纪律：单源模板（零 .env.example——变量清单=本文件逐项注释；compose/.env=渲染产物零手工编辑）。
+# 凭据纪律：gateway-app 零自有凭据——证书（certs/certs-ts）/网络状态（network-status）/
+#           门 IP（EASYTIER_IP）全部经 gateway-net-data 卷只读消费（net 侧产出，
+#           docs/design.md §7）；未来新增凭据键一律直接值空串占位+实件 gitignore+env 传导零回显。
+# =====================================================================
+
+# ── 镜像 ──
+# gateway-app 镜像引用（CI 构建推送唯一通道；升级换版本改此 tag；本地零构建零 push）
+image: ghcr.io/zeek-zhao/ai-infra/gateway-app:stable
+
+# ── 端口 ──
+# LAN 门宿主映射端口（LAN 直连 https://<宿主>:<该端口>/；缺省 8000；
+# 可取值：1024-65535 内未占用端口）
+https_host_port: 8000
+
+# ── 网络形态（独立配置项）──
+# NET_MODE：gateway-app 自有键——与 gateway-net 侧形态互不读取互不约束（可异形态共存）。
+# shared=桥接网（缺省；LAN 门经端口映射，同网容器按名互达上游）
+# host=宿主栈直绑（443/LAN_PORT 直达三门：LAN IP/MagicDNS/EASYTIER_IP）
+NET_MODE: shared
+
+# ── 域名 ──
+# 站点域名（站点名渲染 VAR；证书 SAN 事实源在 net 侧——app 零证书动作）
+site_domain: gateway.lan
+
+# ── 发现器 ──
+discover:
+  # 持续监控 Docker 网络列表（配置化零硬编码；起始全量+事件触发增量；变更 make reload 生效）
+  networks:
+    - ai-infra-net
+    - gateway-net
+  # 宿主条目（名录含宿主 LAN 全出网 IP 集——caddy 反代宿主侧服务；缺省 true）
+  host_entries: true
+
+# ── 站点/反代条目（caddy 全模板化——自动渲染）──
+# 每条目自动渲染为站点/路由段（新 IP/域名加条目→make reload 即配套，零改码）：
+#   name     条目名（渲染标识/路由名）
+#   match    path=按路径路由（缺省）| host=按域名站点
+#   path     match=path 时路由前缀（如 /devbox/*）
+#   host     match=host 时站点域名（如 home.gateway.lan）
+#   upstream 上游三形态：host:port 直连 | 容器名:port（渲染时按名录解析 IP）| host:port（宿主条目）
+#   gate     门归属：all（缺省）=三门同配 | lan | ts | et
+#   tls      证书口径：gate=门证书（缺省）| ts=TS 官方证书 | none
+# 示例（注释态——启用即去注释）：
+# caddy_sites:
+#   - name: devbox
+#     path: /devbox/*
+#     upstream: devbox-dsh:9000
+#   - name: home
+#     match: host
+#     host: home.gateway.lan
+#     upstream: host:80
+#     tls: gate
+
+# ── homepage（挂起注记）──
+# homepage 组件挂起（docs/design.md §1.1）——本段为注记占位，零生效键。
+# 恢复轮评审要点：站点兜底条目形态（caddy_sites match=host 兜底）/导航数据源/产物卷子路径。
