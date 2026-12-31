@@ -19,7 +19,7 @@
 
 ### 1.2 EasyTier 平面（ET 门）
 - toml 单源：组网参数（网络名/密钥/对端/tun IP/设备名）全部在宿主 toml 唯一事实源；容器内零配置改写。
-- **toml 匹配链（IP/名字动态生成）**：gateway-net.yaml config_file → EASYTIER_CONFIG_FILE（.env）→ compose bind ro 挂载 → toml dev_name=设备名、ipv4=tun IP（dhcp=false）→ setup 校验 + certgen SAN 按 toml 值生成 → check 按 toml 值匹配确认 tun 设备与 IP → 就绪判据。当前 toml 事实值：dev_name=tun0、ipv4=10.126.126.10/24（需求方拍板口径；文档与脚本零写死，一律按 toml 匹配）。
+- **toml 匹配链（IP/名字动态生成）**：gateway-net.yaml config_file → EASYTIER_CONFIG_FILE（.env）→ compose bind ro 挂载 → toml dev_name=设备名、ipv4=tun IP（dhcp=false）→ setup 校验 + certgen SAN 按 toml 值生成 → check 按 toml 值匹配确认 tun 设备与 IP → 就绪判据。部署实态（2026-12-31 需求方 toml）：dev_name=easytier、ipv4=10.126.126.3/24；规格拍板参考=tun0/10.126.126.10——文档与脚本零写死，实际值一律以部署 toml 为准。
 - 挂载：toml 以 bind ro 进容器（本方案唯一 bind）——路径由 EASYTIER_CONFIG_FILE 变量驱动：yaml config_file 改路径，compose 挂载跟随。
 - 组网面：easytier-core 常驻；局域网发现与虚拟网路由由 toml 定义。
 

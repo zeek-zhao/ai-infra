@@ -25,7 +25,7 @@
 - 配置单源模板：sample yaml → make config 副本 → 需求方填写 → env-render 渲染 .env（零手工编辑零 .env.example）。
 
 ## 3 ET 就绪判据（et-check 通过口径）
-多条件齐=就绪，缺一即不就绪（IP/设备名一律按 toml 匹配，零写死——匹配链见 design.md §1.2；当前 toml 事实值 dev_name=tun0、ipv4=10.126.126.10/24）：
+多条件齐=就绪，缺一即不就绪（IP/设备名一律按 toml 匹配，零写死——匹配链见 design.md §1.2；部署实态 2026-12-31 需求方 toml：dev_name=easytier、ipv4=10.126.126.3/24，实际值以部署 toml 为准）：
 1. tun 设备在位：按 toml dev_name 匹配确认接口存在。
 2. tun IP 确绑：按 toml ipv4 匹配确认地址绑定。
 3. 局域网发现：虚拟网对端/同网段地址可见（发现数>0）。
