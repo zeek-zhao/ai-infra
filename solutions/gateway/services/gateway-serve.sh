@@ -77,7 +77,9 @@ import json, sys
 d = json.load(sys.stdin)
 s = d.get('Self') or {}
 suffix = (d.get('CurrentTailnet') or {}).get('MagicDNSSuffix') or ''
-print((s.get('dnsName') or '').rstrip('.') or ((s.get('HostName') or '') + '.' + suffix if suffix else ''))
+hn = s.get('HostName') or 'gateway'
+dns = (s.get('dnsName') or '').rstrip('.')
+print(dns if dns else ((hn + '.' + suffix) if suffix else ''))
 " 2>/dev/null || true)
 fi
 # cert 缺失=拉取兜底（net 容器 tailscale cert 一次——ACME 慢/失败=回退多 SAN+make next 补）
