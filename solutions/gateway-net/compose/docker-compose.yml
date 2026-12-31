@@ -1,0 +1,39 @@
+# docker-compose.yml —— gateway-net 三网络服务 host/bridge 叠加形态（需求方拍板）
+# 基座=shared 默认（bridge+容器内 tun+NET_ADMIN）；host override=--network host
+# 用法: make up MODE=shared|host（缺省 shared）
+
+services:
+  gateway-net:
+    image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
+    container_name: gateway-net
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    env_file:
+      - .env
+    volumes:
+      - ../services:/opt/ai-infra/scripts:ro
+      - ../../runtime/shared-conf:/opt/ai-infra/shared-conf
+      - ../../runtime/state/tailscale:/var/lib/tailscale
+      - ../../runtime/certs-ts:/etc/caddy/certs-ts
+      - ../../runtime/reports/vpn:/opt/ai-infra/reports/vpn
+      - ../deploy/supervisord-net.conf:/etc/supervisor/supervisord-net.conf:ro
+    command: ["supervisord", "-n", "-c", "/etc/supervisor/supervisord-net.conf"]
+
+  gateway-app:
+    image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
+    container_name: gateway-app
+    restart: unless-stopped
+    network_mode: host
+    cap_add:
+      - NET_BIND_SERVICE
+    env_file:
+      - .env
+    volumes:
+      - ../services:/opt/ai-infra/scripts:ro
+      - ../../runtime/certs:/certs:ro
+      - ../../runtime/certs-ts:/certs-ts:ro
+      - ../deploy/supervisord-app.conf:/etc/supervisor/supervisord-app.conf:ro
+    command: ["supervisord", "-n", "-c", "/etc/supervisor/supervisord-app.conf"]

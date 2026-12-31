@@ -1,0 +1,15 @@
+# gateway-net.sample.yaml —— gateway-net 配置样例（直接值形态）
+image: ghcr.io/ORG/ai-infra/gateway:stable
+https_host_port: 8000
+components:
+  tailscale:
+    authkey: ""
+    api_key: ""
+    hostname: gateway
+  easytier:
+    config_file: ""
+    gate_ip: 10.126.126.10
+  cloudflared:
+    email: ""
+    api_key: ""
+    hostname: ""

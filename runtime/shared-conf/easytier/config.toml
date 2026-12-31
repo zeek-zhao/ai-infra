@@ -1,0 +1,87 @@
+instance_name = "zeek.zhao"
+instance_id = "8075e836-0550-4cb2-aea9-93375d6260d3"
+ipv6_public_addr_auto = true
+dhcp = false
+ipv4 = "10.126.126.10/24"
+dhcpv6 = false
+listeners = [
+    "tcp://0.0.0.0:11010",
+    "udp://0.0.0.0:11010",
+    "wg://0.0.0.0:11011",
+]
+
+[network_identity]
+network_name = "zeek.zhao"
+network_secret = "/MM+tW4ltBUWvgDmyHLe7HW4bXR795i9z/SmQviQqUg"
+
+[[peer]]
+uri = "tcp://225284.xyz:11010"
+
+[[peer]]
+uri = "tcp://sh.akkio.cc:33355"
+
+[[peer]]
+uri = "udp://sh.akkio.cc:33355"
+
+[[peer]]
+uri = "tcp://lax.akkio.cc:33355"
+
+[[peer]]
+uri = "udp://lax.akkio.cc:33355"
+
+[[peer]]
+uri = "tcp://easytier.weiai.org.cn:11010"
+
+[[peer]]
+uri = "tcp://et1.fuis.top:11010"
+
+[[peer]]
+uri = "tcp://et-cn-02.kivotos.online:11010"
+
+[[peer]]
+uri = "udp://us01.225284.xyz"
+
+[[peer]]
+uri = "txt://net.qicwken.top"
+
+[[peer]]
+uri = "tcp://et-cn-02.kivotos.online:11010"
+
+[secure_mode]
+enabled = true
+local_private_key = "i0jqAph8y3BO2Cl8REQA/eLhnTUU1oJhSknLQvCNDs4="
+local_public_key = "SIg4veBETzrCqWTbvXiIO7NycvxNnLqncg5e1MTYiwQ="
+
+[flags]
+dev_name = ""
+enable_encryption = true
+enable_ipv6 = true
+latency_first = true
+enable_exit_node = false
+no_tun = false
+use_smoltcp = false
+relay_network_whitelist = "*"
+disable_p2p = false
+relay_all_peer_rpc = false
+disable_udp_hole_punching = false
+multi_thread = true
+bind_device = true
+enable_kcp_proxy = true
+disable_kcp_input = false
+proxy_forward_by_system = false
+accept_dns = false
+private_mode = true
+enable_quic_proxy = false
+disable_quic_input = false
+disable_sym_hole_punching = false
+p2p_only = false
+disable_tcp_hole_punching = false
+lazy_p2p = false
+need_p2p = true
+disable_upnp = false
+disable_relay_data = true
+enable_udp_broadcast_relay = false
+prefer_peer_relay = false
+enable_udp_fec = false
+enable_udp_fec_kcp = false
+enable_udp_fec_quic = false
