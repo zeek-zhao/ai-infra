@@ -1,0 +1,4 @@
+# et-check 离线夹具（零真实组网参数——dev_name/ipv4 仅供匹配链断言）
+dev_name = "et0"
+ipv4 = "10.126.126.10/24"
+dhcp = false

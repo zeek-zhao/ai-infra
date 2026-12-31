@@ -1,0 +1,6 @@
+{
+  "ok": true,
+  "mode": "tunnel-run",
+  "public": "https://cf-fixture.invalid",
+  "hostname": "cf-fixture.invalid"
+}
