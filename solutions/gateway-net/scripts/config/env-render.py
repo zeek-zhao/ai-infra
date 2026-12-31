@@ -43,6 +43,7 @@ def main():
         fh.write("# 由 scripts/config/env-render.py 渲染（gateway-net.yaml 单源）——零手工编辑；gitignore 零入库\n")
         for k, v in pairs:
             fh.write(f"{k}={v}\n")
+    os.chmod(out_path, 0o600)
     if not pairs[4][1]:
         print("env-render: 告警 EASYTIER_CONFIG_FILE 空——compose 卷 :? 语法将在 up 时硬拦截（零空挂载）")
     filled = sum(1 for _, v in pairs if v)

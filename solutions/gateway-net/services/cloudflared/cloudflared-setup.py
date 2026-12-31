@@ -86,10 +86,12 @@ def write_state(st):
 
 
 def main():
-    if not (CF_EMAIL and CF_API_KEY):
-        log("CF 双头凭据缺失（CF_EMAIL/CF_API_KEY）——cloudflared 门跳过（如实报告）")
+    if not CF_API_KEY:
+        log("CF 凭据缺失（CF_API_KEY）——cloudflared 门跳过（如实报告）")
         write_state({"ok": False, "mode": "no-credential"})
         return 0
+    if not CF_EMAIL:
+        log("CF_EMAIL 空——按 API Token（Bearer）形态先试（Token 守卫路径；如拒则条件跳过）")
     ok, res = detect_auth_mode()
     if not ok:
         log("认证核验失败——两种形态均被拒：Global Key 需 X-Auth-Email+X-Auth-Key 双头 / API Token 需 Bearer——核对 email+key 配对")
