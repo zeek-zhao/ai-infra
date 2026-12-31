@@ -1,0 +1,41 @@
+# docker-compose.yml —— gateway-net 三网络服务编排（v8 单卷化；shared 默认形态）
+# 卷纪律（design.md §4.3）：唯一 bind=EASYTIER_CONFIG_FILE 指向 toml（ro，变量驱动——yaml
+# config_file 改路径挂载跟随；:? 语法=未渲染硬拦截零空挂载）；其余=单卷 gateway-net-data
+# （各服务输出+临时数据+state 子路径；name 固定字面名——跨域交接 app 侧按名挂载）。
+# 零 docker.sock：容器发现归 app 域（net 侧零涉及）；零 .env.example（.env=渲染产物）。
+# NET_ADMIN+/dev/net/tun：ET tun 内核接口与 TS 接口需要；非特权容器零 --privileged。
+
+name: gateway-net
+
+volumes:
+  gateway-net-data:
+    name: gateway-net-data
+
+services:
+  gateway-net:
+    image: ${NET_IMAGE:-ghcr.io/zeek-zhao/ai-infra/gateway:stable}
+    container_name: gateway-net
+    restart: unless-stopped
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    environment:
+      TS_AUTHKEY: ${TS_AUTHKEY}
+      TS_API_KEY: ${TS_API_KEY}
+      TS_NAME: ${TS_HOSTNAME:-gateway}
+      TS_STATE_DIR: /data/state/tailscale
+      TS_CERT_DIR: /data/certs-ts
+      NET_REPORT_DIR: /data/reports
+      EASYTIER_TOML: /etc/easytier/config.toml
+      CF_EMAIL: ${CF_EMAIL}
+      CF_API_KEY: ${CF_API_KEY}
+      CF_HOSTNAME: ${CF_HOSTNAME}
+      CF_CREDS_DIR: /data/cloudflared
+    volumes:
+      - ${EASYTIER_CONFIG_FILE:?EASYTIER_CONFIG_FILE 未渲染——先 make env（gateway-net.yaml easytier.config_file）}:/etc/easytier/config.toml:ro
+      - gateway-net-data:/data
+      - ../services:/opt/ai-infra/services:ro
+      - ../scripts:/opt/ai-infra/scripts:ro
+    entrypoint: [/bin/sh, -c]
+    command: ["exec /opt/ai-infra/services/entrypoint-net.sh"]

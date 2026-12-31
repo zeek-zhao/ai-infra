@@ -1,0 +1,7 @@
+# compose.host.yml —— host override 叠加层（模式切换：shared 默认 → host 直通）
+# 用法：docker compose --env-file compose/.env -f compose/docker-compose.yml -f compose/compose.host.yml up -d
+# host 形态=接口/端口在宿主网络栈（design.md §6.0 模式口径——IO 按 host/shared 分述）；
+# 卷与 environment 继承基线叠加，零文件改写。
+services:
+  gateway-net:
+    network_mode: host
