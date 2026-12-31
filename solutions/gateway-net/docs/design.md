@@ -6,6 +6,7 @@
 > ③每服务 IO 按网络模式区分（host/shared 分述）+EasyTier IP/名字 toml 匹配链（§1.2/§6）
 > ④卷设计单卷化：全服务共用 gateway-net-data（沿用 round-31 设计命名），重启刷新各自输出（§4.3）
 > ⑤凭据来源章（逐服务获取方式）（§7）
+> v8（2026-12-31，scripts/ 独立脚本目录轮）：⑥顶层收敛三文件（Makefile/sample/README）——脚本统一入 scripts/ 分类目录（config/orchestrate/prep/check）+总检规范化命名 gateway-net-check.sh（§3/§5）
 > 既有维持：范围收敛三网络服务（caddy/discover 归 gateway-app）/仅 toml bind ro/凭据 .env 渲染传导/Makefile 零逻辑/每服务独立 supervisord/test 下沉/检测按服务拆分/TS 状态持久化
 
 ## 1 网络平面架构
@@ -41,7 +42,7 @@
 
 - 边界判据：net 侧产出（MagicDNS 名、官方证书、tun 网可达、tunnel 域名）= app 侧消费输入；net 侧不消费 app 侧任何产物。
 - 双域交接唯一点：gateway-net-data 卷内 shared-conf 子路径（net 写 / app 域读——app 侧挂载方式归 gateway-app 域方案）。
-- 跨域全链编排脚本（gateway-serve.sh 一类）不归本方案；gateway-net 自身编排=顶层 Makefile+network-prep。
+- 跨域全链编排脚本（gateway-serve.sh 一类）不归本方案；gateway-net 自身编排=顶层 Makefile+scripts/orchestrate。
 
 ## 3 目录树全景（per 服务自包含）
 
@@ -49,10 +50,18 @@
 solutions/gateway-net/
 ├── Makefile                            ← 总 Makefile 薄层（config/certs/env/up/reload/down/logs/check 八目标；check=三探针加总汇总）
 ├── gateway-net.sample.yaml             ← 配置单源模板（唯一模板；复制为 gateway-net.yaml 填写后渲染；实件 gitignore）
-├── env-render.py                       ← 凭据渲染：gateway-net.yaml → compose/.env（.env=gitignore 渲染产物）
-├── network-prep.py                     ← 三网络门按序准备+逐门状态表（任意门异常跳过不阻断）
-├── network-report.py                   ← 状态表 JSON 终端渲染
-├── check.sh                            ← 总检：容器态/三探针/证书 汇总报告
+├── scripts/                            ← v8 独立脚本目录（四类分类，顶层零散置脚本）
+│   ├── config/
+│   │   └── env-render.py               ← 配置渲染类：gateway-net.yaml → compose/.env（.env=gitignore 渲染产物）
+│   ├── orchestrate/
+│   │   ├── cert-gen.sh                 ← 部署编排类：证书制备（certgen 包装；SAN 按 toml 匹配值）
+│   │   ├── net-up.sh                   ← 部署编排类：up 序列（.env 校验→compose up→prep→report）
+│   │   └── net-reload.sh               ← 部署编排类：reload 序列（env 重渲染→compose 强制重建）
+│   ├── prep/
+│   │   ├── network-prep.py             ← 网络准备类：三门按序准备+逐门状态表（任意门异常跳过不阻断）
+│   │   └── network-report.py           ← 网络准备类：状态表 JSON 终端渲染
+│   └── check/
+│       └── gateway-net-check.sh        ← 检测汇总类：总检（原顶层 check.sh 规范化改名 <域>-check.sh）
 ├── compose/
 │   ├── docker-compose.yml              ← 网络服务编排（shared 默认形态；单卷 gateway-net-data+唯一 toml bind）
 │   └── compose.host.yml                ← host override 叠加层（模式切换用）
@@ -85,17 +94,19 @@ solutions/gateway-net/
 
 - **零 runtime/**：运行态产物不落仓库目录——全部入 gateway-net-data 卷（论证与结论见 §4.3）。
 - **零 .env.example**：配置单源模板=gateway-net.sample.yaml（见 §4.4）。
+- **scripts/ 独立目录（v8）**：脚本零散落顶层——分类入 scripts/{config,orchestrate,prep,check}/；顶层文件仅 Makefile/gateway-net.sample.yaml/README.md。
 
 ## 4 规范集
 
 ### 4.1 命名规范
 - 脚本=功能命名（network-prep / env-render / *-check）——零阶段临时词，命名一次到位不再改。
+- scripts/ 分类路径（v8）=scripts/<分类>/<功能名>.<ext>——分类=config（配置渲染）/orchestrate（部署编排）/prep（网络准备）/check（检测汇总）；总检=<域>-check.sh（gateway-net-check.sh），per 服务=<服务名>-check.sh。
 - conf=supervisord-<服务名>.conf（每服务一 conf）；检测=<服务名>-check.sh；Makefile 目标=服务名前缀（ts-check / et-check / cf-check）。
 - 配置=gateway-net.sample.yaml（sample 可入库；实件 gateway-net.yaml gitignore）。
 
 ### 4.2 Makefile 零逻辑
-- Makefile 仅做目标编排：每目标一行 shell 调用，禁内联业务逻辑。
-- 需 python 等语言→独立脚本文件（对应目录落位）；Makefile 与脚本分离。
+- Makefile 仅做目标编排：每目标一行 shell 调用（调用 scripts/ 下脚本），禁内联业务逻辑。
+- 需 python 等语言→独立脚本文件（scripts/ 或 services/ 对应目录落位）；Makefile 与脚本分离。
 
 ### 4.3 挂载与卷设计（v7 单卷化——runtime/ 裁撤）
 **runtime/ 裁撤论证**：容器 root 运行——产物若落宿主本地目录，=以 root 属主写宿主路径（权限污染+宿主路径耦合+多机部署路径漂移）；且运行态本不入库（原 runtime/ 仅以 gitignore 形态存在），仓库内保留该目录只增加宿主路径依赖。
@@ -120,52 +131,59 @@ solutions/gateway-net/
 
 ## 5 文件命名与文件列表（需求方审核用——逐文件表）
 
-### 5.1 顶层文件
+### 5.1 顶层文件（v8 收敛三文件）
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
-| Makefile | 总编排薄层：config/certs/env/up/reload/down/logs/check 八目标；check=三探针+总检加总 | 人工 `make <目标>` | compose 引擎 / check.sh / 各服务 Makefile |
-| gateway-net.sample.yaml | 配置单源模板（唯一模板；逐项注释；直接值空串占位） | `make config` 副本为 gateway-net.yaml（需求方填写） | env-render.py |
-| env-render.py | yaml → compose/.env 渲染（凭据零入库；.env=渲染产物零手工编辑） | Makefile env 目标 | compose（environment 注入） |
-| network-prep.py | 三网络门按序准备+状态表（逐门 try/except 不阻断，恒 exit 0）；状态表 → 卷内 reports 子路径 | Makefile up 链 | network-report.py / caddy（app 域读门地址） |
-| network-report.py | 状态表 JSON 终端渲染（逐门成功/跳过+原因+下一步） | Makefile up 尾步 | 终端 |
-| check.sh | 总检：容器态/三探针/证书 汇总报告 → 卷内 logs 子路径 | Makefile check 目标 | 终端 + 卷内 check-report |
+| Makefile | 总编排薄层：config/certs/env/up/reload/down/logs/check 八目标；每目标一行调用 scripts/ 下脚本；check=三探针+总检加总 | 人工 `make <目标>` | scripts/ 各脚本 / compose 引擎 |
+| gateway-net.sample.yaml | 配置单源模板（唯一模板；逐项注释；直接值空串占位） | `make config` 副本为 gateway-net.yaml（需求方填写） | scripts/config/env-render.py |
 | README.md | 使用文档（八命令流+快速开始） | 人工 | 人工 |
 
-### 5.2 compose/
+### 5.2 scripts/（v8 独立脚本目录——四类分类）
+| 文件 | 作用 | 被谁调用 | 消费方 |
+|---|---|---|---|
+| config/env-render.py | 配置渲染类：gateway-net.yaml → compose/.env（凭据零入库；.env=渲染产物零手工编辑） | Makefile env 目标 | compose（environment 注入） |
+| orchestrate/cert-gen.sh | 部署编排类：证书制备（certgen 包装；SAN 按 toml 匹配值）→ 卷内 certs 子路径 | Makefile certs 目标 | caddy（app 域经卷消费） |
+| orchestrate/net-up.sh | 部署编排类：up 序列（.env 校验→compose up→容器内 prep→report 渲染） | Makefile up 目标 | 全链部署流程 |
+| orchestrate/net-reload.sh | 部署编排类：reload 序列（env 重渲染→compose 强制重建） | Makefile reload 目标 | 凭据/配置热生效 |
+| prep/network-prep.py | 网络准备类：三门按序准备+状态表（逐门 try/except 不阻断，恒 exit 0）；状态表 → 卷内 reports 子路径 | net-up.sh（容器内执行） | network-report / caddy（app 域读门地址） |
+| prep/network-report.py | 网络准备类：状态表 JSON 终端渲染（逐门成功/跳过+原因+下一步） | net-up.sh 尾步（容器内执行） | 终端 |
+| check/gateway-net-check.sh | 检测汇总类：总检（容器态/三探针/证书 汇总报告 → 卷内 logs 子路径） | Makefile check 目标 | 终端 + 卷内 check-report |
+
+### 5.3 compose/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | docker-compose.yml | 三网络服务编排（shared 默认；单卷 gateway-net-data+唯一 toml bind ro） | Makefile up/down/logs/check | docker compose 引擎 |
 | compose.host.yml | host override 叠加层（network_mode: host） | `make up` host 形态 / 手工 -f 叠加 | docker compose 引擎 |
 
-### 5.3 services/tailscale/
+### 5.4 services/tailscale/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | tailscale-setup.py | TS 按名流程：join→域名→官方证书拉取；重启幂等刷新输出 | supervisord-tailscale.conf（自启+守护） | MagicDNS 域名 / ts.crt+ts.key → 卷内 certs-ts 子路径 |
-| ts-check.sh | TS 门连通探针（域名解析/证书在位/状态在位） | 本目录 Makefile check；顶层 check.sh | 终端+汇总 |
+| ts-check.sh | TS 门连通探针（域名解析/证书在位/状态在位） | 本目录 Makefile check；scripts/check/gateway-net-check.sh | 终端+汇总 |
 | Makefile | 本服务 start/reload/stop/restart/check（一行调用） | 人工 / 顶层 Makefile | supervisorctl -c supervisord-tailscale.conf |
 | supervisord-tailscale.conf | tailscaled + tailscale-setup 双 program | compose entrypoint | 容器内进程管理（单服务重启隔离） |
 | ts-magicdns-guide.md | TS 手动操作指引（按名流程细节） | 人工查阅 | 人工 |
 | test/ts-check.bats | ts-check 断言（下沉测试） | bats | CI/人工验收 |
 
-### 5.4 services/easytier/
+### 5.5 services/easytier/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | easytier-setup.py | toml 校验+certgen SAN 对齐（按 toml 匹配值动态生成） | Makefile up 链 / 容器内前置 | /etc/easytier/config.toml（bind ro 读） |
-| easytier-check.sh | ET 门探针+就绪判据（按 toml 匹配 tun 设备/IP；局域网发现/ping≥1） | 本目录 Makefile check；顶层 check.sh | 终端+汇总 |
+| easytier-check.sh | ET 门探针+就绪判据（按 toml 匹配 tun 设备/IP；局域网发现/ping≥1） | 本目录 Makefile check；scripts/check/gateway-net-check.sh | 终端+汇总 |
 | Makefile | start/reload/stop/restart/check（et-check） | 人工 / 顶层 Makefile | supervisorctl -c supervisord-easytier.conf |
 | supervisord-easytier.conf | easytier-core 单 program | compose entrypoint | 容器内进程管理（单服务重启隔离） |
 | test/et-check.bats | et-check 断言 | bats | CI/人工验收 |
 
-### 5.5 services/cloudflared/
+### 5.6 services/cloudflared/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | cloudflared-setup.py | tunnel 创建+ingress+DNS CNAME（幂等按名）；重启刷新凭据/状态 | supervisord-cloudflared.conf（自启） | tunnel 凭据 → 卷内子路径 / CF 边缘 |
-| cf-check.sh | CF 门连通探针（tunnel 态/CNAME 在位） | 本目录 Makefile check；顶层 check.sh | 终端+汇总 |
+| cf-check.sh | CF 门连通探针（tunnel 态/CNAME 在位） | 本目录 Makefile check；scripts/check/gateway-net-check.sh | 终端+汇总 |
 | Makefile | start/reload/stop/restart/check（cf-check） | 人工 / 顶层 Makefile | supervisorctl -c supervisord-cloudflared.conf |
 | supervisord-cloudflared.conf | cloudflared-setup（一次性）+ tunnel run（常驻） | compose entrypoint | 容器内进程管理（单服务重启隔离） |
 | test/cf-check.bats | cf-check 断言 | bats | CI/人工验收 |
 
-### 5.6 docs/
+### 5.7 docs/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | design.md | 架构/目录/规范/文件列表/输入输出/凭据来源（本文档） | 人工/PR 审核 | 需求方+实施方 |

@@ -1,31 +1,32 @@
 # gateway-net 迁移指南（migration.md——从 gateway 拆出/路径映射/验收清单）
 
+> v8（2026-12-31，scripts/ 独立脚本目录轮）：8 脚本映射改 scripts/ 分类路径+总检规范化改名 gateway-net-check.sh；顶层收敛三文件。
 > v7（2026-12-31，需求方五项更新轮）：零 runtime/（产物入单卷 gateway-net-data）、零 .env.example（单源模板）同步进映射与验收。
 > 基线=v6：范围收敛后重写，验收三域=8 脚本迁移、引用链、回滚。
 
 ## 1 从 gateway 拆出步骤
-1. 建骨架：mkdir solutions/gateway-net（树形=design.md §3；**零 runtime/ 目录**——产物入卷）。
+1. 建骨架：mkdir solutions/gateway-net（树形=design.md §3；**零 runtime/ 目录**——产物入卷；**顶层零散置脚本**——入 scripts/ 分类目录）。
 2. 8 脚本迁移：按 §2 映射表逐个迁移+落位改造（脚本内引用同步改；落点路径 runtime/*→卷内子路径）。
-3. 检测拆分：gateway services/check.sh 的 TS/CF 段下沉派生 ts-check.sh / cf-check.sh（新文件）；ET 段=easytier-check.sh 平移+就绪判据按 toml 匹配固化。
+3. 检测拆分：gateway services/check.sh 的 TS/CF 段下沉派生 ts-check.sh / cf-check.sh（新文件）；ET 段=easytier-check.sh 平移+就绪判据按 toml 匹配固化；原 check.sh 规范化改名 gateway-net-check.sh 入 scripts/check/。
 4. compose 重写：三网络服务形态（shared 默认+host override 叠加）；单卷 gateway-net-data+唯一 toml bind ro。
-5. Makefile 重写：顶层八目标薄层+per 服务 Makefile（零逻辑）。
+5. Makefile 重写：顶层八目标薄层（一行调用 scripts/ 脚本）+per 服务 Makefile（零逻辑）。
 6. 配置改版：gateway.sample.yaml → gateway-net.sample.yaml（单源模板；键收敛 components.{tailscale,easytier,cloudflared}）→ make config 复制 gateway-net.yaml 填写 → env-render 渲染 .env（零 .env.example）。
 7. 引用链同步：compose / Makefile / supervisord conf / docs 内 gateway→gateway-net 全量改指（§3.2）。
 8. gateway 侧退役：删除清单（§3.3）执行前先零消费实证。
 
 ## 2 路径映射表
 
-### 2.1 8 脚本迁移
+### 2.1 8 脚本迁移（v8 scripts/ 分类路径）
 | # | 原（solutions/gateway/） | 新（solutions/gateway-net/） | 落位改造 |
 |---|---|---|---|
 | 1 | services/tailscale-setup.py | services/tailscale/tailscale-setup.py | 随服务下沉；引用改同目录；落点改卷子路径 |
 | 2 | services/easytier-setup.py | services/easytier/easytier-setup.py | 同上；SAN 按 toml 匹配值 |
 | 3 | services/cloudflared-setup.py | services/cloudflared/cloudflared-setup.py | 同上 |
 | 4 | services/easytier-check.sh | services/easytier/easytier-check.sh | 就绪判据按 toml 匹配固化 |
-| 5 | services/env-render.py | env-render.py | 顶层（凭据渲染唯一入口） |
-| 6 | services/network-prep.py | network-prep.py | 顶层（三门准备编排）；状态表落卷 |
-| 7 | services/network-report.py | network-report.py | 顶层 |
-| 8 | services/check.sh | check.sh | 顶层总检；TS/CF 段下沉派生新文件（ts-check.sh / cf-check.sh） |
+| 5 | services/env-render.py | scripts/config/env-render.py | 配置渲染类（凭据渲染唯一入口） |
+| 6 | services/network-prep.py | scripts/prep/network-prep.py | 网络准备类（三门准备编排）；状态表落卷 |
+| 7 | services/network-report.py | scripts/prep/network-report.py | 网络准备类（状态表渲染） |
+| 8 | services/check.sh | scripts/check/gateway-net-check.sh | 检测汇总类（原顶层 check.sh 规范化改名 <域>-check.sh）；TS/CF 段下沉派生新文件（ts-check.sh / cf-check.sh） |
 
 ### 2.2 产物与配置映射
 | 原 | 新 | 说明 |
@@ -42,8 +43,8 @@
 services/net-discover.py、services/caddy/*.tpl、services/gateway-serve.sh、services/supervisord-app.conf、services/mdns-announce.py、services/route-sync.py、services/selfcheck-reporter.py、services/vpn-reporter.py——随 gateway-app 域方案处置。
 
 ### 2.4 新增文件清单（非迁移，实施期落地）
-compose/compose.host.yml、supervisord-{tailscale,easytier,cloudflared}.conf（取代 gateway supervisord-net.conf 的合一形态）、三份 per 服务 Makefile、ts-check.sh、cf-check.sh、test/*.bats、docs/ 三文档、README.md。
-（零新增项：runtime/ 目录——产物入卷；compose/.env.example——单源模板。）
+compose/compose.host.yml、supervisord-{tailscale,easytier,cloudflared}.conf（取代 gateway supervisord-net.conf 的合一形态；独立 socket）、三份 per 服务 Makefile、ts-check.sh、cf-check.sh、test/*.bats、scripts/orchestrate/{cert-gen,net-up,net-reload}.sh（Makefile 零逻辑包装）、services/entrypoint-net.sh（三 supervisord 实例引导）、docs/ 三文档、README.md。
+（零新增项：runtime/ 目录——产物入卷；compose/.env.example——单源模板；顶层散置脚本——v8 起一律入 scripts/ 分类目录。）
 
 ## 3 验收清单
 
@@ -59,6 +60,8 @@ compose/compose.host.yml、supervisord-{tailscale,easytier,cloudflared}.conf（�
 - [ ] gateway-net 树内 net-discover / caddy 引用=0（边界纪律——归 app 域）。
 - [ ] gateway-net 树内 runtime/ 目录引用=0（裁撤论证/映射表述除外——目录不得作为落点再现）。
 - [ ] gateway-net 树内 .env.example 引用=0（单源模板口径）。
+- [ ] Makefile→scripts/ 调用路径全对齐（分类路径 grep 复核，零失效引用）。
+- [ ] 顶层散置脚本=0（仅 Makefile/gateway-net.sample.yaml/README.md 三文件——.gitignore 仓库元数据除外）。
 - [ ] docs 三文档互相指向正确（design ↔ plan ↔ migration）。
 - [ ] gateway 侧退役执行时：全仓对退役文件的消费引用=0（先证后删）。
 
@@ -70,4 +73,4 @@ compose/compose.host.yml、supervisord-{tailscale,easytier,cloudflared}.conf（�
 ### 3.4 回滚
 - 拆出期回滚：gateway-net 目录为纯新增，gateway 树零改动——回滚=删 solutions/gateway-net 即恢复原状（卷 gateway-net-data 一并清理——按名过滤删除，禁无过滤全量清理）。
 - gateway 侧退役后回滚：git revert 对应退役提交（脚本/编排回位）；卷内产物零入库，零数据回滚需求。
-- 先例：5372e89（gateway-net 首轮实施）经 revert 0c6e863 于 2026-12-31 回退并推送 main，gateway-net 目录恢复原状（与回退前父提交零差异实测）——回滚口径已验证可循。
+- 先例：5372e89（gateway-net 首轮实施）经需求方裁定强卷移除+方案 A 分支重写（force-with-lease，授权执行）——回退/重写双口径均已实操验证。

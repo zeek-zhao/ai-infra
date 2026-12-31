@@ -1,6 +1,7 @@
 # gateway-net 实施计划（plan.md——实施阶段/判据/验证）
 
 > 本文档管实施阶段拆分、执行判据与验证。设计/架构见 design.md；迁移见 migration.md。
+> v8（2026-12-31，scripts/ 独立脚本目录轮）：顶层收敛三文件；脚本分类入 scripts/（config/orchestrate/prep/check）；总检规范化命名 gateway-net-check.sh。
 > v7（2026-12-31，需求方五项更新轮）：单卷 gateway-net-data+零 runtime/；.env.example 删除单源模板；判据按 toml 匹配；重启刷新各自输出。
 > 基线=v6（5372e89 回退后）：范围收敛三网络服务；检测三目标加总 check；每服务独立 supervisord。
 
@@ -8,16 +9,17 @@
 
 | 阶段 | 内容 | 前置 | 完成判据 |
 |---|---|---|---|
-| P1 结构落地 | solutions/gateway-net 骨架：顶层（Makefile / sample yaml / env-render / network-prep / network-report / check.sh）+ compose/ + docs/ + services/{tailscale,easytier,cloudflared}/（各含 Makefile+setup+check+supervisord conf+test/）——**零本地 runtime/、零 .env.example** | — | 目录树与 design.md §3 逐项一致 |
+| P1 结构落地 | solutions/gateway-net 骨架：顶层三文件（Makefile / gateway-net.sample.yaml / README.md）+ scripts/（config/orchestrate/prep/check 四类）+ compose/ + docs/ + services/{tailscale,easytier,cloudflared}/（各含 Makefile+setup+check+supervisord conf+test/）——**零本地 runtime/、零 .env.example、零脚本散落顶层** | — | 目录树与 design.md §3 逐项一致 |
 | P2 compose 叠加 | docker-compose.yml（shared 默认）+ compose.host.yml（host override）；卷纪律=单卷 gateway-net-data（各服务输出+临时数据+state 子路径）+唯一 EASYTIER_CONFIG_FILE toml bind ro | P1 | compose config 校验过；挂载清单复核=1 bind+1 卷 |
-| P3 per 服务 Makefile | 三服务目录 Makefile（start/reload/stop/restart/check）+顶层 Makefile 八目标薄层 | P2 | 每目标一行调用（零逻辑复核过） |
-| P4 检测按服务拆分 | ts-check / et-check / cf-check 各一目标（per 服务 Makefile）；顶层 check=三探针+总检加总汇总 | P3 | make check 单命令出全量汇总 |
-| P5 每网络服务独立 supervisord | supervisord-{tailscale,easytier,cloudflared}.conf 三份不放一块；compose entrypoint 按 conf 起实例 | P2 | 单服务重启隔离实测：restart tailscale 零影响 ET/CF |
+| P3 per 服务 Makefile | 三服务目录 Makefile（start/reload/stop/restart/check）+顶层 Makefile 八目标薄层（一行调用 scripts/ 脚本） | P2 | 每目标一行调用（零逻辑复核过） |
+| P4 检测按服务拆分 | ts-check / et-check / cf-check 各一目标（per 服务 Makefile）；scripts/check/gateway-net-check.sh 总检=三探针+容器态+证书加总 | P3 | make check 单命令出全量汇总 |
+| P5 每网络服务独立 supervisord | supervisord-{tailscale,easytier,cloudflared}.conf 三份不放一块（独立 socket）；entrypoint-net.sh 三实例引导；compose entrypoint 挂接 | P2 | 单服务重启隔离实测：restart tailscale 零影响 ET/CF |
 | P6 测试下沉+回归 | test/*.bats 下沉各服务目录；bats 回归 | P3–P5 | bats 全绿 |
 
 ## 2 关键实施纪律
-- Makefile 零逻辑：目标=一行 shell 调用；python 逻辑独立脚本（design.md §4.2）。
-- 每服务独立 supervisord：一服务一 conf 一实例；`supervisorctl -c <conf> restart <program>`；禁多服务共 conf（单服务重启隔离）。
+- Makefile 零逻辑：目标=一行 shell 调用（调用 scripts/ 下脚本）；python 逻辑独立脚本（design.md §4.2）。
+- scripts/ 分类纪律（v8）：脚本零散落顶层——config/orchestrate/prep/check 四类落位；总检=scripts/check/gateway-net-check.sh。
+- 每服务独立 supervisord：一服务一 conf 一实例（独立 socket 文件）；`supervisorctl -c <conf> restart <program>`；禁多服务共 conf（单服务重启隔离）。
 - 检测目标命名：et-check / ts-check / cf-check 各一目标；check=加总汇总（报告 → 卷内 logs 子路径）。
 - 挂载与卷：唯一 bind=EASYTIER_CONFIG_FILE 指向 toml（ro）；产物零本地目录——全入单卷 gateway-net-data；服务重启时各自 setup 幂等刷新卷内本服务输出子目录（design.md §4.3）。
 - 配置单源模板：sample yaml → make config 副本 → 需求方填写 → env-render 渲染 .env（零手工编辑零 .env.example）。
