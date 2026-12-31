@@ -203,12 +203,13 @@ def main():
         my_ip = (ts(["ip", "-4"]).stdout or "").strip().splitlines()
         my_ip = my_ip[0] if my_ip else ""
         short = TS_NAME.split(".")[0]
-        st, d = api("GET", "/tailnet/-/devices")
-        if st == 200:
+        if st == 200 and not my_ip:
+            log("本机 IP 未获（守护刚起未互联）——跳过残留清理（零自删守卫：无法判本机时不清任何设备）")
+        elif st == 200:
             for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
                 hn = (x.get("hostname") or "").split(".")[0]
                 if (hn == short or hn.startswith(short + "-")) and my_ip not in (x.get("addresses") or []):
-                    log(f"残留清理: id={x.get('id')} name={hn}（本机 IP={my_ip} 排除——status ID 与 API id 属不同空间，按 IP 判本机）")
+                    log(f"残留清理: id={x.get('id')} name={hn}（本机 IP={my_ip} 排除）")
                     rc1, _ = api("POST", f"/device/{x.get('id')}/expire")
                     rc2, _ = api("DELETE", f"/device/{x.get('id')}")
                     log(f"残留 expire rc={rc1} delete rc={rc2}")

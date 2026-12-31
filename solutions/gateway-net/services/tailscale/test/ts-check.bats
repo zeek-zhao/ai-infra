@@ -19,7 +19,12 @@
   grep -q 'TS_CERT_DIR:-' "$f"
 }
 
-@test "ts-check.sh 夹具 json 提取 MagicDNS 域名（无 tailscale 守护时如实失败不误报）" {
+@test "ts-check.sh 夹具 json 提取 MagicDNS 域名（TS_NAME=ts-gw 走精确匹配路径）" {
+  out=$(TS_NAME=ts-gw NET_REPORT_DIR="${BATS_TEST_DIRNAME}/fixtures" TS_CERT_DIR="${BATS_TEST_DIRNAME}/fixtures" bash "${BATS_TEST_DIRNAME}/../ts-check.sh" || true)
+  echo "$out" | grep -q 'MagicDNS 域名=ts-gw.test.ts.net（精确匹配）'
+}
+
+@test "ts-check.sh MagicDNS 变体名如实判红（撞名零漏报）" {
   out=$(NET_REPORT_DIR="${BATS_TEST_DIRNAME}/fixtures" TS_CERT_DIR="${BATS_TEST_DIRNAME}/fixtures" bash "${BATS_TEST_DIRNAME}/../ts-check.sh" || true)
-  echo "$out" | grep -q 'MagicDNS 域名=ts-gw.test.ts.net'
+  echo "$out" | grep -q '变体'
 }
