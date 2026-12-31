@@ -6,11 +6,13 @@
   TS_API_KEY  管理 API（按名查/下线/删）
   TS_NAME     设备名（=TS_HOSTNAME 渲染，默认 gateway）
 
-流程：
+流程（需求方严格门控：重名先下线→检测下线成功→再上线）：
   0) 等 supervisord 托管的 tailscaled socket 在位（60s 超时——零自拉守护）
-  1) state 在位=同节点身份复用（跳过按名删建；同名残留节点清理）；缺失=按名删建
-  2) tailscale up --authkey --hostname（失败冷却重试 60/90/120s——reusable key 频控）
-  3) MagicDNS 域名 + 官方证书拉取（ts.crt/ts.key → 卷内 certs-ts 子路径）+ IPv4
+  1) state 在位=同节点身份复用（同名残留前缀清理；身份零漂移 IP 稳定）；缺失=按名删建
+  2) 按名删建：find（hostname==TS_NAME 精确+前缀变体）→expire→delete→confirm_deleted
+     轮询确认 gone——**API 查询失败=中止 up（不得误判未命中）**；确认失败=中止 up
+  3) join --hostname=TS_NAME 显式 → MagicDNS 域名=API 设备记录权威解析（零 -N 伪造；
+     -N 变体=撞名如实标记 name-collision）→ 官方证书 → IPv4
 状态 → NET_REPORT_DIR/tailscale.json；仅 stdlib；API key 走 Authorization 头零回显。
 """
 import json
@@ -99,10 +101,14 @@ def cert_gate(dns_name):
 
 
 def confirm_deleted(did):
-    """删除后轮询确认 gone（10×2s；超时中止 up——需求方拍板语义）。"""
+    """删除后轮询确认 gone（10×2s；超时=严格门控中止 up——需求方拍板语义）。"""
     for i in range(10):
         time.sleep(2)
-        if not any(str(x.get("id")) == str(did) for x in find_named()):
+        devs = find_named()
+        if devs is None:
+            log("删除确认轮询遇 API 查询失败——中止 up（严格门控）")
+            return False
+        if not any(str(x.get("id")) == str(did) for x in devs):
             log(f"删除确认 gone ✓（轮询 {i+1}/10）")
             return True
         log(f"删除确认轮询 {i+1}/10——设备仍存在")
@@ -112,13 +118,42 @@ def confirm_deleted(did):
 
 
 def find_named():
+    """按名查设备（TS_NAME 精确+前缀变体 gateway-*）。
+
+    API 查询失败 → 返回 None（调用方必须中止——不得当『未命中』吞错）。
+    """
     st, d = api("GET", "/tailnet/-/devices")
+    if st != 200:
+        log(f"API devices 查询失败 rc={st}——严格门控：中止 up（不得误判未命中）")
+        write_state({"ok": False, "mode": "api-devices-fail", "rc": st})
+        return None
     devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
     short = TS_NAME.split(".")[0]
-    return [x for x in devs if (x.get("hostname") or x.get("name", "")).split(".")[0] == short]
+    hits = []
+    for x in devs:
+        hn = (x.get("hostname") or "").split(".")[0]
+        nm = (x.get("name") or "").split(".")[0]
+        if hn == short or hn.startswith(short + "-") or nm == short or nm.startswith(short + "-"):
+            hits.append(x)
+    return hits
 
 
 def dns_name_get():
+    """MagicDNS 域名权威解析：①API 设备记录（hostname==TS_NAME 精确）②Self.dnsName。
+    零 -N 伪造构造（历史缺陷根除——构造名曾误报 gateway-1）；两路未获=置空如实报告。
+    """
+    st, d = api("GET", "/tailnet/-/devices")
+    if st == 200:
+        devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
+        short = TS_NAME.split(".")[0]
+        mine = [x for x in devs if (x.get("hostname") or "").split(".")[0] == short]
+        if len(mine) == 1:
+            name = (mine[0].get("name") or mine[0].get("hostname") or "").rstrip(".")
+            if name:
+                log(f"MagicDNS 域名（API 设备记录权威）: {name}")
+                return name
+        elif len(mine) > 1:
+            log(f"⚠ API 同名设备 {len(mine)} 台（撞名形态）——交严格删建路径清理")
     sj = ts(["status", "--json"])
     try:
         sd = json.loads(sj.stdout or "{}")
@@ -126,17 +161,9 @@ def dns_name_get():
         if dns_name:
             log(f"MagicDNS 域名（Self 直取）: {dns_name}")
             return dns_name
-        suffix = ((sd.get("CurrentTailnet") or {}).get("MagicDNSSuffix") or "").rstrip(".")
-        if suffix:
-            dns_name = f"{TS_NAME}-1.{suffix}"
-            log(f"MagicDNS 域名（HostName+Suffix 构造）: {dns_name}")
-            return dns_name
     except Exception:
         pass
-    st, d = api("GET", "/tailnet/-/devices")
-    for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
-        if (x.get("hostname") or x.get("name", "")).split(".")[0] == TS_NAME.split(".")[0]:
-            return (x.get("name") or x.get("hostname") or "").rstrip(".")
+    log("MagicDNS 域名未能权威确认（API+Self 均未获）——置空如实报告（不伪造 -N 名）")
     return ""
 
 
@@ -146,7 +173,7 @@ def up_with_retry():
     if r.returncode == 0:
         return r
     blob = (r.stdout or "") + (r.stderr or "")
-    if "https://login.tailscale.com" in blob:
+    if "https://" in blob and "login" in blob:
         log("authkey 未通过/需登录——登录 URL 已采集入库态（不回显）")
         write_state({"ok": False, "mode": "login-url"})
         return r
@@ -173,34 +200,38 @@ def main():
     # 1) state 在位=身份复用（IP 稳定/证书缓存随 state）；缺失=按名删建
     if os.path.isfile(os.path.join(TS_STATE_DIR, "tailscaled.state")):
         log("tailscaled state 在位——同节点身份复用，跳过按名删建（IP 稳定）")
-        try:
-            sj = ts(["status", "--json"])
-            self_id = str((json.loads(sj.stdout or "{}").get("Self") or {}).get("ID", ""))
-        except Exception:
-            self_id = ""
+        my_ip = (ts(["ip", "-4"]).stdout or "").strip().splitlines()
+        my_ip = my_ip[0] if my_ip else ""
         short = TS_NAME.split(".")[0]
         st, d = api("GET", "/tailnet/-/devices")
-        for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
-            hn = (x.get("hostname") or x.get("name", "")).split(".")[0]
-            if hn.startswith(short) and str(x.get("id")) != self_id:
-                log(f"残留清理: id={x.get('id')} name={hn}")
-                rc1, _ = api("POST", f"/device/{x.get('id')}/expire")
-                rc2, _ = api("DELETE", f"/device/{x.get('id')}")
-                log(f"残留 expire rc={rc1} delete rc={rc2}")
-                time.sleep(2)
+        if st == 200:
+            for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
+                hn = (x.get("hostname") or "").split(".")[0]
+                if (hn == short or hn.startswith(short + "-")) and my_ip not in (x.get("addresses") or []):
+                    log(f"残留清理: id={x.get('id')} name={hn}（本机 IP={my_ip} 排除——status ID 与 API id 属不同空间，按 IP 判本机）")
+                    rc1, _ = api("POST", f"/device/{x.get('id')}/expire")
+                    rc2, _ = api("DELETE", f"/device/{x.get('id')}")
+                    log(f"残留 expire rc={rc1} delete rc={rc2}")
+                    time.sleep(2)
+        else:
+            log(f"复用分支残留清理 API 查询失败 rc={st}（本机身份不受影响——继续）")
     else:
         hits = find_named()
+        if hits is None:
+            return 0
         for d in hits:
             did = d.get("id")
-            log(f"按名命中: id={did} name={d.get('hostname', '?')[:30]}")
+            log(f"按名命中: id={did} hostname={d.get('hostname', '?')[:30]}")
             st, _ = api("POST", f"/device/{did}/expire")
             log(f"下线(expire) rc={st}")
             if st != 200:
+                log(f"expire 失败 rc={st}——中止 up（防双节点·严格门控）")
                 write_state({"ok": False, "mode": "expire-fail", "rc": st})
                 return 0
             st, _ = api("DELETE", f"/device/{did}")
             log(f"删除(delete) rc={st}")
             if st != 200:
+                log(f"删除失败 rc={st}——中止 up（防双节点·严格门控）")
                 write_state({"ok": False, "mode": "delete-fail", "rc": st})
                 return 0
             if not confirm_deleted(str(did)):
@@ -213,8 +244,13 @@ def main():
     if r.returncode != 0:
         write_state({"ok": False, "mode": "error", "detail": ((r.stdout or "") + (r.stderr or ""))[-200:]})
         return 1
-    # 3) MagicDNS 域名+官方证书+IPv4
+    # 3) MagicDNS 域名（API 权威）+变体撞名严格标记+官方证书+IPv4
     dns_name = dns_name_get()
+    short = TS_NAME.split(".")[0]
+    if dns_name and dns_name.split(".")[0] != short:
+        log(f"⚠ MagicDNS 名变体撞名（{dns_name}）——按需方严格门控标记 name-collision（变体设备由严格删建路径清理后重 join）")
+        write_state({"ok": False, "mode": "name-collision", "dns_name": dns_name})
+        return 0
     cert_ok = cert_gate(dns_name) if dns_name else False
     ip4 = ""
     for _ in range(30):

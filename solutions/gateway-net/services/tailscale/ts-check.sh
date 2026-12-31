@@ -24,7 +24,15 @@ try: print(json.load(open(sys.argv[1])).get("dns_name",""))
 except Exception: print("")
 PY
 )
-[ -n "$dns" ] && ok "MagicDNS 域名=$dns" || bad "MagicDNS 域名" "未获（MagicDNS/HTTPS 管理面开关核对——ts-magicdns-guide.md）"
+short="${TS_NAME:-gateway}"
+base=${dns%%.*}
+if [ -n "$dns" ] && [ "$base" = "$short" ]; then
+  ok "MagicDNS 域名=$dns（精确匹配）"
+elif [ -n "$dns" ]; then
+  bad "MagicDNS 域名" "=$dns 变体（期望 $short.<tailnet> 精确——变体即撞名）"
+else
+  bad "MagicDNS 域名" "未获（MagicDNS/HTTPS 管理面开关核对——ts-magicdns-guide.md）"
+fi
 crt="$CERT_DIR/ts.crt"
 if [ -f "$crt" ]; then
   d=$(openssl x509 -in "$crt" -noout -enddate 2>/dev/null | cut -d= -f2)
