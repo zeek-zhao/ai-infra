@@ -75,6 +75,20 @@ def cert_gate(dns_name):
         return False
 
 
+def confirm_deleted(did):
+    """删除后轮询确认 gone（api devices 复查——超时报错中止；需求方拍板语义）。"""
+    for _try in range(10):
+        time.sleep(2)
+        hits2 = find_named()
+        if not any(str(x.get("id")) == str(did) for x in hits2):
+            log(f"删除确认 gone ✓（轮询 {_try+1}/10）")
+            return True
+        log(f"删除确认轮询 {_try+1}/10——设备仍存在")
+    log("删除确认超时——设备仍在 tailnet（中止 up）")
+    write_state({"ok": False, "mode": "delete-confirm-fail"})
+    return False
+
+
 def find_named():
     st, d = api("GET", "/tailnet/-/devices")
     devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
@@ -127,6 +141,9 @@ def main():
             if st != 200:
                 log(f"删除失败 rc={st}——中止 up（防双节点）")
                 write_state({"ok": False, "mode": "delete-fail", "rc": st})
+                return 0
+            if not confirm_deleted(str(did)):
+                write_state({"ok": False, "mode": "delete-confirm-fail"})
                 return 0
             time.sleep(2)
         if not hits:
