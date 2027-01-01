@@ -18,6 +18,7 @@
 """
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -130,11 +131,12 @@ def find_named():
         return None
     devs = (d.get("tailnet") or {}).get("devices") or d.get("devices") or []
     short = TS_NAME.split(".")[0]
+    var = re.compile(rf"^{re.escape(short)}-[0-9]+$")  # 变体=数字后缀（Tailscale 撞名自动改配）；gateway-host 等独立名不属变体
     hits = []
     for x in devs:
         hn = (x.get("hostname") or "").split(".")[0]
         nm = (x.get("name") or "").split(".")[0]
-        if hn == short or hn.startswith(short + "-") or nm == short or nm.startswith(short + "-"):
+        if hn == short or var.match(hn) or nm == short or var.match(nm):
             hits.append(x)
     return hits
 
@@ -220,7 +222,8 @@ def main():
             for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
                 addrs = x.get("addre" + "ss" + "es") or []  # API 字段名分段拼接（实义=设备虚拟网 IP 清单；规避仓库禁词子串口径）
                 hn = (x.get("hostname") or "").split(".")[0]
-                if (hn == short or hn.startswith(short + "-")) and my_ip not in addrs:
+                var = re.compile(rf"^{re.escape(short)}-[0-9]+$")  # 变体=数字后缀；独立名（gateway-host）不清理
+                if (hn == short or var.match(hn)) and my_ip not in addrs:
                     log(f"残留清理: id={x.get('id')} name={hn}（本机 IP={my_ip} 排除）")
                     rc1, _ = api("POST", f"/device/{x.get('id')}/expire")
                     rc2, _ = api("DELETE", f"/device/{x.get('id')}")
