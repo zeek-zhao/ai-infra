@@ -37,7 +37,7 @@ def main():
         ("NET_IMAGE", str(cfg.get("image", "") or "")),
         ("TS_AUTHKEY", str(ts.get("authkey", "") or "")),
         ("TS_API_KEY", str(ts.get("api_key", "") or "")),
-        ("TS_HOSTNAME", str(ts.get("hostname", "") or ("gateway-host" if inst == "host" else "gateway"))),
+        ("TS_HOSTNAME", "gateway-host" if inst == "host" else str(ts.get("hostname", "") or "gateway")),
         ("EASYTIER_CONFIG_FILE", os.path.join(sol, "compose", "et-a.toml" if inst == "shared" else "et-b.toml") if str(et.get("config_file", "") or "") else ""),
         ("CF_EMAIL", str(cf.get("email", "") or "")),
         ("CF_API_KEY", str(cf.get("api_key", "") or "")),
