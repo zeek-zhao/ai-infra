@@ -81,21 +81,37 @@ def main():
     rows = registry.get("containers") or []
     status = read_json(f"{net_data}/reports/network-status.json") or []
     ts_host, et_ip = gate_sources(net_data, host_ips)
+    probe = read_json(f"{app_data}/discover/gates-probe.json") or {}
+    pgates = probe.get("gates") or {}
+    probe_ts = str(probe.get("ts", "")) or "尚未采集"
+    try:
+        status_ts = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(os.path.getmtime(f"{net_data}/reports/network-status.json")))
+    except Exception:
+        status_ts = "未知"
     host_rows = [r for r in rows if r.get("name") == "host"]
     container_rows = [r for r in rows if r.get("name") != "host"]
 
     def render_rows(block, key):
         out = []
         if key == "gates":
-            for r in status:
-                url = str(r.get("url", "") or "")
-                st = str(r.get("status", ""))
+            sname = {"lan": None, "ts": "Tailscale", "et": "EasyTier", "cf": "cloudflared"}
+            for key2, label in (("lan", "LAN（app 域）"), ("ts", "Tailscale"), ("et", "EasyTier"), ("cf", "cloudflared")):
+                p = pgates.get(key2) or {}
+                srow = next((r for r in status if r.get("gate") == sname[key2]), None) if sname[key2] else None
+                if p.get("ok") is True:
+                    pcell, pcls = f"● 就绪（{p.get('addr', '')}）", "ok"
+                elif p.get("ok") is False:
+                    pcell, pcls = f"○ 未达（{p.get('addr', '')}）", "bad"
+                else:
+                    pcell, pcls = "—（未启用/未采集）", "meta"
+                sst = (srow or {}).get("status", "")
                 out.append(block
-                           .replace("{{gate}}", esc(r.get("gate")))
-                           .replace("{{status_class}}", "ok" if st == "成功" else "bad")
-                           .replace("{{status}}", esc(st))
-                           .replace("{{url_cell}}", f'<a href="{esc(url)}">{esc(url)}</a>' if url else "—")
-                           .replace("{{reason}}", esc(r.get("reason"))))
+                           .replace("{{gate}}", esc(label))
+                           .replace("{{probe_class}}", pcls)
+                           .replace("{{probe_cell}}", pcell)
+                           .replace("{{status_class}}", "ok" if sst == "成功" else ("bad" if srow else "meta"))
+                           .replace("{{status}}", esc(sst or ("—" if not sname[key2] else "无记录")))
+                           .replace("{{reason}}", esc((srow or {}).get("reason", ""))))
         elif key == "nets":
             counts = {n: 0 for n in nets_cfg}
             for r in container_rows:
@@ -104,13 +120,19 @@ def main():
             for net in sorted(counts):
                 out.append(block.replace("{{network}}", esc(net)).replace("{{count}}", str(counts[net])))
         elif key == "containers":
-            src = ([{"name": "host（宿主条目）", "network": "host", "ip": " ".join(host_ips)}] if host_rows else [])
+            src = ([{"name": "host（宿主条目）", "network": "host", "ip": " ".join(host_ips), "ports": []}] if host_rows else [])
             src += container_rows
             for r in src:
+                ports = r.get("ports") or []
+                internal = ", ".join(str(p.get("PrivatePort")) for p in ports
+                                     if p.get("Type") == "tcp" and p.get("PrivatePort")) or "—"
+                pub = ", ".join(f"{p['PublicPort']}/{p.get('Type')}" for p in ports if p.get("PublicPort")) or "—"
                 out.append(block
                            .replace("{{name}}", esc(r.get("name")))
                            .replace("{{network}}", esc(r.get("network")))
-                           .replace("{{ip}}", esc(r.get("ip"))))
+                           .replace("{{ip}}", esc(r.get("ip")))
+                           .replace("{{internal_ports}}", internal)
+                           .replace("{{published}}", pub))
         return out
 
     with open(TMPL, encoding="utf-8") as fh:
@@ -131,6 +153,8 @@ def main():
     et_ip_v = et_ip or "未就绪（状态表 EasyTier 行无 url 且证书 SAN 无 ET 项）"
     page = (page.replace("{{INSTANCE_LABEL}}", esc(instance_label(net_mode)))
                 .replace("{{GENERATED_AT}}", esc(time.strftime("%Y-%m-%d %H:%M:%S %z")))
+                .replace("{{PROBE_TS}}", esc(probe_ts))
+                .replace("{{STATUS_TS}}", esc(status_ts))
                 .replace("{{TS_NODE}}", esc(ts_node))
                 .replace("{{ET_IP}}", esc(et_ip_v))
                 .replace("{{HOST_LAN_IPS}}", esc(" ".join(host_ips)) or "—")

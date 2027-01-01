@@ -70,6 +70,8 @@
 - 证书口径对接实态：条目 tls: gate=卷 certs/gateway-net.crt（SAN 全覆盖 LAN/ET/gateway-net.lan）；tls: ts=卷 certs-ts/ts.crt（TS 官方——按实例各自 MagicDNS 域名；条件产物判据见 §1.2.2）。
 - 种子先行零报错时序：渲染链在 caddy 启动前保证种子产物在卷（Caddyfile+片段+NET 页面首版）——判据不过=拦截报错（详见 plan.md §3 时序链）。
 - 静态/动态双轨保留：静态轨=caddy_sites 渲染片段（含 NET 页面直出）；动态轨=discover 反代段（勿手改标记区）。
+- **healthz 职责（实施定稿）**：提供者=caddy 各门站点静态 `respond /healthz "gateway-app <实例> OK" 200`（种子四站点各一）；检查=TLS 终结+进程活+站点路由命中（SNI/Host 匹配）；不检查=后端服务与网络层连通（ET/TS 网络层=net 侧探针职责——分层口径）；使用方=app caddy-check 三门探针/需求方远程验收连通探针/外部监控（只读 GET）。
+- **门站点渲染统一计划（render_gate 循环化）**：LAN/TS/ET 三门统一为 render_gate(gate, addr, cert_pair) 渲染循环（现模板条件块标记制）；CF 门预留 `#BEGIN_CF_SITE/#END_CF_SITE` 标记（凭据就绪即插，net 侧 CF setup 就绪为零改动前提）；caddy_sites gate 字段扩展 `cf`（all/lan/ts/et/cf）；检测 probe(host,ip,port,path) 已单点复用三门（caddy-check）——CF 探针同函数即插；net 侧 ts/et/cf 三脚本不动（net 域资产）。
 
 ### 1.5 NET 状态页面（新需求设计章）
 - **定位**：caddy 直出 `/net/*` 链接页——本实例网络状态一览：net-discover 名录/网络清单/各容器 IP+宿主 IP/门状态/TS 节点/ET IP。
@@ -111,6 +113,10 @@
 | 消费卷挂载 | — | gateway-net-data(-host-data) :ro 单挂载 | 只读消费零写回 ✓ |
 
 - 跨域全链编排不归本方案单方（三门 200 端到端=双域联调项）；app 自身编排=顶层 Makefile 命令流（A 链+B 链）。
+
+#### 代码共用面与隔离面清单（host/shared 双实例——实施定稿）
+- **代码共用面（单源参数化，零复制）**：env-render.py / app-up.sh / app-reload.sh / gateway-app-check.sh（`[shared|host]` 实例参数+NET_CT_NAME 覆写）+渲染链（NET_MODE env 分述）+Makefile A 链/B 链同薄层形态+gateway-app.yaml 单源（A/B 共用，实例差异仅 net_discover.net_mode 渲染覆写）。
+- **隔离面（五面零共享）**：①netns——A=共享 gateway-net 栈（TS/ET 直达）/B=宿主栈（LAN 全门直达）②消费卷——gateway-net-data / gateway-net-host-data 各 :ro external ③产物卷+名录/页面——gateway-app-data / gateway-app-host-data 各自独立 ④容器/项目名——gateway-app / gateway-app-host ⑤supervisord socket——各自容器内 /run/supervisord-{discover,caddy}.sock。跨实例零扰动实测佐证（restart B→A StartedAt/PID 不变）。
 
 ## 3 目录树全景（per 服务自包含）
 

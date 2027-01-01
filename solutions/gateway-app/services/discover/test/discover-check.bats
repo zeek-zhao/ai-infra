@@ -8,6 +8,7 @@ setup() {
   mkdir -p "$TMP/app/discover" "$TMP/app/net-page" "$TMP/net-data/reports"
   cp "$FIX/registry.json" "$TMP/app/discover/registry.json"
   cp "$FIX/net-data/reports/network-status.json" "$TMP/net-data/reports/network-status.json"
+  cp "$FIX/gates-probe.json" "$TMP/app/discover/gates-probe.json"
 }
 teardown() { rm -rf "$TMP"; }
 
@@ -47,4 +48,25 @@ render_page() { # render_page <net_mode>
   run render_page shared
   [ "$status" -eq 0 ]
   grep -q '未就绪' "$TMP/app/net-page/index.html"
+}
+
+@test "net-page-render: 门状态双列（实测态×状态表）+自查行+net 建议项注记" {
+  run render_page shared
+  [ "$status" -eq 0 ]
+  grep -q '实测态（app 探针）' "$TMP/app/net-page/index.html"
+  grep -q '● 就绪' "$TMP/app/net-page/index.html"
+  grep -q '○ 未达（10.126.126.11/healthz）' "$TMP/app/net-page/index.html"
+  grep -q 'prep 时点产物' "$TMP/app/net-page/index.html"
+  grep -q 'net 域建议项' "$TMP/app/net-page/index.html"
+  grep -q 'LAN（app 域）' "$TMP/app/net-page/index.html"
+  grep -q '—（未启用/未采集）' "$TMP/app/net-page/index.html"
+}
+
+@test "net-page-render: 名录端口两列（容器内端口/对外映射）+端口缺省口径" {
+  run render_page host
+  [ "$status" -eq 0 ]
+  grep -q '<th>容器内端口</th>' "$TMP/app/net-page/index.html"
+  grep -q '<th>对外映射（宿主）</th>' "$TMP/app/net-page/index.html"
+  grep -q '7681, 22' "$TMP/app/net-page/index.html"
+  grep -q '7681/tcp, 2222/tcp' "$TMP/app/net-page/index.html"
 }

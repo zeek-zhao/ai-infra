@@ -19,12 +19,14 @@ a{color:#2b6cb0;text-decoration:none}
 <body>
 <h1>gateway-app NET 状态页面</h1>
 <p class="meta">生成时间: {{GENERATED_AT}} · 实例: {{INSTANCE_LABEL}} · 数据源: discover registry.json + 消费卷 network-status.json（net 写/app 只读）</p>
+<p class="meta">自查: 本页由 discover 渲染静态直出（零 reload）· 门实测态=app 探针（{{PROBE_TS}}）· net 状态表=prep 时点产物（{{STATUS_TS}}）· 新容器上线/门变化随事件+{{REFRESH_SECS}}s 周期自动刷新</p>
 
-<h2>门状态（network-status.json）</h2>
+<h2>门状态（双列：app 实测态 × net 状态表）</h2>
+<p class="meta">实测态=discover 对三门 healthz 探针（app serving 视角）；net 状态表=net 侧 prep 时点产物（up/reload 时产出——时序上可能滞后于就绪，实测列为准）。net 域建议项：状态表刷新机制改进（prep 周期化/就绪补写）＝net 域另轮裁定（app 零触碰）。</p>
 <table>
-<tr><th>门</th><th>状态</th><th>地址</th><th>说明</th></tr>
+<tr><th>门</th><th>实测态（app 探针）</th><th>net 状态表（prep 时点）</th><th>状态表说明（reason/hint 保留）</th></tr>
 <!--BEGIN_ROWS:gates-->
-<tr><td>{{gate}}</td><td class="{{status_class}}">{{status}}</td><td>{{url_cell}}</td><td>{{reason}}</td></tr>
+<tr><td>{{gate}}</td><td class="{{probe_class}}">{{probe_cell}}</td><td class="{{status_class}}">{{status}}</td><td>{{reason}}</td></tr>
 <!--END_ROWS:gates-->
 </table>
 
@@ -43,11 +45,11 @@ a{color:#2b6cb0;text-decoration:none}
 <!--END_ROWS:nets-->
 </table>
 
-<h2>名录明细（容器名称→IP，含宿主条目）</h2>
+<h2>名录明细（容器名称→IP+端口，含宿主条目）</h2>
 <table>
-<tr><th>名称</th><th>网络</th><th>IP</th></tr>
+<tr><th>名称</th><th>网络</th><th>IP</th><th>容器内端口</th><th>对外映射（宿主）</th></tr>
 <!--BEGIN_ROWS:containers-->
-<tr><td>{{name}}</td><td>{{network}}</td><td>{{ip}}</td></tr>
+<tr><td>{{name}}</td><td>{{network}}</td><td>{{ip}}</td><td>{{internal_ports}}</td><td>{{published}}</td></tr>
 <!--END_ROWS:containers-->
 </table>
 

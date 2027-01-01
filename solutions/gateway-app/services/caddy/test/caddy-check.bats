@@ -54,3 +54,19 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir]
   grep -q 'https://home.gateway.lan:443' "$TMP/app/caddy/Caddyfile"
   grep -q 'reverse_proxy 10.22.67.214:8080' "$TMP/app/caddy/Caddyfile"
 }
+
+@test "caddy-render: 显式 :80→:443 301 重定向站点（消 308→:8000 歧义）" {
+  run render '[]' true
+  [ "$status" -eq 0 ]
+  grep -q 'http://:80 {' "$TMP/app/caddy/Caddyfile"
+  grep -q 'redir https://{host}{uri} 301' "$TMP/app/caddy/Caddyfile"
+}
+
+@test "caddy-render: 名录端口缺省 upstream=首 internal TCP 端口+published 候选注释" {
+  cp "$FIX/registry-ports.json" "$TMP/app/discover/registry.json"
+  run render '[]' true
+  [ "$status" -eq 0 ]
+  grep -q 'reverse_proxy 172.18.0.9:7681' "$TMP/app/caddy/discover.caddy"
+  grep -q '# published 候选' "$TMP/app/caddy/discover.caddy"
+  grep -q 'devbox-b: 22→0.0.0.0:2222/tcp' "$TMP/app/caddy/discover.caddy"
+}

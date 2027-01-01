@@ -185,14 +185,20 @@ def main():
     seg.append("# END caddy_sites")
     atom(f"{caddy_dir}/sites.caddy", "\n".join(seg) + "\n")
 
-    # discover.caddy：名录反代段（事件期由 net-discover 刷新）
+    # discover.caddy：名录反代段（事件期由 net-discover 刷新）——上游端口=名录首个 internal TCP 端口（零猜测）
     seg = ["# BEGIN ai-infra-discover（发现器渲染——勿手改）",
-           f"# 动态轨上游端口口径=DISCOVER_UPSTREAM_PORT（缺省 80）；显式端口走 caddy_sites 条目"]
+           "# 动态轨上游端口=名录该容器首个 internal TCP 端口（Ports 字段）；无端口回落 DISCOVER_UPSTREAM_PORT",
+           "# published 候选（宿主级反代——经 HOST_LAN_IPS:published 可达）:"]
     for r in rows:
-        name, ip = r.get("name", ""), r.get("ip", "")
+        name, ip, ports = r.get("name", ""), r.get("ip", ""), r.get("ports") or []
         if not name or not ip:
             continue
-        seg += [f"handle_path /{name}/* {{", f"\treverse_proxy {ip}:{upstream_port}", "}"]
+        internal = next((str(p.get("PrivatePort")) for p in ports
+                         if p.get("Type") == "tcp" and p.get("PrivatePort")), upstream_port)
+        seg += [f"handle_path /{name}/* {{", f"\treverse_proxy {ip}:{internal}", "}"]
+        for p in ports:
+            if p.get("PublicPort"):
+                seg.append(f"#   {name}: {p.get('PrivatePort')}→{p.get('IP', '0.0.0.0')}:{p['PublicPort']}/{p.get('Type')}")
     seg.append("# END ai-infra-discover")
     atom(f"{caddy_dir}/discover.caddy", "\n".join(seg) + "\n")
 
