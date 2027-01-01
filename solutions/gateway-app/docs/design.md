@@ -39,6 +39,7 @@
 | check-report（net 总检） | logs/check-report.txt | net 侧总检汇总追加日志 | app check 交叉引用（可选） |
 | shared-conf（预留交接） | shared-conf/ | **当前实态零写入物——不作消费依据**（net v8 预留交接子路径；启用另轮契约） | — |
 
+- **门地址源口径（实施定稿——v3 验证）**：TS/ET 门地址=①状态表 url（成功行）→②旁证回退（tailscale.json 的 dns_name/ip4、easytier.json ok——setup 幂等刷新产物，新于状态表 prep 二手汇总；实态校正过 B 卷状态表携带兄弟实例旧值）→③ET 证书 SAN IP 项排除 LAN 首址推导（cert-gen SAN=LAN 首址+ET 同源规则，零网段硬编码）——三源皆卷内 net 产出，零 toml 解析；渲染链（caddy-render/net-page-render）与探针（caddy-check）同源同口径。
 - **条件产物纪律**：certs-ts 为条件产物（官方证书未拉取时目录为空——A 实例实态即空）——消费判据=「在场才消费」：在位→渲染 TS 门官方证书站点；缺失→TS 门站点不渲染（降级 certs 门证书或跳过），check 如实报「未在位」，零猜测零默认值兜底。
 - 解耦铁律维持：app 零 toml 解析、零 gate_ip 键、零 net 侧 yaml/.env 读取——门 IP/域名一律经卷内状态表与证书消费。
 
