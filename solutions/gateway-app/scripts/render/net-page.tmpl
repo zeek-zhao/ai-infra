@@ -53,6 +53,16 @@ a{color:#2b6cb0;text-decoration:none}
 <!--END_ROWS:containers-->
 </table>
 
+<!--BEGIN_SECTION:services-->
+<h2>服务入口（本实例承载）</h2>
+<table>
+<tr><th>服务</th><th>链接</th><th>说明</th></tr>
+<!--BEGIN_ROWS:services-->
+<tr><td>{{svc_name}}</td><td><a href="{{svc_link}}">{{svc_link}}</a></td><td>{{svc_desc}}</td></tr>
+<!--END_ROWS:services-->
+</table>
+<!--END_SECTION:services-->
+
 <p class="meta">刷新: discover 事件触发+周期兜底（{{REFRESH_SECS}}s）——静态原子替换零 reload · 设计: docs/design.md §1.5</p>
 </body>
 </html>

@@ -1,0 +1,8 @@
+# BEGIN service: {{NAME}}（devbox 开发终端——path 前缀形态；ttyd websocket=caddy 原生 upgrade 透传）
+@{{NAME}}_no_slash path {{PATH_BASE}}
+redir @{{NAME}}_no_slash {{PATH_BASE}}/ 301
+handle_path {{PATH}} {
+	reverse_proxy {{UPSTREAM}}
+}
+# ws 透传口径：ttyd 走 websocket 升级——caddy reverse_proxy 原生支持（零额外配置）
+# END service: {{NAME}}

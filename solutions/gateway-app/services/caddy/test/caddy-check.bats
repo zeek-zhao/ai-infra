@@ -10,10 +10,11 @@ setup() {
 }
 teardown() { rm -rf "$TMP"; }
 
-render() { # render <caddy_sites_json> <net_page> [net_data_dir]
-  NET_DATA_DIR="${3:-$FIX/net-data}" APP_DATA_DIR="$TMP/app" NET_MODE=shared \
+render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode]
+  NET_DATA_DIR="${3:-$FIX/net-data}" APP_DATA_DIR="$TMP/app" NET_MODE="${4:-shared}" \
   LAN_PORT=8000 DISCOVER_NETWORKS="ai-infra-net" CADDY_SITES="$1" NET_PAGE="$2" \
   HOST_LAN_IPS="10.22.67.214" CADDY_TMPL="$SCRIPTS_DIR/render/Caddyfile.tmpl" \
+  CADDY_TEMPLATES_DIR="$(dirname "$SCRIPTS_DIR")/templates/caddy" \
   python3 "$SCRIPTS_DIR/render/caddy-render.py"
 }
 
@@ -77,4 +78,31 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir]
   grep -q 'reverse_proxy 172.18.0.9:7681' "$TMP/app/caddy/discover.caddy"
   grep -q '# published 候选' "$TMP/app/caddy/discover.caddy"
   grep -q 'devbox-b: 22→0.0.0.0:2222/tcp' "$TMP/app/caddy/discover.caddy"
+}
+
+@test "caddy-render: 三服务模板选择器（B 实例 host 渲染 /dsh /magpie /mcp 注入）" {
+  SITES='[{"name":"devbox","template":"devbox-dsh","path":"/dsh","upstream":"devbox-dsh:8081","instance":"host"},{"name":"devbox-ttyd","template":"devbox-dsh","path":"/dsh/ttyd","upstream":"devbox-dsh:7681","instance":"host"},{"name":"magpie","template":"magpie-gw","path":"/magpie","upstream":"magpie-gw:3425","instance":"host"},{"name":"mcp","template":"mcp-gw","path":"/mcp","upstream":"mcp-gw:80","instance":"host"}]'
+  run render "$SITES" true "$FIX/net-data" host
+  [ "$status" -eq 0 ]
+  grep -q 'handle_path /dsh/\* {' "$TMP/app/caddy/sites.caddy"
+  grep -q 'reverse_proxy devbox-dsh:8081' "$TMP/app/caddy/sites.caddy"
+  grep -q 'handle_path /dsh/ttyd/\* {' "$TMP/app/caddy/sites.caddy"
+  grep -q 'reverse_proxy devbox-dsh:7681' "$TMP/app/caddy/sites.caddy"
+  grep -q 'handle_path /magpie/\* {' "$TMP/app/caddy/sites.caddy"
+  grep -q 'handle_path /mcp/\* {' "$TMP/app/caddy/sites.caddy"
+  grep -q 'flush_interval -1' "$TMP/app/caddy/sites.caddy"
+  grep -q 'redir @devbox_no_slash /dsh/ 301' "$TMP/app/caddy/sites.caddy"
+}
+
+@test "caddy-render: 实例隔离（A 实例 shared 零三服务路由+NET 页注入保持）" {
+  SITES='[{"name":"devbox","template":"devbox-dsh","path":"/dsh","upstream":"devbox-dsh:8081","instance":"host"},{"name":"mcp","template":"mcp-gw","path":"/mcp","upstream":"mcp-gw:80","instance":"host"}]'
+  run render "$SITES" true "$FIX/net-data" shared
+  [ "$status" -eq 0 ]
+  if grep -q 'handle_path /dsh/\*' "$TMP/app/caddy/sites.caddy"; then
+    flunk "A 实例（shared）渲染了 host 专属服务路由——隔离破坏"
+  fi
+  if grep -q 'handle_path /mcp/\*' "$TMP/app/caddy/sites.caddy"; then
+    flunk "A 实例（shared）渲染了 /mcp 路由——隔离破坏"
+  fi
+  grep -q 'handle_path /net/\*' "$TMP/app/caddy/sites.caddy"
 }

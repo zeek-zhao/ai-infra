@@ -15,6 +15,7 @@ import subprocess
 import sys
 
 TMPL = os.environ.get("CADDY_TMPL", "/opt/ai-infra/scripts/render/Caddyfile.tmpl")
+TEMPLATES_DIR = os.environ.get("CADDY_TEMPLATES_DIR", "/opt/ai-infra/templates/caddy")
 
 
 def cert_san_ips(path):
@@ -144,6 +145,9 @@ def main():
         host = str(s.get("host", "")).strip()
         if not host:
             continue
+        inst_scope = str(s.get("instance", "all")).strip() or "all"
+        if inst_scope != "all" and inst_scope != instance:
+            continue  # 实例隔离口径
         name = str(s.get("name", "")).strip() or "site"
         kind = str(s.get("kind", "proxy")).strip() or "proxy"
         path = str(s.get("path", "")).strip() or f"/{name}/*"
@@ -175,17 +179,39 @@ def main():
     n_path = 0
     for s in sites:
         name = str(s.get("name", "")).strip()
-        if not name or str(s.get("host", "")).strip():
+        if not name:
             continue
+        inst_scope = str(s.get("instance", "all")).strip() or "all"
+        if inst_scope != "all" and inst_scope != instance:
+            continue  # 实例隔离——非本实例条目不渲染路由（A/B 门不混用拍板口径）
+        if str(s.get("host", "")).strip():
+            continue  # host 站点条目走 HOST_SITES 段
         kind = str(s.get("kind", "proxy")).strip() or "proxy"
-        path = str(s.get("path", "")).strip() or f"/{name}/*"
-        seg.append(f"# site: {name}（kind={kind}）")
+        path = str(s.get("path", "")).strip() or f"/{name}"
+        path = path.rstrip("/") or f"/{name}"
+        path_match = f"{path}/*"
+        path_base = path
+        tmpl_name = str(s.get("template", "")).strip()
+        desc = str(s.get("description", "")).strip()
+        seg.append(f"# site: {name}（kind={kind} instance={inst_scope}）")
         if kind == "static":
             root = str(s.get("root", "")).strip() or f"{app_data}/sites/{name}"
-            seg += [f"handle_path {path} {{", f"\troot * {root}", "\tfile_server", "}"]
+            seg += [f"handle_path {path_match} {{", f"\troot * {root}", "\tfile_server", "}"]
         else:
             up = resolve_upstream(s.get("upstream", ""), rows, host_ips)
-            seg += [f"handle_path {path} {{", f"\treverse_proxy {up}", "}"]
+            if tmpl_name:
+                try:
+                    with open(os.path.join(TEMPLATES_DIR, f"{tmpl_name}.tmpl"), encoding="utf-8") as fh:
+                        body = fh.read()
+                    body = (body.replace("{{NAME}}", name).replace("{{PATH}}", path_match)
+                                .replace("{{PATH_BASE}}", path_base)
+                                .replace("{{UPSTREAM}}", up).replace("{{DESCRIPTION}}", desc))
+                    seg.append(body)
+                except Exception as exc:
+                    seg.append(f"# site: {name} 模板缺失回退 generic（{tmpl_name}: {str(exc)[:60]}）")
+                    seg += [f"handle_path {path_match} {{", f"\treverse_proxy {up}", "}"]
+            else:
+                seg += [f"handle_path {path_match} {{", f"\treverse_proxy {up}", "}"]
         n_path += 1
     if net_page:
         seg.append("# NET 页面直出（net_discover.net_page=true 自动注入——discover 渲染刷新）")

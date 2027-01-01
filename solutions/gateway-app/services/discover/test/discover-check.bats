@@ -12,10 +12,10 @@ setup() {
 }
 teardown() { rm -rf "$TMP"; }
 
-render_page() { # render_page <net_mode>
+render_page() { # render_page <net_mode> [caddy_sites_json]
   NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE="$1" \
   DISCOVER_NETWORKS="ai-infra-net" HOST_LAN_IPS="10.22.67.214" NET_PAGE_REFRESH=60 \
-  PAGE_TMPL="$SCRIPTS_DIR/render/net-page.tmpl" \
+  CADDY_SITES="${2:-[]}" PAGE_TMPL="$SCRIPTS_DIR/render/net-page.tmpl" \
   python3 "$SCRIPTS_DIR/render/net-page-render.py"
 }
 
@@ -69,4 +69,27 @@ render_page() { # render_page <net_mode>
   grep -q '<th>对外映射（宿主）</th>' "$TMP/app/net-page/index.html"
   grep -q '7681, 22' "$TMP/app/net-page/index.html"
   grep -q '7681/tcp, 2222/tcp' "$TMP/app/net-page/index.html"
+}
+
+@test "net-page-render: 服务卡片区（B 实例有卡——三服务链接/描述）" {
+  SITES='[{"name":"devbox","template":"devbox-dsh","path":"/dsh","upstream":"devbox-dsh:8081","instance":"host","description":"devbox 开发终端与文件"},{"name":"magpie","template":"magpie-gw","path":"/magpie","upstream":"magpie-gw:3425","instance":"host","description":"magpie 网关"},{"name":"mcp","template":"mcp-gw","path":"/mcp","upstream":"mcp-gw:80","instance":"host","description":"MCP 聚合网关"}]'
+  run render_page host "$SITES"
+  [ "$status" -eq 0 ]
+  grep -q '服务入口（本实例承载）' "$TMP/app/net-page/index.html"
+  grep -q '<a href="/dsh/">/dsh/</a>' "$TMP/app/net-page/index.html"
+  grep -q 'devbox 开发终端与文件' "$TMP/app/net-page/index.html"
+  grep -q '<a href="/magpie/">/magpie/</a>' "$TMP/app/net-page/index.html"
+  grep -q '<a href="/mcp/">/mcp/</a>' "$TMP/app/net-page/index.html"
+}
+
+@test "net-page-render: 实例隔离（A 实例 shared 零服务卡——区块整段摘除）" {
+  SITES='[{"name":"devbox","template":"devbox-dsh","path":"/dsh","upstream":"devbox-dsh:8081","instance":"host","description":"devbox"}]'
+  run render_page shared "$SITES"
+  [ "$status" -eq 0 ]
+  if grep -q '服务入口（本实例承载）' "$TMP/app/net-page/index.html"; then
+    flunk "A 页渲染了服务卡——隔离口径破坏"
+  fi
+  if grep -q 'BEGIN_SECTION:services' "$TMP/app/net-page/index.html"; then
+    flunk "空服务区块标记残留"
+  fi
 }

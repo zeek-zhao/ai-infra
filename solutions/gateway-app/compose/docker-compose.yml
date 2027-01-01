@@ -30,6 +30,7 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock:ro
       - ../scripts:/opt/ai-infra/scripts:ro
       - ../services:/opt/ai-infra/services:ro
+      - ../templates:/opt/ai-infra/templates:ro
     entrypoint: [/bin/sh, -c]
     command: ["exec /opt/ai-infra/services/entrypoint-app.sh"]
 volumes:

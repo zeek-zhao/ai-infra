@@ -90,6 +90,23 @@ def main():
         status_ts = "未知"
     host_rows = [r for r in rows if r.get("name") == "host"]
     container_rows = [r for r in rows if r.get("name") != "host"]
+    try:
+        sites_cfg = json.loads(os.environ.get("CADDY_SITES", "[]") or "[]")
+    except Exception:
+        sites_cfg = []
+    svc_rows = []
+    for s in sites_cfg:
+        if not str(s.get("template", "")).strip():
+            continue  # 服务卡=模板化服务条目（NET 页职责口径）
+        inst_scope = str(s.get("instance", "all")).strip() or "all"
+        if inst_scope != "all" and inst_scope != net_mode:
+            continue  # 实例隔离——A 页零服务卡（拍板口径）
+        p = str(s.get("path", "")).strip() or f"/{s.get('name', '')}"
+        svc_rows.append({
+            "svc_name": str(s.get("name", "")),
+            "svc_link": p if p.endswith("/") else p + "/",
+            "svc_desc": str(s.get("description", "")),
+        })
 
     def render_rows(block, key):
         out = []
@@ -133,11 +150,17 @@ def main():
                            .replace("{{ip}}", esc(r.get("ip")))
                            .replace("{{internal_ports}}", internal)
                            .replace("{{published}}", pub))
+        elif key == "services":
+            for r in svc_rows:
+                out.append(block
+                           .replace("{{svc_name}}", esc(r["svc_name"]))
+                           .replace("{{svc_link}}", esc(r["svc_link"]))
+                           .replace("{{svc_desc}}", esc(r["svc_desc"])))
         return out
 
     with open(TMPL, encoding="utf-8") as fh:
         page = fh.read()
-    for key in ("gates", "nets", "containers"):
+    for key in ("gates", "nets", "containers", "services"):
         b = f"<!--BEGIN_ROWS:{key}-->".replace("<!--", "<!--")
         begin = page.find(f"<!--BEGIN_ROWS:{key}-->")
         end = page.find(f"<!--END_ROWS:{key}-->")
@@ -146,6 +169,16 @@ def main():
             continue
         inner = page[begin + len(f"<!--BEGIN_ROWS:{key}-->"):end]
         page = page[:begin] + "".join(render_rows(inner, key)) + page[end + len(f"<!--END_ROWS:{key}-->"):]
+
+    # 空服务区块整段摘除（A 页零服务卡——实例隔离拍板口径）
+    begin = page.find("<!--BEGIN_SECTION:services-->")
+    end = page.find("<!--END_SECTION:services-->")
+    if begin >= 0 and end >= 0:
+        if svc_rows:
+            page = (page[:begin] + page[begin + len("<!--BEGIN_SECTION:services-->"):end]
+                    + page[end + len("<!--END_SECTION:services-->"):])
+        else:
+            page = page[:begin] + page[end + len("<!--END_SECTION:services-->"):]
 
     ts_node = "未就绪（状态表/旁证均无 TS 门地址——certs-ts/凭据就绪后 make reload 刷新）"
     if ts_host:
