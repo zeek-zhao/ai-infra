@@ -1,0 +1,42 @@
+# gateway-app Caddyfile 种子（caddy-render.py 渲染产物模板——渲染后勿手改；实例={{INSTANCE}}）
+{
+	admin localhost:2019
+}
+
+# ── LAN 门兜底（健康自述——任意 Host/SNI 落此；certs=门证书 SAN 全覆盖）──
+https://:443 {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+
+https://:{{LAN_PORT}} {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+
+#BEGIN_TS_SITE
+# ── TS 门（域名=状态表 MagicDNS 名；证书=certs-ts 官方——缺失降级门证书如实标注）──
+https://{{TS_HOST}}:443 {
+	tls {{TS_TLS_CERT}} {{TS_TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} TS OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+#END_TS_SITE
+
+#BEGIN_ET_SITE
+# ── ET 门（IP=EASYTIER_IP 双源——状态表 url；证书=门证书 SAN 含 ET IP）──
+https://{{ET_IP}}:443 {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} ET OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+#END_ET_SITE
+
+#BEGIN_HOST_SITES
+#END_HOST_SITES

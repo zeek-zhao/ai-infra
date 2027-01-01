@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>gateway-app NET 状态（{{INSTANCE_LABEL}}）</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:24px;color:#1a1a1a}
+h1{font-size:1.4em;border-bottom:2px solid #2b6cb0;padding-bottom:6px}
+h2{font-size:1.1em;color:#2b6cb0;margin-top:28px}
+table{border-collapse:collapse;margin-top:8px;min-width:60%}
+td,th{border:1px solid #cbd5e0;padding:6px 12px;text-align:left;font-size:.92em}
+th{background:#edf2f7}
+.meta{color:#4a5568;font-size:.85em}
+.ok{color:#276749;font-weight:600}
+.bad{color:#c53030;font-weight:600}
+a{color:#2b6cb0;text-decoration:none}
+</style>
+</head>
+<body>
+<h1>gateway-app NET 状态页面</h1>
+<p class="meta">生成时间: {{GENERATED_AT}} · 实例: {{INSTANCE_LABEL}} · 数据源: discover registry.json + 消费卷 network-status.json（net 写/app 只读）</p>
+
+<h2>门状态（network-status.json）</h2>
+<table>
+<tr><th>门</th><th>状态</th><th>地址</th><th>说明</th></tr>
+<!--BEGIN_ROWS:gates-->
+<tr><td>{{gate}}</td><td class="{{status_class}}">{{status}}</td><td>{{url_cell}}</td><td>{{reason}}</td></tr>
+<!--END_ROWS:gates-->
+</table>
+
+<h2>TS 节点 / EasyTier</h2>
+<ul>
+<li>TS 节点: {{TS_NODE}}</li>
+<li>ET IP: {{ET_IP}}（toml 派生——状态表源，零 toml 解析）</li>
+<li>宿主 LAN 全出网 IP: {{HOST_LAN_IPS}}</li>
+</ul>
+
+<h2>网络清单（net_discover.networks）</h2>
+<table>
+<tr><th>网络</th><th>容器数</th></tr>
+<!--BEGIN_ROWS:nets-->
+<tr><td>{{network}}</td><td>{{count}}</td></tr>
+<!--END_ROWS:nets-->
+</table>
+
+<h2>名录明细（容器名称→IP，含宿主条目）</h2>
+<table>
+<tr><th>名称</th><th>网络</th><th>IP</th></tr>
+<!--BEGIN_ROWS:containers-->
+<tr><td>{{name}}</td><td>{{network}}</td><td>{{ip}}</td></tr>
+<!--END_ROWS:containers-->
+</table>
+
+<p class="meta">刷新: discover 事件触发+周期兜底（{{REFRESH_SECS}}s）——静态原子替换零 reload · 设计: docs/design.md §1.5</p>
+</body>
+</html>

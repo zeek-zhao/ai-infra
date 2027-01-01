@@ -1,0 +1,10 @@
+# compose.host-override.yml —— B 实例专用叠加层：容器名/产物卷 distinct（②定稿双实例并发隔离——同款 net 模式）
+# 消费卷改名 gateway-net-host-data（external——net B 实例实态产出）；产物卷 gateway-app-host-data。
+services:
+  gateway-app:
+    container_name: gateway-app-host
+volumes:
+  gateway-net-data:
+    name: gateway-net-host-data
+  gateway-app-data:
+    name: gateway-app-host-data

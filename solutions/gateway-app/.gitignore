@@ -1,0 +1,3 @@
+gateway-app.yaml
+compose/.env
+compose/.env.host

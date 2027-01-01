@@ -1,0 +1,40 @@
+# docker-compose.yml —— gateway-app 单容器编排（shared 基座；②定稿双实例之 A 实例）
+# 网络面=container:gateway-net 共享主实例栈（TS 接口 100.x/ET tun .11 在共享栈——caddy 443 三门直达；
+# design.md §4.5 实施修正口径）；零 ports（共享栈直绑，零映射）。
+# 挂载纪律（design.md §4.3）：消费卷 gateway-net-data :ro（net 实态产出 external 零写回）
+# +产物卷 gateway-app-data+唯一 bind=/var/run/docker.sock:ro（发现器只读必需）。
+# 凭据：本服务零凭据键——env 全为非凭据配置（NET_MODE/LAN_PORT/网络列表/站点条目等）。
+services:
+  gateway-app:
+    image: ${NET_IMAGE}
+    container_name: gateway-app
+    restart: unless-stopped
+    network_mode: "container:gateway-net"
+    environment:
+      NET_MODE: ${NET_MODE}
+      LAN_PORT: ${LAN_PORT}
+      SITE_DOMAIN: ${SITE_DOMAIN}
+      DISCOVER_NETWORKS: ${DISCOVER_NETWORKS}
+      CADDY_SITES: ${CADDY_SITES}
+      HOST_LAN_IPS: ${HOST_LAN_IPS}
+      NET_PAGE: ${NET_PAGE}
+      NET_PAGE_REFRESH: ${NET_PAGE_REFRESH}
+      DISCOVER_UPSTREAM_PORT: ${DISCOVER_UPSTREAM_PORT:-80}
+      APP_DATA_DIR: /mnt/app-data
+      NET_DATA_DIR: /mnt/net-data
+      CADDY_ADMIN: localhost:2019
+      DOCKER_SOCKET: /var/run/docker.sock
+    volumes:
+      - gateway-net-data:/mnt/net-data:ro
+      - gateway-app-data:/mnt/app-data
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ../scripts:/opt/ai-infra/scripts:ro
+      - ../services:/opt/ai-infra/services:ro
+    entrypoint: [/bin/sh, -c]
+    command: ["exec /opt/ai-infra/services/entrypoint-app.sh"]
+volumes:
+  gateway-net-data:
+    name: gateway-net-data
+    external: true
+  gateway-app-data:
+    name: gateway-app-data

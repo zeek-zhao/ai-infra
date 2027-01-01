@@ -178,9 +178,10 @@ solutions/gateway-app/
 - **net_discover.net_mode**（NET_MODE 收编——net-discover 独立配置项）：shared=消费实例 A（gateway-net-data 卷）/ host=消费实例 B（gateway-net-host-data 卷）。②定稿形态下 A 渲染 .env（shared）/B 渲染 .env.host（host）各持己值——实例参数化渲染同款 net env-render.py 形态（host 强制覆写防误配）。
 - 零 .env.example（理由同 net v7：变量清单=sample 逐项注释，双模板=双事实源漂移）。
 
-### 4.5 模式切换（shared 基座，host override——B 链②定稿）
-- A 实例（shared）：桥接网 netns——LAN 门经 compose 端口映射（LAN_PORT→443）；上游可达性=经 compose external 网络加入 gateway-net_default 或经宿主路由（实施轮 compose 落定）。
-- B 实例（host）：compose.host.yml 叠加 network_mode: host——caddy 直绑宿主栈（443/LAN_PORT），三门地址=宿主 LAN IP / gateway-host MagicDNS / 10.126.126.12。
+### 4.5 形态落地（②定稿——A/B 网络面；实施修正口径）
+- A 实例（shared 消费）：network_mode: container:gateway-net——**共享主实例网络栈**：TS 接口（100.x）与 ET tun（.11）物理在 gateway-net 容器 netns——独立桥接 netns 形态下 TS/ET 门不可达（实施修正：caddy 443/LAN_PORT 绑共享栈，TS/ET 门直达）；LAN 门=共享栈内 443/8000（宿主经桥接网关路由可达 gateway-net 容器 IP 辅助入口；宿主 LAN IP:443 由 B 实例承载）。
+- B 实例（host）：network_mode: host——caddy 直绑宿主栈 443/LAN_PORT，三门地址=宿主 LAN IP（10.22.67.214）/ gateway-host MagicDNS / .12（net-B host 形态 TS/ET 接口在宿主栈——全门直达）。
+- 依赖口径：A 容器存活依赖 gateway-net 容器在位（共享其 netns——net-A 重建时 A 需重启跟随）；上游反代可达性=共享栈内宿主条目+gateway-net_default 成员直达（docker 跨 bridge 网络隔离——ai-infra-net 成员经 B 实例入口反代，名录照常全量收集）。
 - 切换/起停命令：`make up`（A）/ `make up-host`（B）（零文件改写）；单服务调试=`docker exec gateway-app(-host) supervisorctl -c <对应 conf> restart <program>`。
 
 ### 4.6 启动依赖顺序（种子先行零报错）
@@ -255,7 +256,7 @@ solutions/gateway-app/
 ### 6.2 caddy
 - 配置项：LAN_PORT / net_discover.net_mode / SITE_DOMAIN / caddy_sites（渲染链消费；kind: proxy|static）；证书路径=渲染 VAR（卷消费路径，零 yaml 键）。
 - 输入（A/B 同构）：种子 Caddyfile+片段（渲染链产物）；本实例消费卷的 certs（SAN 覆盖 LAN IP+本实例 ET IP+gateway-net.lan）与 certs-ts（本实例 MagicDNS 域名官方证书——条件产物）；名录（上游按名解析）；门地址（network-status.json url 键）；产物卷 net-page 子路径（/net/* 直出根）。
-- **A 实例（shared）输出**：容器 netns 内 443——LAN 门经 compose 端口映射（LAN_PORT→443）宿主外可达；TS 门=gateway MagicDNS 域名站点（certs-ts 官方证书，条件产物）；ET 门=10.126.126.11 站点（certs 门证书）；/net/* 页面直出（A 实例视角）；上游=同网容器按名解析（名录）。
+- **A 实例（shared 消费——共享 gateway-net 网络栈）输出**：共享栈内 443/8000——TS 门=gateway MagicDNS 域名站点（100.x 直达；certs-ts 条件产物——缺失降级 certs 门证书）/ET 门=10.126.126.11 站点（certs 门证书）/LAN 门=栈内 443+8000（宿主经 gateway-net 容器 IP 辅助入口；宿主 LAN IP 由 B 承载）；/net/* 页面直出（A 实例视角）；上游=宿主条目+gateway-net_default 成员（跨 bridge 隔离成员经 B 入口）。
 - **B 实例（host）输出**：443+LAN_PORT 直绑宿主栈——LAN 门=宿主 LAN IP（实态 10.22.67.214）；TS 门=gateway-host MagicDNS 域名站点；ET 门=10.126.126.12 站点；/net/* 页面直出（B 实例视角）；按名反代（名录路由：容器名/宿主名 → IP 上游——宿主条目经 HOST_LAN_IPS）。
 
 ## 7 凭据来源章

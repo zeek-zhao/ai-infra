@@ -16,8 +16,9 @@
 # =====================================================================
 
 # ── 镜像 ──
-# gateway-app 镜像引用（CI 构建推送唯一通道；升级换版本改此 tag；本地零构建零 push）
-image: ghcr.io/zeek-zhao/ai-infra/gateway-app:stable
+# gateway-app 镜像引用（CI 构建推送唯一通道；本实施轮引用既有 CI 制品 gateway:stable——
+# gateway-app 独立制品实施后按镜像体系需求另立；升级换版本改此 tag；本地零构建零 push）
+image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
 
 # ── 端口 ──
 # LAN 门宿主映射端口（LAN 直连 https://<宿主>:<该端口>/；缺省 8000；

@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""net-page-render —— NET 状态页面渲染器：名录+消费卷状态表 → index.html（原子替换）。
+
+容器内执行（net-discover 起始全量/事件触发/周期兜底调用）。
+输入=env+产物卷 discover/registry.json+消费卷 reports/network-status.json+模板 net-page.tmpl；
+输出=产物卷 net-page/index.html（tmp+rename 原子替换——零半页态）。
+区块=门状态（gate/status/url/reason）/TS 节点/ET IP/宿主 LAN IP/网络清单（含零容器网络）/名录明细（含宿主条目）。
+"""
+import html
+import json
+import os
+import sys
+import time
+
+TMPL = os.environ.get("PAGE_TMPL", "/opt/ai-infra/scripts/render/net-page.tmpl")
+
+
+def read_json(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return json.load(fh)
+    except Exception:
+        return None
+
+
+def esc(s):
+    return html.escape(str(s if s is not None else ""), quote=True)
+
+
+def instance_label(net_mode):
+    if net_mode == "host":
+        return "B（host 消费 gateway-net-host-data——TS gateway-host / ET 10.126.126.12）"
+    return "A（shared 消费 gateway-net-data——TS gateway / ET 10.126.126.11）"
+
+
+def main():
+    app_data = os.environ.get("APP_DATA_DIR", "/mnt/app-data")
+    net_data = os.environ.get("NET_DATA_DIR", "/mnt/net-data")
+    net_mode = os.environ.get("NET_MODE", "shared")
+    host_ips = [ip for ip in os.environ.get("HOST_LAN_IPS", "").split() if ip]
+    nets_cfg = [n for n in os.environ.get("DISCOVER_NETWORKS", "").split() if n]
+    refresh = os.environ.get("NET_PAGE_REFRESH", "60")
+    registry = read_json(f"{app_data}/discover/registry.json") or {"containers": []}
+    rows = registry.get("containers") or []
+    status = read_json(f"{net_data}/reports/network-status.json") or []
+    ts_row = next((r for r in status if r.get("gate") == "Tailscale"), {})
+    et_row = next((r for r in status if r.get("gate") == "EasyTier"), {})
+    host_rows = [r for r in rows if r.get("name") == "host"]
+    container_rows = [r for r in rows if r.get("name") != "host"]
+
+    def render_rows(block, key):
+        out = []
+        if key == "gates":
+            for r in status:
+                url = str(r.get("url", "") or "")
+                st = str(r.get("status", ""))
+                out.append(block
+                           .replace("{{gate}}", esc(r.get("gate")))
+                           .replace("{{status_class}}", "ok" if st == "成功" else "bad")
+                           .replace("{{status}}", esc(st))
+                           .replace("{{url_cell}}", f'<a href="{esc(url)}">{esc(url)}</a>' if url else "—")
+                           .replace("{{reason}}", esc(r.get("reason"))))
+        elif key == "nets":
+            counts = {n: 0 for n in nets_cfg}
+            for r in container_rows:
+                net = str(r.get("network", ""))
+                counts[net] = counts.get(net, 0) + 1
+            for net in sorted(counts):
+                out.append(block.replace("{{network}}", esc(net)).replace("{{count}}", str(counts[net])))
+        elif key == "containers":
+            src = ([{"name": "host（宿主条目）", "network": "host", "ip": " ".join(host_ips)}] if host_rows else [])
+            src += container_rows
+            for r in src:
+                out.append(block
+                           .replace("{{name}}", esc(r.get("name")))
+                           .replace("{{network}}", esc(r.get("network")))
+                           .replace("{{ip}}", esc(r.get("ip"))))
+        return out
+
+    with open(TMPL, encoding="utf-8") as fh:
+        page = fh.read()
+    for key in ("gates", "nets", "containers"):
+        b = f"<!--BEGIN_ROWS:{key}-->".replace("<!--", "<!--")
+        begin = page.find(f"<!--BEGIN_ROWS:{key}-->")
+        end = page.find(f"<!--END_ROWS:{key}-->")
+        if begin < 0 or end < 0:
+            print(f"[net-page-render] 告警 模板缺区块标记 {key}", file=sys.stderr)
+            continue
+        inner = page[begin + len(f"<!--BEGIN_ROWS:{key}-->"):end]
+        page = page[:begin] + "".join(render_rows(inner, key)) + page[end + len(f"<!--END_ROWS:{key}-->"):]
+
+    ts_node = "未就绪（状态表 Tailscale 行无 url——certs-ts/凭据就绪后 make reload 刷新）"
+    if ts_row.get("status") == "成功" and ts_row.get("url"):
+        ts_node = f"{ts_row['url']}（{ts_row.get('status')}）"
+    et_ip = str(et_row.get("url", "") or "") or "未就绪（状态表 EasyTier 行无 url）"
+    page = (page.replace("{{INSTANCE_LABEL}}", esc(instance_label(net_mode)))
+                .replace("{{GENERATED_AT}}", esc(time.strftime("%Y-%m-%d %H:%M:%S %z")))
+                .replace("{{TS_NODE}}", esc(ts_node))
+                .replace("{{ET_IP}}", esc(et_ip))
+                .replace("{{HOST_LAN_IPS}}", esc(" ".join(host_ips)) or "—")
+                .replace("{{REFRESH_SECS}}", esc(refresh)))
+    out_dir = f"{app_data}/net-page"
+    os.makedirs(out_dir, exist_ok=True)
+    tmp = f"{out_dir}/index.html.tmp"
+    with open(tmp, "w", encoding="utf-8") as fh:
+        fh.write(page)
+    os.replace(tmp, f"{out_dir}/index.html")
+    print(f"[net-page-render] 页面渲染完成（实例={net_mode} 门行={len(status)} 名录行={len(rows)} 宿主条目={'有' if host_rows else '无'}）")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

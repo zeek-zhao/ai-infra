@@ -10,7 +10,7 @@
 | 阶段 | 内容 | 前置 | 完成判据 |
 |---|---|---|---|
 | P1 结构落地 | solutions/gateway-app 骨架：顶层三件（Makefile / gateway-app.sample.yaml / README.md）+scripts/（config/render/orchestrate/check 四类——render 含 Caddyfile.tmpl/caddy-render.py/net-page.tmpl/net-page-render.py）+compose/（三件套）+services/{caddy,discover}/（各含 Makefile+conf+脚本+check+test/）+.gitignore（gateway-app.yaml/compose/.env/.env.host）——**零顶层散置脚本、零 runtime/、零 .env.example** | 本 PR 计划需求方审通过 | 目录树与 design.md §3 逐项一致 |
-| P2 compose 三件套 | docker-compose.yml（shared 基座：gateway-net-data :ro+gateway-app-data+唯一 docker.sock ro bind）+compose.host.yml（host override）+compose.host-override.yml（B 实例容器 gateway-app-host/卷 gateway-app-host-data distinct——同款 net 模式）；A/B 双 .env 渲染口径 | P1 | compose config 校验过（A/B 两形态各验）；挂载清单复核=A/B 各 2 卷+1 bind |
+| P2 compose 三件套 | docker-compose.yml（shared 基座：**network_mode container:gateway-net 共享主实例栈——TS/ET 门直达**；gateway-net-data :ro+gateway-app-data+唯一 docker.sock ro bind）+compose.host.yml（host override）+compose.host-override.yml（B 实例容器 gateway-app-host/卷 gateway-app-host-data distinct——同款 net 模式）；A/B 双 .env 渲染口径 | P1 | compose config 校验过（A/B 两形态各验）；挂载清单复核=A/B 各 2 卷+1 bind |
 | P3 per 服务 Makefile+B 链目标族 | services/{caddy,discover}/Makefile（start/reload/stop/restart/check）+顶层 A 链七目标（config/env/up/check/reload/down/logs）+B 链 *-host 目标族（env-host/up-host/reload-host/down-host/logs-host/check-host）——每目标一行调用 scripts/ 脚本（双实例参数化） | P2 | 每目标一行调用（零逻辑复核过）；A/B 链目标族与 net 侧双链同款对齐 |
 | P4 检测拆分 | caddy-check / discover-check 各一目标（per 服务 Makefile；caddy-check 含 /net 页面可达断言；discover-check 含页面产物新鲜度）；scripts/check/gateway-app-check.sh 总检=容器态+双探针+卷消费态加总（NET_CT_NAME 覆写同款 net——check-host 复用同脚本） | P3 | make check / make check-host 单命令出全量汇总 |
 | P5 supervisord 双实例拆分 | supervisord-{caddy,discover}.conf 双实例独立 socket；entrypoint-app.sh 序引导（discover 先起→就绪判据→caddy 后起）；compose entrypoint 挂接；A/B 两容器各自序引导互不相干 | P2 | 单服务重启隔离实测：restart net-discover 零影响 caddy、反向同口径；跨实例零扰动断言（A/B） |
@@ -82,4 +82,4 @@
 | 新容器自动发现 | 配置网络内新容器起→名录更新→按名反代生效（事件触发） |
 | 宿主条目反代 | upstream=宿主条目→经宿主出网 IP（实态 10.22.67.214）可达 |
 | 卷只读复核 | app 容器对 net 消费卷零写（:ro 挂载+运行期零写回证据） |
-| 三门 200 端到端（A） | LAN/TS/ET 经 caddy 三门 200——net 双栈在场（双域联调项，需求方远程验收主口径之一） |
+| 三门 200 端到端（A） | TS（gateway 域名——共享栈 100.x 直达）/ET（10.126.126.11）/LAN（栈内 443+8000；宿主经 gateway-net 容器 IP 辅助入口）经 caddy 200——net 双栈在场（双域联调项，需求方远程验收主口径之一） |

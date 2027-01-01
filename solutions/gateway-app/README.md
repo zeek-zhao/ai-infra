@@ -56,7 +56,7 @@ make check && make check-host   # 双实例总检
 
 ## NET 状态页面（/net/*）
 
-- 访问：`https://<宿主>:<LAN_PORT>/net/`（A 经端口映射 / B 宿主栈直达）——caddy file_server 静态直出（零反代零新增端口零新组件）。
+- 访问：`https://<入口>/net/`——B=宿主栈直达（https://10.22.67.214/net/ 或 :8000/net/）；A=共享栈（宿主/局域内经 gateway-net 容器 IP:443 或 :8000/net/ 辅助入口）——caddy file_server 静态直出（零反代零新增端口零新组件）。
 - 内容：门状态（network-status.json 逐门 gate/status/url——url 为可点击链接）/TS 节点（gateway 或 gateway-host MagicDNS 名+join IP）/ET IP（10.126.126.11 / .12——状态表源）/网络清单（监控列表+每网容器数）/名录明细（容器名→IP 逐网络+宿主条目行）/页脚（实例标注 A=shared、B=host+生成时间戳）。
 - 刷新：discover 启动全量+docker events 事件触发+周期兜底（缺省 60s）——静态原子替换即时生效零 reload（design.md §1.5）。
 - 双实例：A/B 各自页面（各自消费卷+各自名录），页脚标注实例身份。
