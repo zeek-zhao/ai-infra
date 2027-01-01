@@ -1,15 +1,17 @@
 # =====================================================================
-# gateway-app.sample.yaml —— gateway-app 配置单源模板（v1 直接值形态）
+# gateway-app.sample.yaml —— gateway-app 配置单源模板（v2 双实例实态对齐版；唯一模板）
 # =====================================================================
-# 用法：
-#   1) make config（= cp gateway-app.sample.yaml gateway-app.yaml，gitignore 不入公开仓）
-#   2) 填写各项（语义/默认/可取值见逐项注释）
-#   3) make env → make up（种子时序链全自动：discover 先起→名录/种子渲染→caddy 后起）
-#   4) 配置/条目改后 make reload（热生效）
-# 配置纪律：单源模板（零 .env.example——变量清单=本文件逐项注释；compose/.env=渲染产物零手工编辑）。
+# 链路：make config（复制为 gateway-app.yaml）→ 需求方填写 → make env（/make env-host
+# 若拍板②）→ make up（/make up-host）。实件 gateway-app.yaml、compose/.env(.host)
+# 均 gitignore 零入库。
+# 配置纪律：单源模板（零 .env.example——变量清单=本文件逐项注释；compose/.env(.host)=
+#           渲染产物零手工编辑；env-render 双实例参数化——同款 net 形态）。
 # 凭据纪律：gateway-app 零自有凭据——证书（certs/certs-ts）/网络状态（network-status）/
-#           门 IP（EASYTIER_IP）全部经 gateway-net-data 卷只读消费（net 侧产出，
-#           docs/design.md §7）；未来新增凭据键一律直接值空串占位+实件 gitignore+env 传导零回显。
+#           门 IP（EASYTIER_IP 双源）全部经 gateway-net-data(-host-data) 卷只读消费
+#           （net 侧产出实态，docs/design.md §1.2.2/§7）；未来新增凭据键一律直接值
+#           空串占位+实件 gitignore+env 传导零回显。
+# 消费前提：gateway-net 双实例并发运行（A=gateway-net/gateway-net-data；B=gateway-net-host/
+#           gateway-net-host-data——实态见 docs/design.md §1.2.1）。
 # =====================================================================
 
 # ── 镜像 ──
@@ -21,23 +23,23 @@ image: ghcr.io/zeek-zhao/ai-infra/gateway-app:stable
 # 可取值：1024-65535 内未占用端口）
 https_host_port: 8000
 
-# ── 网络形态（独立配置项）──
-# NET_MODE：gateway-app 自有键——与 gateway-net 侧形态互不读取互不约束（可异形态共存）。
-# shared=桥接网（缺省；LAN 门经端口映射，同网容器按名互达上游）
-# host=宿主栈直绑（443/LAN_PORT 直达三门：LAN IP/MagicDNS/EASYTIER_IP）
-NET_MODE: shared
-
 # ── 域名 ──
-# 站点域名（站点名渲染 VAR；证书 SAN 事实源在 net 侧——app 零证书动作）
+# 站点域名（站点名渲染 VAR；证书 SAN 事实源在 net 侧 cert-gen toml 驱动——app 零证书动作）
 site_domain: gateway.lan
 
-# ── 发现器 ──
-discover:
-  # 持续监控 Docker 网络列表（配置化零硬编码；起始全量+事件触发增量；变更 make reload 生效）
+# ── 发现器（net_discover——NET_MODE 收编为独立配置项）──
+net_discover:
+  # 消费实例选择（net-discover 独立配置项）：
+  #   shared=消费实例 A（gateway-net-data 卷：TS gateway / ET easytier-a@10.126.126.11）
+  #   host=消费实例 B（gateway-net-host-data 卷：TS gateway-host / ET easytier-b@10.126.126.12）
+  # ①/③单实例形态：改值+make reload 即切换；②双实例镜像形态（若拍板②）：
+  # A 实例渲染 .env（shared）/B 实例渲染 .env.host（host——渲染器强制覆写防误配）
+  net_mode: shared
+  # 持续监控 Docker 网络列表（配置化零硬编码；实态默认如下两网；变更 make reload 生效）
   networks:
     - ai-infra-net
-    - gateway-net
-  # 宿主条目（名录含宿主 LAN 全出网 IP 集——caddy 反代宿主侧服务；缺省 true）
+    - gateway-net_default
+  # 宿主条目（名录含宿主 LAN 全出网 IP 集——实态 10.22.67.214 等；caddy 反代宿主侧服务；缺省 true）
   host_entries: true
 
 # ── 站点/反代条目（caddy 全模板化——自动渲染）──
@@ -45,10 +47,12 @@ discover:
 #   name     条目名（渲染标识/路由名）
 #   match    path=按路径路由（缺省）| host=按域名站点
 #   path     match=path 时路由前缀（如 /devbox/*）
-#   host     match=host 时站点域名（如 home.gateway.lan）
+#   host     match=host 时站点域名（如 gateway.<tailnet>.ts.net / home.gateway.lan）
 #   upstream 上游三形态：host:port 直连 | 容器名:port（渲染时按名录解析 IP）| host:port（宿主条目）
 #   gate     门归属：all（缺省）=三门同配 | lan | ts | et
-#   tls      证书口径：gate=门证书（缺省）| ts=TS 官方证书 | none
+#   tls      证书口径（对接 net 卷实态）：gate=门证书 certs/gateway-net.crt（SAN=
+#            gateway-net.lan+IP:10.22.67.214+IP:ET toml 驱动 .11/.12）| ts=TS 官方证书
+#            certs-ts/ts.crt（条件产物——A 卷实态空=TS 门站点不渲染如实报）| none
 # 示例（注释态——启用即去注释）：
 # caddy_sites:
 #   - name: devbox
@@ -56,9 +60,16 @@ discover:
 #     upstream: devbox-dsh:9000
 #   - name: home
 #     match: host
-#     host: home.gateway.lan
+#     host: gateway.<tailnet>.ts.net
 #     upstream: host:80
-#     tls: gate
+#     tls: ts
+
+# ── 双实例镜像形态（若拍板②——B 实例专用说明注记）──
+# B 实例独立栈：make env-host → make up-host（-p gateway-app-host；
+# compose.host.yml+compose.host-override.yml 叠加——容器 gateway-app-host /
+# 产物卷 gateway-app-host-data distinct；消费 gateway-net-host-data :ro）。
+# 命令族：env-host / up-host / check-host / reload-host / logs-host / down-host
+# （对齐 net 侧双链——跨实例零干扰，plan.md §5 双实例联调项验收）。
 
 # ── homepage（挂起注记）──
 # homepage 组件挂起（docs/design.md §1.1）——本段为注记占位，零生效键。
