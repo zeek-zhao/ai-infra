@@ -9,10 +9,47 @@
 import html
 import json
 import os
+import re
+import subprocess
 import sys
 import time
 
 TMPL = os.environ.get("PAGE_TMPL", "/opt/ai-infra/scripts/render/net-page.tmpl")
+
+
+def cert_san_ips(path):
+    """门证书 SAN IP 项（消费产物解析——EASYTIER_IP 双源之二；零 toml 解析）。"""
+    try:
+        out = subprocess.run(["openssl", "x509", "-in", path, "-noout", "-ext", "subjectAltName"],
+                             capture_output=True, text=True).stdout
+        return re.findall(r"IP Address:(\d+\.\d+\.\d+\.\d+)", out)
+    except Exception:
+        return []
+
+
+def gate_sources(net_data, host_ips):
+    """门地址源（皆卷内 net 产出）：TS=旁证 tailscale.json 优先（setup 幂等刷新产物——状态表
+    prep 二手汇总可能含兄弟实例旧值）+状态表成功 url 回退；ET=状态表成功 url+证书 SAN IP 项
+    排除 LAN 首址推导（cert-gen SAN=LAN 首址+ET 同源规则——零 toml 解析零网段硬编码）。"""
+    status = read_json(f"{net_data}/reports/network-status.json") or []
+    ts_row = next((r for r in status if r.get("gate") == "Tailscale"), {})
+    et_row = next((r for r in status if r.get("gate") == "EasyTier"), {})
+    ts_j = read_json(f"{net_data}/reports/tailscale.json")
+    ts_host = ""
+    if isinstance(ts_j, dict) and ts_j.get("ok") and ts_j.get("dns_name"):
+        ts_host = str(ts_j["dns_name"]).strip()
+    if not ts_host and ts_row.get("status") == "成功" and ts_row.get("url"):
+        ts_host = str(ts_row["url"]).strip()
+    et_ip = ""
+    if et_row.get("status") == "成功" and et_row.get("url"):
+        et_ip = str(et_row["url"]).strip()
+    if not et_ip:
+        et_j = read_json(f"{net_data}/reports/easytier.json")
+        if isinstance(et_j, dict) and et_j.get("ok"):
+            first_lan = host_ips[0] if host_ips else ""
+            et_ip = next((ip for ip in cert_san_ips(f"{net_data}/certs/gateway-net.crt")
+                          if ip != first_lan), "")
+    return ts_host, et_ip
 
 
 def read_json(path):
@@ -43,8 +80,7 @@ def main():
     registry = read_json(f"{app_data}/discover/registry.json") or {"containers": []}
     rows = registry.get("containers") or []
     status = read_json(f"{net_data}/reports/network-status.json") or []
-    ts_row = next((r for r in status if r.get("gate") == "Tailscale"), {})
-    et_row = next((r for r in status if r.get("gate") == "EasyTier"), {})
+    ts_host, et_ip = gate_sources(net_data, host_ips)
     host_rows = [r for r in rows if r.get("name") == "host"]
     container_rows = [r for r in rows if r.get("name") != "host"]
 
@@ -89,14 +125,14 @@ def main():
         inner = page[begin + len(f"<!--BEGIN_ROWS:{key}-->"):end]
         page = page[:begin] + "".join(render_rows(inner, key)) + page[end + len(f"<!--END_ROWS:{key}-->"):]
 
-    ts_node = "未就绪（状态表 Tailscale 行无 url——certs-ts/凭据就绪后 make reload 刷新）"
-    if ts_row.get("status") == "成功" and ts_row.get("url"):
-        ts_node = f"{ts_row['url']}（{ts_row.get('status')}）"
-    et_ip = str(et_row.get("url", "") or "") or "未就绪（状态表 EasyTier 行无 url）"
+    ts_node = "未就绪（状态表/旁证均无 TS 门地址——certs-ts/凭据就绪后 make reload 刷新）"
+    if ts_host:
+        ts_node = f"{ts_host}（门地址源=状态表/旁证回退）"
+    et_ip_v = et_ip or "未就绪（状态表 EasyTier 行无 url 且证书 SAN 无 ET 项）"
     page = (page.replace("{{INSTANCE_LABEL}}", esc(instance_label(net_mode)))
                 .replace("{{GENERATED_AT}}", esc(time.strftime("%Y-%m-%d %H:%M:%S %z")))
                 .replace("{{TS_NODE}}", esc(ts_node))
-                .replace("{{ET_IP}}", esc(et_ip))
+                .replace("{{ET_IP}}", esc(et_ip_v))
                 .replace("{{HOST_LAN_IPS}}", esc(" ".join(host_ips)) or "—")
                 .replace("{{REFRESH_SECS}}", esc(refresh)))
     out_dir = f"{app_data}/net-page"

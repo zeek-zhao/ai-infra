@@ -34,36 +34,46 @@ if [ -s "$NET_DATA/certs-ts/ts.crt" ]; then ok "TS 官方证书在位（certs-ts
 rc=$(probe localhost 127.0.0.1 443 /healthz 2>/dev/null) && [ "$rc" = "200" ] && ok "LAN 门 443 healthz=200" || bad "LAN 门 443" "rc=$rc"
 rc=$(probe localhost 127.0.0.1 "$LAN_PORT" /healthz 2>/dev/null) && [ "$rc" = "200" ] && ok "LAN 入口 $LAN_PORT healthz=200" || bad "LAN 入口 $LAN_PORT" "rc=$rc"
 
-# TS/ET 门地址（消费卷状态表 url 键）
-TS_INFO=$(python3 - "$NET_DATA" <<'PYEOF'
-import json, sys
-try:
-    rows = json.load(open(sys.argv[1] + "/reports/network-status.json"))
-except Exception:
-    rows = []
-ts = next((r for r in rows if r.get("gate") == "Tailscale"), {})
-ts_host = str(ts.get("url", "") or "") if ts.get("status") == "成功" else ""
-ts_ip = ""
-try:
-    tj = json.load(open(sys.argv[1] + "/reports/tailscale.json"))
-    ts_ip = str(tj.get("ip4", "") or "").split("/")[0]
-except Exception:
-    pass
-print(ts_host, ts_ip)
+# TS/ET 门地址（状态表优先+旁证回退+证书 SAN 推导——与渲染链同源口径）
+GATES=$(python3 - "$NET_DATA" <<'PYEOF'
+import json, os, re, subprocess, sys
+net = sys.argv[1]
+host_ips = [ip for ip in os.environ.get("HOST_LAN_IPS", "").split() if ip]
+def rj(p):
+    try:
+        return json.load(open(p))
+    except Exception:
+        return None
+status = rj(net + "/reports/network-status.json") or []
+ts = next((r for r in status if r.get("gate") == "Tailscale"), {})
+et = next((r for r in status if r.get("gate") == "EasyTier"), {})
+tj = rj(net + "/reports/tailscale.json")
+ts_host = ""
+if isinstance(tj, dict) and tj.get("ok") and tj.get("dns_name"):
+    ts_host = tj["dns_name"]
+if not ts_host and ts.get("status") == "成功" and ts.get("url"):
+    ts_host = ts["url"]
+et_ip = ""
+if et.get("status") == "成功" and et.get("url"):
+    et_ip = et["url"]
+if not et_ip:
+    ej = rj(net + "/reports/easytier.json")
+    if isinstance(ej, dict) and ej.get("ok"):
+        host_ips = [ip for ip in os.environ.get("HOST_LAN_IPS", "").split() if ip]
+        first_lan = host_ips[0] if host_ips else ""
+        try:
+            out = subprocess.run(["openssl", "x509", "-in", net + "/certs/gateway-net.crt",
+                                  "-noout", "-ext", "subjectAltName"], capture_output=True, text=True).stdout
+            et_ip = next((ip for ip in re.findall(r"IP Address:(\d+\.\d+\.\d+\.\d+)", out) if ip != first_lan), "")
+        except Exception:
+            pass
+ts_ip = str(tj.get("ip4", "") or "").split("/")[0] if isinstance(tj, dict) else ""
+print(ts_host, ts_ip, et_ip)
 PYEOF
 )
-TS_HOST=$(printf %s "$TS_INFO" | cut -d' ' -f1)
-TS_IP=$(printf %s "$TS_INFO" | cut -d' ' -f2)
-ET_IP=$(python3 - "$NET_DATA" <<'PYEOF'
-import json, sys
-try:
-    rows = json.load(open(sys.argv[1] + "/reports/network-status.json"))
-    et = next((r for r in rows if r.get("gate") == "EasyTier"), {})
-    print(str(et.get("url", "") or "") if et.get("status") == "成功" else "")
-except Exception:
-    print("")
-PYEOF
-)
+TS_HOST=$(printf %s "$GATES" | cut -d' ' -f1)
+TS_IP=$(printf %s "$GATES" | cut -d' ' -f2)
+ET_IP=$(printf %s "$GATES" | cut -d' ' -f3)
 
 if [ -n "$TS_HOST" ]; then
   ts_probe_ip="${TS_IP:-127.0.0.1}"

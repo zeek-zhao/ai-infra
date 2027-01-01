@@ -47,12 +47,21 @@ def _api(method, path, timeout=15):
 def build_registry():
     """name↔IP 名录（docker API /containers/json ∩ DISCOVER_NETWORKS）+宿主条目（HOST_LAN_IPS 全集）。"""
     body = _api("GET", "/containers/json")
+    items = []
+    try:
+        data = json.loads(body)
+        if isinstance(data, list):
+            items = [c for c in data if isinstance(c, dict)]
+    except Exception:
+        for line in body.splitlines():
+            try:
+                c = json.loads(line)
+                if isinstance(c, dict):
+                    items.append(c)
+            except Exception:
+                continue
     by_name = {}
-    for line in body.splitlines():
-        try:
-            c = json.loads(line)
-        except Exception:
-            continue
+    for c in items:
         name = (c.get("Names") or [""])[0].lstrip("/")
         nets = (c.get("NetworkSettings", {}) or {}).get("Networks", {}) or {}
         for netname, netinfo in nets.items():

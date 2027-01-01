@@ -10,9 +10,46 @@
 """
 import json
 import os
+import re
+import subprocess
 import sys
 
 TMPL = os.environ.get("CADDY_TMPL", "/opt/ai-infra/scripts/render/Caddyfile.tmpl")
+
+
+def cert_san_ips(path):
+    """门证书 SAN IP 项（消费产物解析——EASYTIER_IP 双源之二；零 toml 解析）。"""
+    try:
+        out = subprocess.run(["openssl", "x509", "-in", path, "-noout", "-ext", "subjectAltName"],
+                             capture_output=True, text=True).stdout
+        return re.findall(r"IP Address:(\d+\.\d+\.\d+\.\d+)", out)
+    except Exception:
+        return []
+
+
+def gate_sources(net_data, host_ips):
+    """门地址源（皆卷内 net 产出）：TS=旁证 tailscale.json 优先（setup 幂等刷新产物——状态表
+    prep 二手汇总可能含兄弟实例旧值）+状态表成功 url 回退；ET=状态表成功 url+证书 SAN IP 项
+    排除 LAN 首址推导（cert-gen SAN=LAN 首址+ET 同源规则——零 toml 解析零网段硬编码）。"""
+    status = read_json(f"{net_data}/reports/network-status.json") or []
+    ts_row = next((r for r in status if r.get("gate") == "Tailscale"), {})
+    et_row = next((r for r in status if r.get("gate") == "EasyTier"), {})
+    ts_j = read_json(f"{net_data}/reports/tailscale.json")
+    ts_host = ""
+    if isinstance(ts_j, dict) and ts_j.get("ok") and ts_j.get("dns_name"):
+        ts_host = str(ts_j["dns_name"]).strip()
+    if not ts_host and ts_row.get("status") == "成功" and ts_row.get("url"):
+        ts_host = str(ts_row["url"]).strip()
+    et_ip = ""
+    if et_row.get("status") == "成功" and et_row.get("url"):
+        et_ip = str(et_row["url"]).strip()
+    if not et_ip:
+        et_j = read_json(f"{net_data}/reports/easytier.json")
+        if isinstance(et_j, dict) and et_j.get("ok"):
+            first_lan = host_ips[0] if host_ips else ""
+            et_ip = next((ip for ip in cert_san_ips(f"{net_data}/certs/gateway-net.crt")
+                          if ip != first_lan), "")
+    return ts_host, et_ip
 
 
 def read_json(path):
@@ -68,11 +105,7 @@ def main():
         sites = []
     registry = read_json(f"{app_data}/discover/registry.json") or {"containers": []}
     rows = registry.get("containers") or []
-    status = read_json(f"{net_data}/reports/network-status.json") or []
-    ts_row = next((r for r in status if r.get("gate") == "Tailscale"), {})
-    et_row = next((r for r in status if r.get("gate") == "EasyTier"), {})
-    ts_host = str(ts_row.get("url", "") or "").strip() if ts_row.get("status") == "成功" else ""
-    et_ip = str(et_row.get("url", "") or "").strip()
+    ts_host, et_ip = gate_sources(net_data, host_ips)
 
     with open(TMPL, encoding="utf-8") as fh:
         text = fh.read()
@@ -93,7 +126,7 @@ def main():
                       .replace("{{TS_TLS_KEY}}", ts_key))
         text = text[:begin] + block + text[end:]
     else:
-        note = "certs-ts 官方证书在位但状态表 TS 门未就绪——make reload 刷新" if os.path.isfile(ts_c) else "状态表 TS 门未就绪（A 实例 certs-ts 实态空=降级口径不渲染 TS 域名站点）"
+        note = "certs-ts 官方证书在位但状态表 TS 门未就绪——make reload 刷新" if os.path.isfile(ts_cert) else "状态表 TS 门未就绪（A 实例 certs-ts 实态空=降级口径不渲染 TS 域名站点）"
         text = text[:begin] + f"# TS 门未渲染——{note}\n#END_TS_SITE_HANDLED" + text[end:].replace("#END_TS_SITE", "", 1)
 
     # ET 门条件块
