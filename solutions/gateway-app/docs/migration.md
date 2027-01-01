@@ -12,7 +12,7 @@
 4. 渲染链重建：env-render 派生 app 版（双实例参数化三参形态——同款 net env-render.py 用法形态，零代码复制；零凭据键零 toml 解析）+新增 caddy-render 单点（tmpl+caddy_sites+名录）。
 5. supervisord 拆分：supervisord-app.conf 合一形态 → 双 conf 独立 socket（entrypoint-app.sh 序引导）。
 6. compose 重写：gateway-app 服务段抽出重写——三件套形态对齐 net 实态交付（基础+compose.host.yml+compose.host-override.yml；双卷+唯一 docker.sock ro bind；B 实例 distinct 命名同款模式）。
-7. Makefile 重写：A 链七目标薄层+B 链 *-host 目标族（若拍板②——目标族清单对齐 net 双链实态：env-host/up-host/reload-host/down-host/logs-host/check-host；证书目标裁撤——证书=net 产出卷消费）。
+7. Makefile 重写：A 链七目标薄层+B 链 *-host 目标族（②定稿——目标族清单对齐 net 双链实态：env-host/up-host/reload-host/down-host/logs-host/check-host；证书目标裁撤——证书=net 产出卷消费）。
 8. 配置改版：gateway.sample.yaml → gateway-app.sample.yaml（键收敛——§2.3；零组件凭据键；NET_MODE 收编 net_discover.net_mode）。
 
 ## 2 路径映射表
@@ -81,7 +81,7 @@
 - compose 基础设施：gateway-net-data / gateway-net-host-data 卷（app 只 :ro 消费）；gateway-net / gateway-net-host 容器与项目名。
 
 ### 2.5 新增文件清单（非迁移——实施期落地）
-scripts/render/{Caddyfile.tmpl,caddy-render.py}、scripts/orchestrate/{app-up.sh,app-reload.sh}（双实例参数化）、scripts/check/gateway-app-check.sh、scripts/config/env-render.py（app 版双实例参数化派生）、services/entrypoint-app.sh、services/{caddy,discover}/supervisord-{caddy,discover}.conf、services/{caddy,discover}/*-check.sh、services/{caddy,discover}/test/*.bats、compose/{docker-compose.yml,compose.host.yml,compose.host-override.yml}、.gitignore、docs/ 三文档、README.md、gateway-app.sample.yaml。
+scripts/render/{Caddyfile.tmpl,caddy-render.py,net-page.tmpl,net-page-render.py}、scripts/orchestrate/{app-up.sh,app-reload.sh}（双实例参数化）、scripts/check/gateway-app-check.sh、scripts/config/env-render.py（app 版双实例参数化派生）、services/entrypoint-app.sh、services/{caddy,discover}/supervisord-{caddy,discover}.conf、services/{caddy,discover}/*-check.sh、services/{caddy,discover}/test/*.bats、compose/{docker-compose.yml,compose.host.yml,compose.host-override.yml}、.gitignore、docs/ 三文档、README.md、gateway-app.sample.yaml。
 （零新增项：runtime/ 目录——产物入卷；compose/.env.example——单源模板；顶层散置脚本——scripts/ 分类；Dockerfile——docker/ 集中目录+CI，镜像体系实施轮另立。）
 
 ## 3 验收清单
@@ -100,7 +100,7 @@ scripts/render/{Caddyfile.tmpl,caddy-render.py}、scripts/orchestrate/{app-up.sh
 - [ ] runtime/ 引用=0（裁撤论证/映射表述除外——目录不得作为落点再现）。
 - [ ] .env.example 引用=0；顶层散置脚本=0（仅顶层三文件——.gitignore 仓库元数据除外）。
 - [ ] 域内禁词自查=0（黑名单三词全树 grep 复核——词面见 PR 审核说明）。
-- [ ] docs 三文档互相指向正确（design ↔ plan ↔ migration）；README 命令表与 Makefile 目标一一对应（A 链+B 链若②）。
+- [ ] docs 三文档互相指向正确（design ↔ plan ↔ migration）；README 命令表与 Makefile 目标一一对应（A 链+B 链）。
 - [ ] **与 net 域零重叠核验（双实例对双实例）**：①名称空间全 distinct——容器 gateway-app(-host)/卷 gateway-app-data(-host-data)/compose 项目 gateway-app(-host) 与 net 侧 gateway-net* 零同名（grep+docker 资源清单复核）②net 侧脚本族零复制零引用（§2.4 清单逐项 diff/grep 复核——仅形态对齐零代码复制）③docker.sock 互补——net 实态零挂载（dual-mode 矩阵口径）/app 唯一 bind :ro ④消费卷单向——app 对 gateway-net-data(-host-data) 仅 :ro 挂载零写回（compose 挂载清单复核）。
 - [ ] gateway 侧退役执行时（gateway-app 落地替换单体）：被收编/退役原文件全仓消费引用=0（先证后删）。
 
