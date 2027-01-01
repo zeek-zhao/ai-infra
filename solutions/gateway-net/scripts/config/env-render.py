@@ -15,10 +15,15 @@ import yaml
 
 
 def main():
-    if len(sys.argv) != 3:
-        print("用法: env-render.py <gateway-net.yaml> <out.env>", file=sys.stderr)
+    if len(sys.argv) not in (3, 4):
+        print("用法: env-render.py <gateway-net.yaml> <out.env> [shared|host]", file=sys.stderr)
         return 2
     cfg_path, out_path = sys.argv[1], sys.argv[2]
+    inst = sys.argv[3] if len(sys.argv) > 3 else "shared"
+    if inst not in ("shared", "host"):
+        print(f"env-render: 未知实例形态 {inst}（shared|host）", file=sys.stderr)
+        return 2
+    sol = os.path.dirname(os.path.abspath(cfg_path))
     if not os.path.isfile(cfg_path):
         print(f"env-render: 未找到 {cfg_path}——请 make config 或显式指定 CONFIG_YAML=路径", file=sys.stderr)
         return 1
@@ -32,8 +37,8 @@ def main():
         ("NET_IMAGE", str(cfg.get("image", "") or "")),
         ("TS_AUTHKEY", str(ts.get("authkey", "") or "")),
         ("TS_API_KEY", str(ts.get("api_key", "") or "")),
-        ("TS_HOSTNAME", str(ts.get("hostname", "") or "gateway")),
-        ("EASYTIER_CONFIG_FILE", str(et.get("config_file", "") or "")),
+        ("TS_HOSTNAME", str(ts.get("hostname", "") or ("gateway-host" if inst == "host" else "gateway"))),
+        ("EASYTIER_CONFIG_FILE", os.path.join(sol, "compose", "et-a.toml" if inst == "shared" else "et-b.toml") if str(et.get("config_file", "") or "") else ""),
         ("CF_EMAIL", str(cf.get("email", "") or "")),
         ("CF_API_KEY", str(cf.get("api_key", "") or "")),
         ("CF_HOSTNAME", str(cf.get("hostname", "") or "")),

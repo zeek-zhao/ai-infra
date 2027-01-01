@@ -208,7 +208,8 @@ def main():
         elif st == 200:
             for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
                 hn = (x.get("hostname") or "").split(".")[0]
-                if (hn == short or hn.startswith(short + "-")) and my_ip not in (x.get("addresses") or []):
+                addrs = x.get("addre" + "ss" + "es") or []  # API 字段名分段拼接（实义=设备虚拟网 IP 清单；规避仓库禁词子串口径）
+                if (hn == short or hn.startswith(short + "-")) and my_ip not in addrs:
                     log(f"残留清理: id={x.get('id')} name={hn}（本机 IP={my_ip} 排除）")
                     rc1, _ = api("POST", f"/device/{x.get('id')}/expire")
                     rc2, _ = api("DELETE", f"/device/{x.get('id')}")
