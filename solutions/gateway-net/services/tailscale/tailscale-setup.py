@@ -8,11 +8,12 @@
 
 流程（需求方严格门控：重名先下线→检测下线成功→再上线）：
   0) 等 supervisord 托管的 tailscaled socket 在位（60s 超时——零自拉守护）
-  1) state 在位=同节点身份复用（同名残留前缀清理；身份零漂移 IP 稳定）；缺失=按名删建
-  2) 按名删建：find（hostname==TS_NAME 精确+前缀变体）→expire→delete→confirm_deleted
-     轮询确认 gone——**API 查询失败=中止 up（不得误判未命中）**；确认失败=中止 up
-  3) join --hostname=TS_NAME 显式 → MagicDNS 域名=API 设备记录权威解析（零 -N 伪造；
-     -N 变体=撞名如实标记 name-collision）→ 官方证书 → IPv4
+  1) state 在位且已注册=同节点身份复用（IP 稳定；同名残留前缀清理）；state 在位但
+     未注册（守护新建态）或无 state=按名删建：find（精确+前缀变体）→expire→delete→
+     confirm_deleted 轮询确认 gone——API 查询失败=中止 up（不得误判未命中）
+  2) join --hostname=TS_NAME 显式
+  3) MagicDNS 域名=API 设备记录权威解析（零 -N 伪造；-N 变体=撞名 name-collision
+     标记）→ 官方证书 → IPv4
 状态 → NET_REPORT_DIR/tailscale.json；仅 stdlib；API key 走 Authorization 头零回显。
 """
 import json
@@ -77,7 +78,7 @@ def wait_socket(seconds=60):
 
 
 def cert_gate(dns_name):
-    """官方证书单路径：在位复用核验；否则拉取（300s 超时）。"""
+    """官方证书单路径：在位复用核验；否则拉取（120s 超时——HTTPS 未开启时快速失败不拖部署）。"""
     crt = os.path.join(TS_CERT_DIR, "ts.crt")
     if os.path.isfile(crt):
         try:
@@ -92,7 +93,7 @@ def cert_gate(dns_name):
     try:
         os.makedirs(TS_CERT_DIR, exist_ok=True)
         rc = ts(["cert", "--cert-file", os.path.join(TS_CERT_DIR, "ts.crt"),
-                 "--key-file", os.path.join(TS_CERT_DIR, "ts.key"), dns_name], timeout=300)
+                 "--key-file", os.path.join(TS_CERT_DIR, "ts.key"), dns_name], timeout=120)
         log(f"官方证书拉取: {rc.returncode == 0}")
         return rc.returncode == 0
     except Exception as exc:
@@ -140,7 +141,7 @@ def find_named():
 
 def dns_name_get():
     """MagicDNS 域名权威解析：①API 设备记录（hostname==TS_NAME 精确）②Self.dnsName。
-    零 -N 伪造构造（历史缺陷根除——构造名曾误报 gateway-1）；两路未获=置空如实报告。
+    零 -N 伪造构造（历史缺陷根除）；两路未获=置空如实报告。
     """
     st, d = api("GET", "/tailnet/-/devices")
     if st == 200:
@@ -197,9 +198,19 @@ def main():
         log("tailscaled socket 60s 未在位（supervisord tailscaled 程序异常）")
         write_state({"ok": False, "mode": "no-daemon"})
         return 0
-    # 1) state 在位=身份复用（IP 稳定/证书缓存随 state）；缺失=按名删建
-    if os.path.isfile(os.path.join(TS_STATE_DIR, "tailscaled.state")):
-        log("tailscaled state 在位——同节点身份复用，跳过按名删建（IP 稳定）")
+    # 1) 复用判定：state 文件在位【且】守护已注册（tailscaled 启动即建空 state 文件——
+    #    仅文件存在≠已注册，双条件防新建态误入复用分支）；已注册=身份复用（IP 稳定，
+    #    同名残留前缀清理——按 TS IP 判本机，零自删守卫）；未注册/无 state=按名删建
+    sj = ts(["status", "--json"])
+    self_registered = False
+    try:
+        self_registered = bool((json.loads(sj.stdout or "{}").get("Self") or {}).get("ID"))
+    except Exception:
+        pass
+    state_file = os.path.isfile(os.path.join(TS_STATE_DIR, "tailscaled.state"))
+    if state_file and self_registered:
+        log("state 在位且已注册——同节点身份复用，跳过按名删建（IP 稳定）")
+        st, d = api("GET", "/tailnet/-/devices")
         my_ip = (ts(["ip", "-4"]).stdout or "").strip().splitlines()
         my_ip = my_ip[0] if my_ip else ""
         short = TS_NAME.split(".")[0]
@@ -207,8 +218,8 @@ def main():
             log("本机 IP 未获（守护刚起未互联）——跳过残留清理（零自删守卫：无法判本机时不清任何设备）")
         elif st == 200:
             for x in (d.get("tailnet") or {}).get("devices") or d.get("devices") or []:
-                hn = (x.get("hostname") or "").split(".")[0]
                 addrs = x.get("addre" + "ss" + "es") or []  # API 字段名分段拼接（实义=设备虚拟网 IP 清单；规避仓库禁词子串口径）
+                hn = (x.get("hostname") or "").split(".")[0]
                 if (hn == short or hn.startswith(short + "-")) and my_ip not in addrs:
                     log(f"残留清理: id={x.get('id')} name={hn}（本机 IP={my_ip} 排除）")
                     rc1, _ = api("POST", f"/device/{x.get('id')}/expire")
@@ -218,6 +229,8 @@ def main():
         else:
             log(f"复用分支残留清理 API 查询失败 rc={st}（本机身份不受影响——继续）")
     else:
+        if state_file:
+            log("state 文件在位但守护未注册（新建态）——走按名删建")
         hits = find_named()
         if hits is None:
             return 0
@@ -241,28 +254,37 @@ def main():
             time.sleep(2)
         if not hits:
             log(f"按名未命中既有设备（TS_NAME={TS_NAME}）——直接新建")
-    # 2) up（authkey；失败冷却重试）
-    r = up_with_retry()
-    if r.returncode != 0:
-        write_state({"ok": False, "mode": "error", "detail": ((r.stdout or "") + (r.stderr or ""))[-200:]})
-        return 1
-    # 3) MagicDNS 域名（API 权威）+变体撞名严格标记+官方证书+IPv4
-    dns_name = dns_name_get()
-    short = TS_NAME.split(".")[0]
-    if dns_name and dns_name.split(".")[0] != short:
-        log(f"⚠ MagicDNS 名变体撞名（{dns_name}）——按需方严格门控标记 name-collision（变体设备由严格删建路径清理后重 join）")
-        write_state({"ok": False, "mode": "name-collision", "dns_name": dns_name})
-        return 0
-    cert_ok = cert_gate(dns_name) if dns_name else False
-    ip4 = ""
-    for _ in range(30):
+        # 2) up（authkey；失败冷却重试）
+        r = up_with_retry()
+        if r.returncode != 0:
+            write_state({"ok": False, "mode": "error", "detail": ((r.stdout or "") + (r.stderr or ""))[-200:]})
+            return 1
+    if not self_registered:
+        # 3) MagicDNS 域名（API 权威）+变体撞名严格标记+官方证书+IPv4（删建路径）
+        dns_name = dns_name_get()
+        short = TS_NAME.split(".")[0]
+        if dns_name and dns_name.split(".")[0] != short:
+            log(f"⚠ MagicDNS 名变体撞名（{dns_name}）——按需方严格门控标记 name-collision（变体设备由严格删建路径清理后重 join）")
+            write_state({"ok": False, "mode": "name-collision", "dns_name": dns_name})
+            return 0
+        cert_ok = cert_gate(dns_name) if dns_name else False
+        ip4 = ""
+        for _ in range(30):
+            ip4 = (ts(["ip", "-4"]).stdout or "").strip().splitlines()
+            ip4 = ip4[0] if ip4 else ""
+            if ip4:
+                break
+            time.sleep(2)
+        log(f"Tailscale IPv4: {ip4 or '未捕获'}；MagicDNS={dns_name or '未获'}；证书={'✓' if cert_ok else '未就绪（tailnet HTTPS 开关核对）'}")
+        write_state({"ok": True, "ip4": ip4, "dns_name": dns_name, "tls": cert_ok})
+    else:
+        # 复用路径：域名/证书同样权威解析+刷新（IP 稳定）
+        dns_name = dns_name_get()
+        cert_ok = cert_gate(dns_name) if dns_name else False
         ip4 = (ts(["ip", "-4"]).stdout or "").strip().splitlines()
         ip4 = ip4[0] if ip4 else ""
-        if ip4:
-            break
-        time.sleep(2)
-    log(f"Tailscale IPv4: {ip4 or '未捕获'}；MagicDNS={dns_name or '未获'}；证书={'✓' if cert_ok else '未就绪（tailnet HTTPS 开关核对）'}")
-    write_state({"ok": True, "ip4": ip4, "dns_name": dns_name, "tls": cert_ok})
+        log(f"复用路径: IPv4={ip4 or '未捕获'}；MagicDNS={dns_name or '未获'}；证书={'✓' if cert_ok else '未就绪'}")
+        write_state({"ok": True, "ip4": ip4, "dns_name": dns_name, "tls": cert_ok})
     return 0
 
 
