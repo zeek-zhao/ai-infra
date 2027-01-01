@@ -164,7 +164,14 @@ def main():
     # sites.caddy：NET 页面直出段（自动注入）+路径条目（proxy/static）
     seg = ["# BEGIN caddy_sites（渲染产物——勿手改）"]
     if net_page:
-        seg += ["handle_path /net/* {", f"\troot * {app_data}/net-page", "\tfile_server", "}"]
+        seg += [
+            "@net_no_slash path /net",
+            "redir @net_no_slash /net/ 301",
+            "handle_path /net/* {",
+            f"\troot * {app_data}/net-page",
+            "\tfile_server",
+            "}",
+        ]
     n_path = 0
     for s in sites:
         name = str(s.get("name", "")).strip()

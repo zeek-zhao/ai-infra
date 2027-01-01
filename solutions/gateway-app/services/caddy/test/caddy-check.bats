@@ -62,6 +62,14 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir]
   grep -q 'redir https://{host}{uri} 301' "$TMP/app/caddy/Caddyfile"
 }
 
+@test "caddy-render: NET 页面注入含裸 /net 301（浏览器无尾斜杠口径）" {
+  run render '[]' true
+  [ "$status" -eq 0 ]
+  grep -q '@net_no_slash path /net' "$TMP/app/caddy/sites.caddy"
+  grep -q 'redir @net_no_slash /net/ 301' "$TMP/app/caddy/sites.caddy"
+  grep -q 'handle_path /net/\*' "$TMP/app/caddy/sites.caddy"
+}
+
 @test "caddy-render: 名录端口缺省 upstream=首 internal TCP 端口+published 候选注释" {
   cp "$FIX/registry-ports.json" "$TMP/app/discover/registry.json"
   run render '[]' true
