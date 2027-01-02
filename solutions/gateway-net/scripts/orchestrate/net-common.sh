@@ -5,7 +5,7 @@
 net_common_resolve() { # $1=INST → 置 PROJECT/CT/ENV_F/FILES
   case "$1" in
     shared) PROJECT=gateway-net;      CT=gateway-net;      ENV_F="$SOL/compose/.env";      FILES=(-f "$SOL/compose/docker-compose.yml");;
-    host)   PROJECT=gateway-net-host; CT=gateway-net-host; ENV_F="$SOL/compose/.env.host"; FILES=(-f "$SOL/compose/docker-compose.yml" -f "$SOL/compose/compose.host.yml" -f "$SOL/compose/compose.host-override.yml");;
+    host)   PROJECT=gateway-net-host; CT=gateway-net-host; ENV_F="$SOL/compose/.env.host"; FILES=(-f "$SOL/compose/docker-compose.yml" -f "$SOL/compose/compose.host.yml");;
     *) echo "net-common: 未知实例形态 $1（shared|host）"; return 1;;
   esac
 }
