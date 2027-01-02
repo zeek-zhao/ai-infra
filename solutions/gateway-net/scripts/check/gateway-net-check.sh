@@ -15,7 +15,7 @@ echo "[容器]"
 st=$(docker inspect -f '{{.State.Status}}' "$CT" 2>/dev/null || echo missing)
 [ "$st" = "running" ] && ok "容器 $CT running" || bad "容器 $CT" "$st"
 echo "[三门探针（LAN/TS/ET）]"
-lan=$(docker exec "$CT" sh -c "python3 -c \"import urllib.request,os;print(urllib.request.urlopen('http://127.0.0.1:'+os.environ.get('REPORT_PORT','80')+'/',timeout=5).status)\"" 2>/dev/null || echo 0)
+lan=$(docker exec "$CT" curl -fs -o /dev/null -w '%{http_code}' "http://127.0.0.1:${REPORT_PORT:-80}/" 2>/dev/null || echo 0)
 [ "$lan" = "200" ] && ok "LAN 门（报告页自服务）=200" || bad "LAN 门（报告页）" "code=$lan"
 probe(){
   svc="$1" script="$2"

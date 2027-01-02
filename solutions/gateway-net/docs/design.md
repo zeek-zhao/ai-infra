@@ -144,6 +144,8 @@ solutions/gateway-net/
 | prep/report-refresh.py | 网络准备类：60s 循环——元数据 yaml+HTML 报告页合成（原子替换；访问条目 per 实例） | supervisord report-refresh 程序 | NET 页 / 需求方远程测试 |
 | check/gateway-net-check.sh | 检测汇总类：总检（容器态/LAN 门/两探针/证书 汇总 → 卷内 logs 子路径） | Makefile check 目标 | 终端 + 卷内 check-report |
 
+> 优化裁定记录（2027-01-02）：O1 两门核备双实现**保留**——importlib 直载形态在 A 容器（shared/桥接）ro-bind 视图下文件可见性瞬态不稳（isfile 翻转+ENOENT 两轮实测；B 容器 host 形态稳定）——如实裁定不消重；O2 已抽 net-common.sh、O3 已改 curl -fs、O6 已单表达式化；O4 拆分 defer（下次功能改动顺势）、O5 no-op。
+
 ### 5.3 compose/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|

@@ -15,7 +15,7 @@ esac
 ET_TOML="$(grep -E '^EASYTIER_CONFIG_FILE=' "$ENV_F" | head -1 | cut -d= -f2-)"
 ET_IP=""
 if [ -n "$ET_TOML" ] && [ -f "$ET_TOML" ]; then
-  ET_IP="$(grep -m1 -E '^[[:space:]]*ipv4[[:space:]]*=' "$ET_TOML" | grep -oE '[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+' || true)"
+  ET_IP="$(sed -nE 's/^[[:space:]]*ipv4[[:space:]]*=[[:space:]]*"?([0-9]{1,3}(\.[0-9]{1,3}){3}).*$/\1/p' "$ET_TOML" 2>/dev/null | head -1 || true)"
   echo "[certs:$INST] ET toml 匹配 SAN IP=$ET_IP（$ET_TOML）"
 else
   echo "[certs:$INST] toml 未配/不存在——仅 LAN SAN（ET 门证书待派生 toml 就绪后刷新）"
