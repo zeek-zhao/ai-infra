@@ -1,0 +1,5 @@
+# compose.host-override.yml —— B 实例专用叠加层：容器名 distinct（②定稿双实例并发隔离——同款 net 模式）
+# 卷名随 .env.host NET_DATA_VOLUME 驱动（gateway-net-host-data/gateway-app-host-data——env-render host 强制覆写）
+services:
+  gateway-app:
+    container_name: gateway-app-host

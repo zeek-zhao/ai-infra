@@ -1,0 +1,126 @@
+# =====================================================================
+# gateway-app.sample.yaml —— gateway-app 配置单源模板（v3 ②定稿+NET 页面版；唯一模板）
+# =====================================================================
+# 链路：make config（复制为 gateway-app.yaml）→ 需求方填写 → make env（/make env-host
+# ——②定稿双实例）→ make up（/make up-host）。实件 gateway-app.yaml、compose/.env(.host)
+# 均 gitignore 零入库。
+# 配置纪律：单源模板（零 .env.example——变量清单=本文件逐项注释；compose/.env(.host)=
+#           渲染产物零手工编辑；env-render 双实例参数化——同款 net 形态）。
+# 凭据纪律：gateway-app 零自有凭据——证书（certs/certs-ts）/网络状态（network-status）/
+#           门 IP（EASYTIER_IP 双源）全部经 gateway-net-data(-host-data) 卷只读消费
+#           （net 侧产出实态，docs/design.md §1.2.2/§7）；未来新增凭据键一律直接值
+#           空串占位+实件 gitignore+env 传导零回显。
+# 消费前提：gateway-net 双实例并发运行（A=gateway-net/gateway-net-data；B=gateway-net-host/
+#           gateway-net-host-data——实态见 docs/design.md §1.2.1）。
+# 消费形态：②双实例镜像（2027-01-01 需求方拍板定稿——design.md §1.2.3）。
+# =====================================================================
+
+# ── 镜像 ──
+# gateway-app 镜像引用（CI 构建推送唯一通道；本实施轮引用既有 CI 制品 gateway:stable——
+# gateway-app 独立制品实施后按镜像体系需求另立；升级换版本改此 tag；本地零构建零 push）
+image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
+
+# ── 端口 ──
+# LAN 门宿主映射端口（LAN 直连 https://<宿主>:<该端口>/；缺省 8000；
+# 可取值：1024-65535 内未占用端口）
+https_host_port: 8000
+
+# ── 域名 ──
+# 站点域名（站点名渲染 VAR；证书 SAN 事实源在 net 侧 cert-gen toml 驱动——app 零证书动作）
+site_domain: gateway.lan
+
+# ── 发现器（net_discover——NET_MODE 收编为独立配置项）──
+net_discover:
+  # 消费实例选择（net-discover 独立配置项；②定稿双实例形态）：
+  #   shared=消费实例 A（gateway-net-data 卷：TS gateway / ET easytier-a@10.126.126.11）
+  #   host=消费实例 B（gateway-net-host-data 卷：TS gateway-host / ET easytier-b@10.126.126.12）
+  # A 实例渲染 .env（shared）/B 实例渲染 .env.host（host——渲染器强制覆写防误配）
+  net_mode: shared
+  # 持续监控 Docker 网络列表（配置化零硬编码；实态默认如下两网；变更 make reload 生效）
+  networks:
+    - ai-infra-net
+    - gateway-net
+  # 宿主条目（名录含宿主 LAN 全出网 IP 集——实态 10.22.67.214 等；caddy 反代宿主侧服务；缺省 true）
+  host_entries: true
+  # NET 状态页面开关（caddy /net/* 直出——发现器渲染刷新；缺省 true；
+  # true 时渲染链自动注入静态条目——零手工 caddy_sites 条目）
+  net_page: true
+  # 页面周期兜底刷新秒数（事件触发为主；兜底消费卷状态表独立更新节奏；缺省 60）
+  page_refresh_seconds: 60
+
+# ── 站点/反代条目（caddy 全模板化——自动渲染）──
+# 每条目自动渲染为站点/路由段（新 IP/域名加条目→make reload 即配套，零改码）：
+#   name        条目名（渲染标识/路由名）
+#   template    per 服务模板名（templates/caddy/<template>.tmpl——三服务代理形态；缺省 generic 内联）
+#   instance    实例归属：all（缺省）=双实例 | host=B 实例专属（A 不渲染路由不渲染卡——隔离拍板口径）
+#   kind        proxy=reverse_proxy 上游条目（缺省）| static=file_server 目录直出条目
+#               （NET 页面即 static 形态——net_page=true 时自动注入 /net/*，无需手工条目）
+#   match       path=按路径路由（缺省）| host=按域名站点
+#   path        路由前缀（/dsh 形态——渲染规范化为 /dsh/*；裸 /dsh 访问自动 301 → /dsh/）
+#   host        match=host 时站点域名（如 gateway.<tailnet>.ts.net / home.gateway.lan）
+#   root        kind=static 时直出根目录（产物卷子路径）
+#   upstream    上游三形态（kind=proxy）：容器名:port（按名录解析 IP）| host:port（宿主条目）| host:port 直连
+#   upstream_port  上游端口显式键（缺省=名录首 internal TCP 端口）
+#   gate        门归属：all（缺省）=三门同配 | lan | ts | et
+#   tls         证书口径（对接 net 卷实态）：gate=门证书 | ts=TS 官方证书（条件产物）| none
+#   description NET 页服务卡一句话描述（template 条目渲染卡片区）
+# 三服务代理（B 门承载拍板口径——instance: host；A 实例零路由零卡片）：
+caddy_sites:
+  - name: devbox
+    template: devbox-dsh
+    path: /dsh
+    upstream: devbox-dsh:8081
+    instance: host
+    description: devbox 开发终端与文件（终端入口 /dsh/ttyd——websocket 透传）
+  - name: devbox-ttyd
+    template: devbox-dsh
+    path: /dsh/ttyd
+    upstream: devbox-dsh:7681
+    instance: host
+    description: devbox ttyd 终端（websocket）
+  - name: magpie
+    template: magpie-gw
+    path: /magpie
+    upstream: magpie-gw:3425
+    instance: host
+    description: magpie 网关（鉴权在服务侧——401 为未登录常态）
+  - name: mcp
+    template: mcp-gw
+    path: /mcp
+    upstream: mcp-gw:80
+    instance: host
+    description: MCP 聚合网关（streamable HTTP——端点 /mcp/<站>/<用户>/mcp，流式透传）
+# generic 示例（注释态——无 template 键=内联 handle_path 形态）：
+# caddy_sites:
+#   - name: home
+#     match: host
+#     host: gateway.<tailnet>.ts.net
+#     upstream: host:80
+#     tls: ts
+
+# ── B 实例（②定稿——env-host/up-host 命令族注记）──
+# B 实例独立栈：make env-host → make up-host（-p gateway-app-host；
+# compose.host.yml+compose.host-override.yml 叠加——容器 gateway-app-host /
+# 产物卷 gateway-app-host-data distinct；消费 gateway-net-host-data :ro）。
+# 本 yaml 为 A/B 共用单源——实例差异仅 net_mode（渲染器按实例参数覆写）。
+# 命令族：env-host / up-host / check-host / reload-host / logs-host / down-host
+# （对齐 net 侧双链——跨实例零干扰，plan.md §5 双实例联调项验收）。
+
+# ── 消费卷参数化（gateway-net 产出卷——变量键不写死）──
+# net_data_volume：消费实例产出卷名（shared=gateway-net-data / host=gateway-net-host-data
+# ——env-host 渲染强制覆写；compose external 卷名随本键驱动）
+net_data_volume: gateway-net-data
+
+# ── 健康探测与测试报告（host 模式——调整②口径：net 容器/TS·ET 网络层 excluded）──
+# health-probe 60s 循环（app 层服务探测）+ gateway-app-host-report.yaml + /report 页（四门可达）
+health_report: true
+health_interval: 60
+# 报告 access 段地址变量表（零硬编码 IP——元数据 access=变量键占位；值=部署可配入口，空=保留键名占位）
+health_report_access:
+  APP_LAN_ENTRY: ""
+  APP_TS_ENTRY: ""
+  APP_ET_ENTRY: ""
+
+# ── homepage（挂起注记）──
+# homepage 组件挂起（docs/design.md §1.1）——本段为注记占位，零生效键。
+# 恢复轮评审要点：站点兜底条目形态（caddy_sites match=host 兜底）/导航数据源/产物卷子路径。

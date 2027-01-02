@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh">
+<head>
+<meta charset="utf-8">
+<title>gateway-app NET 状态（{{INSTANCE_LABEL}}）</title>
+<style>
+body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;margin:24px;color:#1a1a1a}
+h1{font-size:1.4em;border-bottom:2px solid #2b6cb0;padding-bottom:6px}
+h2{font-size:1.1em;color:#2b6cb0;margin-top:28px}
+table{border-collapse:collapse;margin-top:8px;min-width:60%}
+td,th{border:1px solid #cbd5e0;padding:6px 12px;text-align:left;font-size:.92em}
+th{background:#edf2f7}
+.meta{color:#4a5568;font-size:.85em}
+.ok{color:#276749;font-weight:600}
+.bad{color:#c53030;font-weight:600}
+a{color:#2b6cb0;text-decoration:none}
+</style>
+</head>
+<body>
+<h1>gateway-app NET 状态页面</h1>
+<p class="meta">生成时间: {{GENERATED_AT}} · 实例: {{INSTANCE_LABEL}} · 数据源: discover registry.json + 消费卷 network-status.json（net 写/app 只读）</p>
+<p class="meta">自查: 本页由 discover 渲染静态直出（零 reload）· 门实测态=app 探针（{{PROBE_TS}}）· net 状态表=prep 时点产物（{{STATUS_TS}}）· 新容器上线/门变化随事件+{{REFRESH_SECS}}s 周期自动刷新</p>
+
+<h2>门状态（双列：app 实测态 × net 状态表）</h2>
+<p class="meta">实测态=discover 对三门 healthz 探针（app serving 视角）；net 状态表=net 侧 prep 时点产物（up/reload 时产出——时序上可能滞后于就绪，实测列为准）。net 域建议项：状态表刷新机制改进（prep 周期化/就绪补写）＝net 域另轮裁定（app 零触碰）。</p>
+<table>
+<tr><th>门</th><th>实测态（app 探针）</th><th>net 状态表（prep 时点）</th><th>状态表说明（reason/hint 保留）</th></tr>
+<!--BEGIN_ROWS:gates-->
+<tr><td>{{gate}}</td><td class="{{probe_class}}">{{probe_cell}}</td><td class="{{status_class}}">{{status}}</td><td>{{reason}}</td></tr>
+<!--END_ROWS:gates-->
+</table>
+
+<h2>TS 节点 / EasyTier</h2>
+<ul>
+<li>TS 节点: {{TS_NODE}}</li>
+<li>ET IP: {{ET_IP}}（toml 派生——状态表源，零 toml 解析）</li>
+<li>宿主 LAN 全出网 IP: {{HOST_LAN_IPS}}</li>
+</ul>
+
+<h2>网络清单（net_discover.networks）</h2>
+<table>
+<tr><th>网络</th><th>容器数</th></tr>
+<!--BEGIN_ROWS:nets-->
+<tr><td>{{network}}</td><td>{{count}}</td></tr>
+<!--END_ROWS:nets-->
+</table>
+
+<h2>名录明细（容器名称→IP+端口，含宿主条目）</h2>
+<table>
+<tr><th>名称</th><th>网络</th><th>IP</th><th>容器内端口</th><th>对外映射（宿主）</th></tr>
+<!--BEGIN_ROWS:containers-->
+<tr><td>{{name}}</td><td>{{network}}</td><td>{{ip}}</td><td>{{internal_ports}}</td><td>{{published}}</td></tr>
+<!--END_ROWS:containers-->
+</table>
+
+<!--BEGIN_SECTION:services-->
+<h2>服务入口（本实例承载）</h2>
+<table>
+<tr><th>服务</th><th>链接</th><th>说明</th></tr>
+<!--BEGIN_ROWS:services-->
+<tr><td>{{svc_name}}</td><td><a href="{{svc_link}}">{{svc_link}}</a></td><td>{{svc_desc}}</td></tr>
+<!--END_ROWS:services-->
+</table>
+<!--END_SECTION:services-->
+
+<p class="meta">刷新: discover 事件触发+周期兜底（{{REFRESH_SECS}}s）——静态原子替换零 reload · 设计: docs/design.md §1.5</p>
+</body>
+</html>

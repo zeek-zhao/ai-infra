@@ -1,0 +1,31 @@
+# gateway-app Caddyfile 种子（host 形态 B-α 白名单版——caddy-render.py 渲染产物模板；渲染后勿手改；实例={{INSTANCE}}）
+# 白名单口径（需求方四选型①）：监听面=127.0.0.1+TS/ET 接口动态 IP——零通配（:443/:80 全接口 ✗）零宿主 LAN 接口（eno1）。
+{
+	admin localhost:2019
+	auto_https disable_redirects
+}
+
+# ── 本机 serving/探针面（127.0.0.1 绑定——零 LAN 依赖）──
+https://127.0.0.1:443 {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+}
+
+#BEGIN_TS_SITE
+# ── TS 门（接口动态 IP 绑定——证书=certs-ts 官方，SNI/域名客户端校验 ✓）──
+https://{{TS_BIND_IP}}:443 {
+	tls {{TS_TLS_CERT}} {{TS_TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} TS OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+}
+#END_TS_SITE
+
+#BEGIN_ET_SITE
+# ── ET 门（接口动态 IP 绑定——证书=certs 门证书；SAN 对齐由 net 侧 cert-gen 口径）──
+https://{{ET_BIND_IP}}:443 {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} ET OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+}
+#END_ET_SITE

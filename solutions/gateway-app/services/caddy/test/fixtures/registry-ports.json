@@ -1,0 +1,9 @@
+{
+  "ts": "2027-01-01 12:00:00 +0800",
+  "networks": ["ai-infra-net"],
+  "containers": [
+    {"name": "devbox-b", "network": "ai-infra-net", "ip": "172.19.0.9",
+     "ports": [{"PrivatePort": 7681, "PublicPort": 7681, "Type": "tcp"}, {"PrivatePort": 22, "PublicPort": 2222, "Type": "tcp"}]},
+    {"name": "host", "network": "host", "ip": "10.22.67.214", "ports": []}
+  ]
+}

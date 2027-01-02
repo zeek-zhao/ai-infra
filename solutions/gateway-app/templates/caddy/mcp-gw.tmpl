@@ -1,0 +1,11 @@
+# BEGIN service: {{NAME}}（MCP 聚合网关——streamable HTTP 透传形态）
+@{{NAME}}_no_slash path {{PATH_BASE}}
+redir @{{NAME}}_no_slash {{PATH_BASE}}/ 301
+handle_path {{PATH}} {
+	reverse_proxy {{UPSTREAM}} {
+		flush_interval -1
+	}
+}
+# streamable HTTP 口径：POST/GET+SSE 流式透传（flush_interval -1 立即刷出零缓冲累积）；
+# 头原生透传（Authorization / Mcp-Session-Id / Content-Type）；长连接 keepalive 维持（缺省无响应超时）
+# END service: {{NAME}}

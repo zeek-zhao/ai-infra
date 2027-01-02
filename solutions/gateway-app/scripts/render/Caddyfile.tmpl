@@ -1,0 +1,50 @@
+# gateway-app Caddyfile 种子（caddy-render.py 渲染产物模板——渲染后勿手改；实例={{INSTANCE}}）
+{
+	admin localhost:2019
+{{AUTO_HTTPS}}
+}
+
+#BEGIN_HTTP80_SITE
+# ── 显式 :80→:443 重定向（消 auto-redirect 308→:8000 歧义——301 同 host 直跳）──
+http://:80 {
+	redir https://{host}{uri} 301
+}
+#END_HTTP80_SITE
+
+# ── LAN 门兜底（健康自述——任意 Host/SNI 落此；certs=门证书 SAN 全覆盖）──
+https://:443 {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+
+https://:{{LAN_PORT}} {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+
+#BEGIN_TS_SITE
+# ── TS 门（接口名动态 IP 绑定——漂移自适应；证书=certs-ts 官方，SNI 域名客户端校验）──
+https://{{TS_BIND_IP}}:443 {
+	tls {{TS_TLS_CERT}} {{TS_TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} TS OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+#END_TS_SITE
+
+#BEGIN_ET_SITE
+# ── ET 门（接口名动态 IP 绑定——漂移自适应；证书=门证书）──
+https://{{ET_BIND_IP}}:443 {
+	tls {{TLS_CERT}} {{TLS_KEY}}
+	respond /healthz "gateway-app {{INSTANCE}} ET OK" 200
+	import {{CADDY_DIR}}/sites.caddy
+	import {{CADDY_DIR}}/discover.caddy
+}
+#END_ET_SITE
+
+#BEGIN_HOST_SITES
+#END_HOST_SITES

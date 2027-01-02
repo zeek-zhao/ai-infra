@@ -1,0 +1,8 @@
+# BEGIN service: {{NAME}}（magpie 网关——path 前缀形态）
+@{{NAME}}_no_slash path {{PATH_BASE}}
+redir @{{NAME}}_no_slash {{PATH_BASE}}/ 301
+handle_path {{PATH}} {
+	reverse_proxy {{UPSTREAM}}
+}
+# 鉴权形态：上游 401=服务自带鉴权（凭据在服务侧——网关零凭据透传）
+# END service: {{NAME}}

@@ -1,0 +1,5 @@
+[
+  {"gate": "Tailscale", "status": "成功", "url": "gateway.test.ts.net", "reason": "", "hint": ""},
+  {"gate": "EasyTier", "status": "成功", "url": "10.126.126.11", "reason": "", "hint": ""},
+  {"gate": "cloudflared", "status": "未就绪", "url": "", "reason": "凭据未决守卫跳过", "hint": ""}
+]
