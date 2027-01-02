@@ -1,0 +1,6 @@
+# gateway-net 部署态实件零入库（单源模板与派生件均 gitignore）
+gateway-net.yaml
+compose/.env
+compose/.env.host
+compose/et-a.toml
+compose/et-b.toml

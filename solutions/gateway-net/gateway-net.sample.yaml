@@ -1,0 +1,32 @@
+# =====================================================================
+# gateway-net.sample.yaml —— gateway-net 配置单源模板（双源直配版；唯一模板）
+# =====================================================================
+# 链路：make config（复制为 gateway-net.yaml）→ 需求方填写（双源 toml 路径直配）→
+# make env / make env-host（两实例 .env 渲染）→ make up / make up-host。
+# 实件 gateway-net.yaml、compose/.env(.host) 均 gitignore 零入库。
+# 凭据纪律：真值只填 gateway-net.yaml；本模板零真值（空串占位）；零入库零回显。
+# 凭据获取方式逐项见 docs/design.md §7（凭据来源章）。
+# =====================================================================
+
+# gateway 镜像引用（CI 构建推送唯一通道——D23；升级换 tag 或 digest 锁定）
+image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
+
+# 两网络组件（gateway-net 范围=仅 tailscale/easytier；caddy/discover
+# 归 gateway-app 域零涉及——边界见 design.md §2）
+components:
+  tailscale:
+    # Tailscale authkey（管理控制台→Settings→Keys 生成；reusable 推荐——双实例多设备合用合法）
+    authkey: ""
+    # Tailscale API key（同控制台→Settings→Keys；按名流程管理 API）
+    api_key: ""
+    # shared 实例（A）设备名（host 实例固定 gateway-host——双实例并发隔离）
+    hostname: gateway
+  easytier:
+    # shared 实例（A）源 toml 绝对路径（双源直配——需求方自行维护；toml 含网络密钥零入库）
+    shared_config_file: ""
+    # host 实例（B）源 toml 绝对路径（双源直配——需求方自行维护；与 shared 互异 ipv4/dev_name）
+    host_config_file: ""
+
+# 报告页（NET 页）绑定——B 实例 loopback 端口可配置（EADDRINUSE 冲突时改此值即可，配置化防起不来）
+report:
+  host_bind: "127.0.0.1:18080"

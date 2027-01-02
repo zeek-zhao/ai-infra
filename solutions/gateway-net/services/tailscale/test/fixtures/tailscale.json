@@ -1,0 +1,7 @@
+{
+  "ok": true,
+  "ip4": "100.64.0.1",
+  "dns_name": "ts-gw.test.ts.net",
+  "tls": false,
+  "mode": "fixture"
+}

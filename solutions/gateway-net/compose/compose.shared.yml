@@ -1,0 +1,18 @@
+# compose.host.yml —— host 实例（B）形态叠加层（network_mode + 容器名/卷名 distinct 合一）
+# 用法：docker compose -p gateway-net-host --env-file compose/.env.host
+#       -f compose/docker-compose.yml -f compose/compose.host.yml up -d
+# 叠加语义：基座（gateway-net 形态）之上二选一切换——B 实例专用（与 A 互斥不叠加）。
+# toml 挂载源经 env 变量驱动（.env.host EASYTIER_CONFIG_FILE=config-host.toml 路径）——零本文件改动。
+services:
+  gateway-net:
+    networks:
+      - gateway-net
+
+volumes:
+  gateway-net-data:
+    name: gateway-net-data
+
+networks:
+  gateway-net:
+    name: gateway-net
+    driver: bridge
