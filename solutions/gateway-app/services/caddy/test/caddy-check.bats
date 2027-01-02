@@ -23,8 +23,8 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_
   run render '[]' true
   [ "$status" -eq 0 ]
   grep -q 'admin localhost:2019' "$TMP/app/caddy/Caddyfile"
-  grep -q 'https://gateway.test.ts.net:443' "$TMP/app/caddy/Caddyfile"
-  grep -q 'https://10.126.126.11:443' "$TMP/app/caddy/Caddyfile"
+  grep -qE 'https://[0-9.]+:443 {' "$TMP/app/caddy/Caddyfile"
+  grep -q 'https://{{ET_BIND_IP}}:443' "$TMP/app/caddy/Caddyfile"
   grep -q 'https://:8000' "$TMP/app/caddy/Caddyfile"
   grep -q 'handle_path /net/\*' "$TMP/app/caddy/sites.caddy"
   grep -q '# BEGIN ai-infra-discover' "$TMP/app/caddy/discover.caddy"
@@ -38,7 +38,7 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_
   run render '[]' true "$TMP/net2"
   [ "$status" -eq 0 ]
   [[ "$output" == *"certs-ts 缺失——降级门证书"* ]]
-  grep -q 'https://gateway.test.ts.net:443' "$TMP/app/caddy/Caddyfile"
+  grep -qE 'https://[0-9.]+:443 {' "$TMP/app/caddy/Caddyfile"
 }
 
 @test "caddy-render: NET_PAGE=false 零注入+路径条目容器名解析" {

@@ -40,13 +40,14 @@ def render_html(meta):
         c_ready = sum(1 for r in crows if r.get("status") == "ready")
         c_excl = sum(1 for r in crows if r.get("status") == "excluded")
         tr = "".join(
-            "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
             % (esc(r.get("service")), "ok" if r.get("status") == "ready" else
                ("meta" if r.get("status") == "excluded" else "bad"),
                esc(r.get("status")), esc(r.get("port")), esc(r.get("probe_form")),
                internal_cell((r.get("access") or {}).get("internal_url")),
                proxy_cell((r.get("access") or {}).get("ts_url")),
                proxy_cell((r.get("access") or {}).get("et_url")),
+               internal_cell((r.get("access") or {}).get("lan_urls")),
                esc(r.get("probed_at")), esc(r.get("last_ok")) or "—",
                esc(r.get("fail_reason")) or "—")
             for r in crows
@@ -55,11 +56,20 @@ def render_html(meta):
                      f"{' + '+str(c_excl)+' excluded' if c_excl else ''}）</h2>"
                      f"<table><tr><th>服务</th><th>状态</th><th>端口</th><th>探测形态</th>"
                      f"<th>internal 访问地址（信息性）</th><th>TS 入口（变量占位）</th><th>ET 入口（变量占位）</th>"
+                     f"<th>LAN 映射（published≤2）</th>"
                      f"<th>探测时点</th><th>last_ok</th><th>失败原因</th></tr>{tr}</table>")
     xr = "".join(
         "<tr><td>%s</td><td>%s</td></tr>" % (esc(x.get("item")), esc(x.get("reason")))
         for x in excluded
     )
+    ps = "".join(
+        "<tr><td>%s</td><td>%s</td><td class='%s'>%s</td></tr>"
+        % (esc(p.get("path")), esc(p.get("upstream")),
+           "ok" if p.get("ok") else "bad", esc(p.get("code")))
+        for p in (meta.get("proxy_summary") or [])
+    )
+    proxy_section = ('<h2>代理维度汇总（app 承载面——代理路径 × 上游状态）</h2>'
+                     '<table><tr><th>代理路径</th><th>上游</th><th>代理可达</th></tr>' + ps + '</table>') if ps else ""
     acc = "".join("<li><b>%s</b> = %s</li>" % (esc(k), esc(v)) for k, v in access.items())
     eps = " · ".join(esc(e) for e in (meta.get("endpoints") or {}).get("proxies", []))
     return f"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
@@ -72,6 +82,7 @@ th{{background:#1e293b}} .ok{{color:#4ade80;font-weight:bold}} .bad{{color:#f871
 small{{color:#94a3b8}}</style></head><body>
 <h1>gateway-app 测试报告 · {esc(meta.get('instance'))} <small>（合成 {esc(meta.get('generated_at'))} · 60s 自动刷新 · host 模式逐容器矩阵 · {ready_total}/{total} ready）</small></h1>
 {sections}
+{proxy_section}
 <h2>excluded（net 域——零触碰零探测，调整②口径）</h2>
 <table><tr><th>项</th><th>说明</th></tr>{xr}</table>
 <h2>访问入口（变量占位——零硬编码 IP，调整①口径）</h2>

@@ -231,20 +231,35 @@ def gate_urls(container_name, upstream_port):
 
 
 def internal_for(container_name, port, form="host"):
-    """栏①internal_url（registry 动态 IP+ports——零写死）+访问形态二态标注。"""
+    """栏①internal_url（registry 动态 IP+ports——零写死）。别名直用零冗余备注（形态语义=probe_form/列头）。"""
     ip = registry_ip(container_name)
     if form == "loopback":
-        return f"{container_name} 内 127.0.0.1:{port}（仅容器内回环——经聚合面访问）"
+        return f"127.0.0.1:{port}"
     if ip:
-        return f"{container_name} 内 :{port} = {ip}:{port}（宿主直连 internal 网段）"
-    return f"{container_name} 内 :{port}（registry 无条目——容器内访问）"
+        return f"{ip}:{port}"
+    return f"{container_name}:{port}"
 
 
-def _row(container, service, port, probe_form, ok, url="", fail="", internal_url="", ts_url="—", et_url="—"):
+def lan_for(container_name):
+    """LAN 端口映射附加（Ports published 驱动——最多两个）。"""
+    try:
+        with open(f"{APP_DATA}/discover/registry.json", encoding="utf-8") as fh:
+            d = json.load(fh)
+        for r in d.get("containers", []):
+            if r.get("name") == container_name:
+                pubs = [f"{p.get('IP', '0.0.0.0')}:{p.get('PublicPort')}\u2192\u5bb9\u5668:{p.get('PrivatePort')}"
+                        for p in (r.get("ports") or []) if p.get("PublicPort")]
+                return " | ".join(pubs[:2]) if pubs else ""
+    except Exception:
+        pass
+    return ""
+
+
+def _row(container, service, port, probe_form, ok, url="", fail="", internal_url="", ts_url="—", et_url="—", lan_urls=""):
     return {"container": container, "service": service, "port": port, "probe_form": probe_form,
             "status": "ready" if ok else "down", "url": url, "probed_at": now(),
             "last_ok": last_ok_mark(f"{container}/{service}", ok), "fail_reason": "" if ok else fail,
-            "access": {"internal_url": internal_url, "ts_url": ts_url, "et_url": et_url}}
+            "access": {"internal_url": internal_url, "ts_url": ts_url, "et_url": et_url, "lan_urls": lan_urls}}
 
 
 def _excluded_row(container, service, port, probe_form, reason):
@@ -252,6 +267,29 @@ def _excluded_row(container, service, port, probe_form, reason):
             "status": "excluded", "url": "", "probed_at": now(), "last_ok": "", "fail_reason": reason,
             "access": {"internal_url": "excluded（net 域产物——零触碰零探测，调整②）",
                        "ts_url": "excluded（调整②）", "et_url": "excluded（调整②）"}}
+
+
+def load_static_rows():
+    """静态 overlay（report-static.yaml——需求方自改七字段：所属容器/服务/状态/端口/探测方式/内部网络/原因）。"""
+    path = f"{APP_DATA}/report-static.yaml"
+    if not os.path.isfile(path):
+        return []
+    import re
+    rows, cur = [], None
+    for line in open(path, encoding="utf-8"):
+        line = line.rstrip()
+        m = re.match(r"\s*-\s*container:\s*(\S+)", line)
+        if m:
+            cur = {"container": m.group(1)}
+            rows.append(cur)
+            continue
+        if cur is None:
+            continue
+        for key in ("service", "status", "port", "probe", "net", "note"):
+            m = re.match(rf"\s*{key}:\s*(.+)$", line)
+            if m:
+                cur[key] = m.group(1).strip().strip('"')
+    return [r for r in rows if r.get("service")]
 
 
 def build_containers(instance):
@@ -311,7 +349,7 @@ def build_containers(instance):
         app_rows.append(_row(app_name, "proxy-devbox", "/dsh/→8081", "http(200)",
                              px1 == 200, "/dsh/", fail=f"code={px1}",
                              internal_url=internal_for("devbox-dsh", 8081),
-                             ts_url=gate_urls("devbox-dsh", 8081)[0], et_url=gate_urls("devbox-dsh", 8081)[1]))
+                             ts_url=gate_urls("devbox-dsh", 8081)[0], et_url=gate_urls("devbox-dsh", 8081)[1], lan_urls=lan_for("devbox-dsh")))
     else:
         app_rows.append(_excluded_row(app_name, "proxy-devbox", "/dsh/→8081", "http(200)",
                                       "A 实例 netns 上游不可达（隔离实锚）——B 门承载（拍板②）"))
@@ -341,7 +379,7 @@ def build_containers(instance):
                              ws in (101, 200), "/dsh/ttyd/",
                              fail=f"upgrade={ws}（预期 101=ws 升级；200=页面形态——协商竞态如实）",
                              internal_url=internal_for("devbox-dsh", 7681),
-                             ts_url=gate_urls("devbox-dsh", 7681)[0], et_url=gate_urls("devbox-dsh", 7681)[1]))
+                             ts_url=gate_urls("devbox-dsh", 7681)[0], et_url=gate_urls("devbox-dsh", 7681)[1], lan_urls=lan_for("devbox-dsh")))
     else:
         app_rows.append(_excluded_row(app_name, "proxy-ttyd-ws", "/dsh/ttyd/→7681", "ws(101|200)",
                                       "A 实例 netns 上游不可达（隔离实锚）——B 门承载（拍板②）"))
@@ -356,7 +394,7 @@ def build_containers(instance):
                              c in (200, 401), f"/dsh/（上游 {dev_ip or 'registry 缺'}:8080）",
                              fail=f"code={c}（预期集 200|401——401=非信任 Host 鉴权）",
                              internal_url=internal_for("devbox-dsh", 8080),
-                             ts_url=gate_urls("devbox-dsh", 8080)[0], et_url=gate_urls("devbox-dsh", 8080)[1]))
+                             ts_url=gate_urls("devbox-dsh", 8080)[0], et_url=gate_urls("devbox-dsh", 8080)[1], lan_urls=lan_for("devbox-dsh")))
         c = _http_plain(dev_ip, 8081, "/") if dev_ip else 0
         dev_rows.append(_row("devbox-dsh", "filebrowser", "8081", "http(200)",
                              c == 200, "/dsh/（上游 filebrowser --noauth）", fail=f"code={c}",
@@ -494,6 +532,21 @@ def cycle():
     atomic(f"{APP_DATA}/discover/gates-probe.json",
            json.dumps({"ts": now(), "gates": gates}, ensure_ascii=False, indent=2))
     containers = build_containers(INSTANCE)
+    static_rows = load_static_rows()
+    if static_rows:
+        containers.append({"container": "report-static（manual overlay）", "services": [
+            {"container": r["container"], "service": r["service"], "port": r.get("port", "\u2014"),
+             "probe_form": f"manual\uff08{r.get('probe', 'manual')}\uff09",
+             "status": r.get("status", "manual"), "url": "", "probed_at": now(),
+             "last_ok": "\u2014", "fail_reason": r.get("note", ""),
+             "access": {"internal_url": r.get("net", "\u2014"), "ts_url": "\u2014", "et_url": "\u2014",
+                        "lan_urls": ""}} for r in static_rows]})
+    proxy_summary = []
+    for path_s, upstream, form in (("/dsh/", "devbox-dsh:8081", "http(200)"),
+                                   ("/magpie/", "magpie-gw:3430", "http(401 \u900f\u4f20)"),
+                                   ("/mcp/", "mcp-gw:80", "http(405/SSE)")):
+        code = _http_tls("localhost", "127.0.0.1", 443, path_s)
+        proxy_summary.append({"path": path_s, "upstream": upstream, "code": code, "ok": code > 0})
     total = sum(len(g["services"]) for g in containers)
     ready = sum(1 for g in containers for r in g["services"] if r["status"] == "ready")
     meta = {
@@ -502,6 +555,7 @@ def cycle():
         "generated_at": now(),
         "containers": containers,
         "excluded": EXCLUDED,
+        "proxy_summary": proxy_summary,
         "gates": gates,
         "access": {k: access_var(k) for k in ("APP_TS_ENTRY", "APP_ET_ENTRY")},
         "endpoints": {"net_page": "/net/", "report": "/report/", "proxies": ["/dsh/", "/magpie/", "/mcp/"]},
