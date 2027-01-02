@@ -1,14 +1,13 @@
 # gateway-net —— 两网络服务纯网络方案（tailscale / easytier）
 
 > 范围边界：gateway-net=纯网络准备与维持；caddy 与 discover 归 gateway-app 域（零涉及）。
-> 权威文档：docs/design.md（架构/规范/文件列表/输入输出/凭据来源）/ docs/plan.md（阶段/判据/验证）/ docs/migration.md（迁移/验收/回滚）/ docs/dual-mode-test-plan.md（双模式并发）/ docs/report-compose-plan.md（报告页方案）。
+> 权威文档：docs/design.md（架构/规范/文件列表/输入输出/凭据来源）/ docs/plan.md（阶段/判据/验证）/ docs/dual-mode-test-plan.md（双模式并发）/ docs/report-compose-plan.md（报告页方案）。
 
 ## 快速开始（八命令流）
 
 ```bash
 make config   # 复制 gateway-net.sample.yaml → gateway-net.yaml（单源模板）
 #   ↑ 按逐项注释填写凭据（来源见 design.md §7；实件 gitignore 零入库）
-make derive   # ET 双实例 toml 派生（源只读复制——原件零改动）
 make env      # compose/.env 渲染（渲染产物零手工编辑）
 make env-host # host 实例（B）.env.host 渲染
 make up       # A（shared）起 + 两门核备 + 状态表

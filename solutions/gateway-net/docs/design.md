@@ -1,10 +1,11 @@
 # gateway-net 设计文档（design.md——网络平面架构/目录树全景/规范集/文件列表/输入输出/凭据来源）
 
-> v9（2027-01-02，范围收敛轮）：门收敛=**tailscale / easytier 两网络门**（第三网络面整体移除——文档/代码/运行态/账户侧清除）；总检形态=容器态+两探针+LAN 报告页门；历史第三面章节全删。
+> v10（2027-01-02，双源直配轮）：ET toml=**shared_config_file + host_config_file 双源直配**（需求方 toml 目录引导件，自行维护）——ET 配置链切换双源直配（第三网络面 setup 脚本与单迁移文档移除）；compose.host.yml 合一。
+> v9（范围收敛轮）：门收敛=**tailscale / easytier 两网络门**（第三网络面整体移除）；总检形态=容器态+两探针+LAN 报告页门。
 > v8（scripts/ 独立脚本目录轮）：顶层收敛三文件；脚本分类入 scripts/（config/orchestrate/prep/check）。
 > v7（需求方五项更新轮）：runtime/ 裁撤产物全入单卷 gateway-net-data；.env.example 删除单源模板；IO 按网络模式区分；卷单卷化+重启刷新各自输出；凭据来源章。
 > v6（5372e89 回退后基线）：范围收敛（caddy/discover 归 gateway-app）/仅 toml bind ro/凭据 .env 渲染传导/Makefile 零逻辑/每服务独立 supervisord/test 下沉。
-> 既有维持：范围收敛两网络服务（caddy/discover 归 gateway-app）/仅 toml bind ro/凭据 .env 渲染传导/Makefile 零逻辑/每服务独立 supervisord/test 下沉/TS 状态持久化。
+> 既有维持：仅 toml bind ro/凭据 .env 渲染传导/Makefile 零逻辑/每服务独立 supervisord/test 下沉/TS 状态持久化。
 
 ## 1 网络平面架构
 
@@ -15,9 +16,9 @@
 - 官方证书拉取：tailscale cert 按 MagicDNS 名拉官方证书（ts.crt/ts.key）→ 卷内 certs-ts 子路径；前置=tailnet HTTPS 开启（管理面一次性动作，见手动指引）。证书供 caddy（gateway-app 域）直接消费，零自签混用。
 
 ### 1.2 EasyTier 平面（ET 门）
-- toml 单源：组网参数（网络名/密钥/对端/tun IP/设备名）全部在宿主 toml 唯一事实源；容器内零配置改写。
-- **toml 匹配链（IP/名字动态生成）**：gateway-net.yaml config_file → EASYTIER_CONFIG_FILE（.env）→ compose bind ro 挂载 → toml dev_name=设备名、ipv4=tun IP（dhcp=false）→ setup 校验 + certgen SAN 按 toml 值生成 → check 按 toml 值匹配确认 tun 设备与 IP → 就绪判据。部署实态（2027-01-02 需求方 toml 派生）：dev_name=easytier-a、ipv4=10.126.126.11——文档与脚本零写死，实际值一律以部署 toml 为准。
-- 挂载：toml 以 bind ro 进容器（本方案唯一 bind）——路径由 EASYTIER_CONFIG_FILE 变量驱动：yaml config_file 改路径，compose 挂载跟随。
+- toml 单源：组网参数（网络名/密钥/对端/tun IP/设备名）全部在各自 toml 唯一事实源；容器内零配置改写。
+- **双源直配配置链（IP/名字=配置即所得）**：gateway-net.yaml shared_config_file/host_config_file → env-render → .env EASYTIER_CONFIG_FILE（per 实例）→ compose bind ro 挂载 → 运行 tun 实绑（dev_name=设备名、ipv4=tun IP，dhcp=false）→ check 按 toml 值匹配确认。部署实态：A=easytier-a@10.126.126.11、B=easytier-b@10.126.126.12（引导件由需求方自行维护——文档与脚本零写死，实际值一律以部署 toml 为准）。
+- 挂载：toml 以 bind ro 进容器（本方案唯一 bind）——路径由 EASYTIER_CONFIG_FILE 变量驱动（双源直配路径）。
 - 组网面：easytier-core 常驻；局域网发现与虚拟网路由由 toml 定义。
 
 ### 1.3 连通探针与 LAN 门
@@ -42,12 +43,11 @@
 
 ```
 solutions/gateway-net/
-├── Makefile                            ← 总 Makefile 薄层（config/certs/env/up/reload/down/logs/check 八目标；check=两探针+LAN+总检加总）
+├── Makefile                            ← 总 Makefile 薄层（config/env/env-host/certs/certs-host/up/up-host/reload/reload-host/down/down-host/logs/logs-host/check/check-host；check=两探针+LAN+总检加总）
 ├── gateway-net.sample.yaml             ← 配置单源模板（唯一模板；复制为 gateway-net.yaml 填写后渲染；实件 gitignore）
-├── scripts/                            ← v8 独立脚本目录（四类分类，顶层零散置脚本）
+├── scripts/                            ← 独立脚本目录（四类分类，顶层零散置脚本）
 │   ├── config/
-│   │   ├── env-render.py               ← 配置渲染类：gateway-net.yaml → compose/.env（.env=gitignore 渲染产物）
-│   │   └── et-toml-derive.py           ← 配置渲染类：ET 双实例 toml 自动派生（源只读复制+ipv4/dev_name 替换）
+│   │   └── env-render.py               ← 配置渲染类：gateway-net.yaml → compose/.env(+.env.host 双实例)
 │   ├── orchestrate/
 │   │   ├── cert-gen.sh                 ← 部署编排类：证书制备（SAN 按 toml 匹配值）
 │   │   ├── net-up.sh                   ← 部署编排类：up 序列（双实例参数化）
@@ -60,12 +60,10 @@ solutions/gateway-net/
 │       └── gateway-net-check.sh        ← 检测汇总类：总检（原顶层 check.sh 规范化改名）
 ├── compose/
 │   ├── docker-compose.yml              ← 网络服务编排（shared 默认形态；单卷 gateway-net-data+唯一 toml bind）
-│   ├── compose.host.yml                ← host override 叠加层（模式切换用）
-│   └── compose.host-override.yml       ← host 实例（B）容器名/卷名 distinct 叠加层
+│   └── compose.host.yml                ← host 实例（B）形态合一叠加层（network_mode+容器名/卷名 distinct）
 ├── docs/
 │   ├── design.md                       ← 本文档（架构/目录/规范/文件列表/输入输出/凭据来源）
 │   ├── plan.md                         ← 实施阶段/判据/验证矩阵
-│   ├── migration.md                    ← 从 gateway 拆出/路径映射/验收清单
 │   ├── dual-mode-test-plan.md          ← 双模式并发测试方案（已实施）
 │   └── report-compose-plan.md          ← 报告合成方案（元数据/HTML/:80/60s——已实施）
 ├── services/
@@ -101,7 +99,7 @@ solutions/gateway-net/
 - Makefile 仅做目标编排：每目标一行 shell 调用（调用 scripts/ 下脚本），禁内联业务逻辑。
 - 需 python 等语言→独立脚本文件（对应目录落位）；Makefile 与脚本分离。
 
-### 4.3 挂载与卷设计（v7 单卷化——runtime/ 裁撤）
+### 4.3 挂载与卷设计（单卷化——runtime/ 裁撤）
 **runtime/ 裁撤论证**：容器 root 运行——产物若落宿主本地目录，=以 root 属主写宿主路径（权限污染+宿主路径耦合+多机部署路径漂移）；且运行态本不入库（原 runtime/ 仅以 gitignore 形态存在），仓库内保留该目录只增加宿主路径依赖。
 **结论（需求方拍板）**：**移除本地 runtime/ 目录——产物全部入卷，本地零 runtime/**。
 **卷设计**：全部服务共用单一命名卷 **gateway-net-data**（沿用 round-31 设计命名）：
@@ -112,46 +110,44 @@ solutions/gateway-net/
 - 单挂载禁双：同一产物零 bind+卷双路径挂载。
 
 ### 4.4 配置单源模板（.env.example 删除）
-- 链路：gateway-net.sample.yaml（唯一模板，可入库，凭据空串占位）→ `make config` 复制为 gateway-net.yaml（gitignore）→ 需求方填写 → env-render.py 渲染 compose/.env（gitignore 渲染产物）→ compose environment 注入 → 容器内脚本按名读取。
+- 链路：gateway-net.sample.yaml（唯一模板，可入库，凭据空串占位）→ `make config` 复制为 gateway-net.yaml（gitignore）→ 需求方填写（**双源 toml 路径直配**）→ env-render.py 渲染 compose/.env（gitignore 渲染产物）→ compose environment 注入 → 容器内脚本按名读取。
 - .env.example 删除理由：变量清单与来源注释已全量在 sample yaml 逐项注释中——双模板=双事实源漂移；单源模板形态下 .env 纯渲染产物，零手工编辑。
 - 全链零真实凭据入库；sample 只允许空串占位；编排运行时 env 传导（零文件间接层）。
 
 ### 4.5 模式切换（shared 默认，host override）
 - 默认 shared：compose 默认桥接网（服务按名互通；NET_ADMIN 与 /dev/net/tun 按需声明）。
-- host override：compose.host.yml 叠加 network_mode: host（宿主 tun/宿主网络直通场景）；compose.host-override.yml 叠加容器名/卷名 distinct（双实例并发）。
-- 切换命令：`docker compose -f compose/docker-compose.yml -f compose/compose.host.yml -f compose/compose.host-override.yml up -d`（零文件改写）。
-- 单服务调试：`docker exec gateway-net supervisorctl -c <对应 conf> restart <program>`。
+- host override：compose.host.yml 叠加 network_mode: host + 容器名/卷名 distinct（宿主 tun/宿主网络直通场景）。
+- 切换命令：`make up-host`（等价 `docker compose -f compose/docker-compose.yml -f compose/compose.host.yml up -d`——零文件改写）。
+- 单服务调试：`docker exec <实例容器> supervisorctl -c <对应 conf> restart <program>`。
 
 ## 5 文件命名与文件列表（需求方审核用——逐文件表）
 
 ### 5.1 顶层文件（v8 收敛三文件）
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
-| Makefile | 总编排薄层：config/certs/env/up/reload/down/logs/check 八目标；每目标一行调用 scripts/ 下脚本；check=两探针+LAN+总检加总 | 人工 `make <目标>` | scripts/ 各脚本 / compose 引擎 |
+| Makefile | 总编排薄层：config/env/env-host/certs/certs-host/up/up-host/reload/reload-host/down/down-host/logs/logs-host/check/check-host 目标族；每目标一行调用 scripts/ 下脚本；check=两探针+LAN+总检加总 | 人工 `make <目标>` | scripts/ 各脚本 / compose 引擎 |
 | gateway-net.sample.yaml | 配置单源模板（唯一模板；逐项注释；直接值空串占位） | `make config` 副本为 gateway-net.yaml（需求方填写） | scripts/config/env-render.py |
 | README.md | 使用文档（八命令流+快速开始） | 人工 | 人工 |
 
-### 5.2 scripts/（v8 独立脚本目录——四类分类）
+### 5.2 scripts/（独立脚本目录——四类分类）
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | config/env-render.py | 配置渲染类：gateway-net.yaml → compose/.env(+.env.host 双实例) 渲染（凭据零入库；.env=渲染产物零手工编辑） | Makefile env/env-host 目标 | compose（environment 注入） |
-| config/et-toml-derive.py | 配置渲染类：ET 双实例 toml 自动派生（源只读复制+ipv4/dev_name 替换——0600 gitignore） | Makefile derive 目标 | compose（各实例 toml bind ro 挂载源） |
-| orchestrate/cert-gen.sh | 部署编排类：证书制备（certgen 包装；SAN 按 toml 匹配值）→ 卷内 certs 子路径 | Makefile certs 目标 | caddy（app 域经卷消费） |
+| orchestrate/cert-gen.sh | 部署编排类：证书制备（SAN 按 toml 匹配值）→ 卷内 certs 子路径——双实例参数化 | Makefile certs/certs-host 目标 | caddy（app 域经卷消费） |
 | orchestrate/net-up.sh | 部署编排类：up 序列（.env 校验→compose up→容器内核备→证书制备→状态表）——双实例参数化 | Makefile up/up-host 目标 | 全链部署流程 |
 | orchestrate/net-reload.sh | 部署编排类：reload 序列（env 重渲染→compose 强制重建）——双实例参数化 | Makefile reload/reload-host 目标 | 凭据/配置热生效 |
 | prep/network-prep.py | 网络准备类：两门按序核备+状态表（逐门 try/except 不阻断，恒 exit 0）；状态表 → 卷内 reports 子路径 | net-up/net-reload（容器内执行） | network-report / caddy（app 域读门地址） |
 | prep/network-report.py | 网络准备类：状态表 JSON 终端渲染 | net-up/net-reload 尾步（容器内执行） | 终端 |
-| prep/report-refresh.py | 网络准备类：60s 循环——元数据 yaml+HTML 报告页合成（原子替换；访问条目 per 实例） | supervisord report-refresh 程序 | NET 页 / 需求方远程测试 |
-| check/gateway-net-check.sh | 检测汇总类：总检（容器态/LAN 门/两探针/证书 汇总 → 卷内 logs 子路径） | Makefile check 目标 | 终端 + 卷内 check-report |
+| prep/report-refresh.py | 网络准备类：60s 循环——元数据 yaml+HTML 报告页合成（原子替换；访问条目 per 实例）；自包含零 import 依赖 | supervisord report-refresh 程序 | NET 页 / 需求方远程测试 |
+| check/gateway-net-check.sh | 检测汇总类：总检（容器态/LAN 门/两探针/证书 汇总 → 卷内 logs 子路径）——NET_CT_NAME 可覆写 | Makefile check/check-host 目标 | 终端 + 卷内 check-report |
 
-> 优化裁定记录（2027-01-02）：O1 两门核备双实现**保留**——importlib 直载形态在 A 容器（shared/桥接）ro-bind 视图下文件可见性间歇不稳（isfile 翻转+ENOENT：实测两败一成；B 容器 host 形态稳定）——如实裁定不消重；O2 已抽 net-common.sh、O3 已改 curl -fs、O6 已单表达式化；O4 拆分 defer（下次功能改动顺势）、O5 no-op。
+> 优化裁定记录（2027-01-02）：两门核备双实现**保留**——importlib 直载形态在 A 容器（shared/桥接）ro-bind 视图下文件可见性间歇不稳（isfile 翻转+ENOENT：实测两败一成；B 容器 host 形态稳定）——如实裁定不消重；net-common.sh 抽取、LAN 探针 curl -fs、cert-gen 单表达式已落地；大脚本拆分 defer（下次功能改动顺势）。
 
 ### 5.3 compose/
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | docker-compose.yml | 网络服务编排（shared 默认；单卷 gateway-net-data+唯一 toml bind ro） | Makefile up/down/logs/check | docker compose 引擎 |
-| compose.host.yml | host override 叠加层（network_mode: host） | `make up` host 形态 / 手工 -f 叠加 | docker compose 引擎 |
-| compose.host-override.yml | host 实例（B）容器名/卷名 distinct 叠加层（双实例并发） | 双实例并发 -f 叠加 | docker compose 引擎 |
+| compose.host.yml | host 实例（B）形态合一叠加层（network_mode: host+容器名/卷名 distinct） | `make up-host/reload-host/down-host/logs-host/check-host` 目标 | docker compose 引擎 |
 
 ### 5.4 services/tailscale/
 | 文件 | 作用 | 被谁调用 | 消费方 |
@@ -159,7 +155,7 @@ solutions/gateway-net/
 | tailscale-setup.py | TS 按名流程：join→域名→官方证书拉取；重启幂等刷新输出 | supervisord-tailscale.conf（自启+守护） | MagicDNS 域名 / ts.crt+ts.key→卷内 certs-ts 子路径 |
 | ts-check.sh | TS 门连通探针（状态/IPv4/MagicDNS 精确名/官方证书） | 本目录 Makefile check；scripts/check/gateway-net-check.sh | 终端+汇总 |
 | Makefile | 本服务 start/reload/stop/restart/check（一行调用） | 人工 / 顶层 Makefile | supervisorctl -c supervisord-tailscale.conf |
-| supervisord-tailscale.conf | tailscaled + tailscale-setup + report 双程序组 | compose entrypoint | 容器内进程管理（单服务重启隔离） |
+| supervisord-tailscale.conf | tailscaled + tailscale-setup + report 程序组 | compose entrypoint | 容器内进程管理（单服务重启隔离） |
 | ts-magicdns-guide.md | TS 手动操作指引（按名流程细节） | 人工查阅 | 人工 |
 | test/ts-check.bats | ts-check 断言（下沉测试） | bats | CI/人工验收 |
 
@@ -177,9 +173,8 @@ solutions/gateway-net/
 |---|---|---|---|
 | design.md | 架构/目录/规范/文件列表/输入输出/凭据来源（本文档） | 人工/PR 审核 | 需求方+实施方 |
 | plan.md | 实施阶段/判据/验证矩阵 | 人工/PR 审核 | 实施方 |
-| migration.md | 拆出步骤/路径映射/验收清单 | 人工/PR 审核 | 实施方 |
 | dual-mode-test-plan.md | 双模式并发测试方案（已实施——隔离矩阵/流程/冲突清单） | 人工/PR 审核 | 需求方+实施方 |
-| report-compose-plan.md | 报告合成方案（元数据 schema/HTML 版式/:80 形态/60s 程序——已实施） | 人工/PR 审核 | 需求方+实施方 |
+| report-compose-plan.md | 报告合成方案（元数据/HTML/:80/60s——已实施） | 人工/PR 审核 | 需求方+实施方 |
 
 ## 6 每服务输入输出说明（按网络模式区分）
 
@@ -194,7 +189,7 @@ solutions/gateway-net/
 - **shared 模式输出**：ts 接口在容器 netns（同网容器按名互达）；MagicDNS 域名；证书/状态表落卷子路径；宿主与跨域消费经卷交接与网关路由（消费形态归 app 域方案）。
 
 ### 6.2 easytier
-- 配置项：config_file（宿主 toml 路径 → EASYTIER_CONFIG_FILE）；tun IP/设备名=toml 匹配动态生成（匹配链见 §1.2；部署实态以部署 toml 为准）。
+- 配置项：shared_config_file / host_config_file（yaml → .env EASYTIER_CONFIG_FILE per 实例）；tun IP/设备名=toml 匹配动态生成（匹配链见 §1.2；部署实态以部署 toml 为准）。
 - 输入（两模式同）：toml（bind ro）、/dev/net/tun + NET_ADMIN。
 - **host 模式输出**：tun 接口在宿主网络栈（宿主直达虚拟网）；局域网发现表；状态表条目。
 - **shared 模式输出**：tun 接口在容器 netns（容器内服务经虚拟网互通）；发现表/状态表落卷子路径；跨域消费经卷交接。

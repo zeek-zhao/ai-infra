@@ -3,10 +3,10 @@
 
 用法: env-render.py <gateway-net.yaml> <out.env> [shared|host]
 映射: image→NET_IMAGE；components.tailscale→TS_AUTHKEY/TS_API_KEY/TS_HOSTNAME；
-     components.easytier→EASYTIER_CONFIG_FILE（派生件路径 per 实例）；
+     components.easytier→EASYTIER_CONFIG_FILE（双源直配路径 per 实例：
+     shared=shared_config_file / host=host_config_file）；
      report→REPORT_PORT/REPORT_BIND_IP/REPORT_INSTANCE。
-缺失键=空串（对应能力按 no-config 如实跳过）；EASYTIER_CONFIG_FILE
-缺失=告警（compose :? 语法会在 up 时硬拦截——零空挂载）。
+缺 EASYTIER_CONFIG_FILE=告警（compose :? 语法 up 时硬拦截——零空挂载）。
 """
 import os
 import sys
@@ -23,7 +23,6 @@ def main():
     if inst not in ("shared", "host"):
         print(f"env-render: 未知实例形态 {inst}（shared|host）", file=sys.stderr)
         return 2
-    sol = os.path.dirname(os.path.abspath(cfg_path))
     with open(cfg_path, encoding="utf-8") as fh:
         cfg = yaml.safe_load(fh) or {}
     c = cfg.get("components") or {}
@@ -31,12 +30,13 @@ def main():
     et = c.get("easytier") or {}
     rpt = cfg.get("report") or {}
     rpt_host_bind = str(rpt.get("host_bind", "") or "127.0.0.1:18080")
+    et_path = "shared_config_file" if inst == "shared" else "host_config_file"
     pairs = [
         ("NET_IMAGE", str(cfg.get("image", "") or "")),
         ("TS_AUTHKEY", str(ts.get("authkey", "") or "")),
         ("TS_API_KEY", str(ts.get("api_key", "") or "")),
         ("TS_HOSTNAME", "gateway-host" if inst == "host" else str(ts.get("hostname", "") or "gateway")),
-        ("EASYTIER_CONFIG_FILE", os.path.join(sol, "compose", "et-a.toml" if inst == "shared" else "et-b.toml") if str(et.get("config_file", "") or "") else ""),
+        ("EASYTIER_CONFIG_FILE", str(et.get(et_path, "") or "")),
         ("REPORT_PORT", "80" if inst == "shared" else (rpt_host_bind.rsplit(":", 1)[1] if ":" in rpt_host_bind else "18080")),
         ("REPORT_BIND_IP", "0.0.0.0" if inst == "shared" else (rpt_host_bind.rsplit(":", 1)[0] if ":" in rpt_host_bind else "127.0.0.1")),
         ("REPORT_INSTANCE", "gateway" if inst == "shared" else "gateway-host"),
@@ -48,7 +48,7 @@ def main():
             fh.write(f"{k}={v}\n")
     os.chmod(out_path, 0o600)
     if not pairs[4][1]:
-        print("env-render: 告警 EASYTIER_CONFIG_FILE 空——compose 卷 :? 语法将在 up 时硬拦截（零空挂载）")
+        print(f"env-render: 告警 EASYTIER_CONFIG_FILE 空（{et_path}）——compose 卷 :? 语法将在 up 时硬拦截（零空挂载）")
     filled = sum(1 for _, v in pairs if v)
     print(f"env-render: {out_path} 渲染完成（{filled}/{len(pairs)} 键有值；凭据零回显零入库）")
     return 0
