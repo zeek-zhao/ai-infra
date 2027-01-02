@@ -1,7 +1,7 @@
 # gateway-net 实施计划（plan.md——实施阶段/判据/验证）
 
 > 本文档管实施阶段拆分、执行判据与验证。设计/架构见 design.md；迁移见 migration.md。
-> v9（2027-01-02，CF 面移除轮）：门收敛=**TS/ET/LAN 三门形态**（总检=容器态+两探针+LAN 报告页门）；check/matrix 同步。
+> v9（2027-01-02，范围收敛轮）：门收敛=**TS/ET/LAN 三门形态**（总检=容器态+两探针+LAN 报告页门）；check/matrix 同步。
 > v8（scripts/ 独立脚本目录轮）：顶层收敛三文件；脚本分类入 scripts/（config/orchestrate/prep/check）。
 > v7（需求方五项更新轮）：单卷 gateway-net-data+零 runtime/；.env.example 删除单源模板；判据按 toml 匹配；重启刷新各自输出。
 > 基线=v6（5372e89 回退后）：范围收敛两网络服务；检测按服务拆分；每服务独立 supervisord。
