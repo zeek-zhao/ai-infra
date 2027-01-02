@@ -40,12 +40,13 @@ def render_html(meta):
         c_ready = sum(1 for r in crows if r.get("status") == "ready")
         c_excl = sum(1 for r in crows if r.get("status") == "excluded")
         tr = "".join(
-            "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
             % (esc(r.get("service")), "ok" if r.get("status") == "ready" else
                ("meta" if r.get("status") == "excluded" else "bad"),
                esc(r.get("status")), esc(r.get("port")), esc(r.get("probe_form")),
                internal_cell((r.get("access") or {}).get("internal_url")),
-               proxy_cell((r.get("access") or {}).get("proxy_url")),
+               proxy_cell((r.get("access") or {}).get("ts_url")),
+               proxy_cell((r.get("access") or {}).get("et_url")),
                esc(r.get("probed_at")), esc(r.get("last_ok")) or "—",
                esc(r.get("fail_reason")) or "—")
             for r in crows
@@ -53,7 +54,7 @@ def render_html(meta):
         sections += (f"<h2>容器 {cname}（{c_ready} ready/{len(crows)} 行"
                      f"{' + '+str(c_excl)+' excluded' if c_excl else ''}）</h2>"
                      f"<table><tr><th>服务</th><th>状态</th><th>端口</th><th>探测形态</th>"
-                     f"<th>internal 访问地址（信息性）</th><th>proxy URL（可点击）</th>"
+                     f"<th>internal 访问地址（信息性）</th><th>TS 入口（变量占位）</th><th>ET 入口（变量占位）</th>"
                      f"<th>探测时点</th><th>last_ok</th><th>失败原因</th></tr>{tr}</table>")
     xr = "".join(
         "<tr><td>%s</td><td>%s</td></tr>" % (esc(x.get("item")), esc(x.get("reason")))

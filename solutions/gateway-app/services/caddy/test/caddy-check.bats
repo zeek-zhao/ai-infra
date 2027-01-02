@@ -10,11 +10,11 @@ setup() {
 }
 teardown() { rm -rf "$TMP"; }
 
-render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_report]
+render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_report] [tmpl]
   NET_DATA_DIR="${3:-$FIX/net-data}" APP_DATA_DIR="$TMP/app" NET_MODE="${4:-shared}" \
   LAN_PORT=8000 DISCOVER_NETWORKS="ai-infra-net" CADDY_SITES="$1" NET_PAGE="$2" \
   HEALTH_REPORT="${5:-true}" \
-  HOST_LAN_IPS="10.22.67.214" CADDY_TMPL="$SCRIPTS_DIR/render/Caddyfile.tmpl" \
+  HOST_LAN_IPS="10.22.67.214" CADDY_TMPL="${6:-}" \
   CADDY_TEMPLATES_DIR="$(dirname "$SCRIPTS_DIR")/templates/caddy" \
   python3 "$SCRIPTS_DIR/render/caddy-render.py"
 }
@@ -28,7 +28,7 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_
   grep -q 'https://:8000' "$TMP/app/caddy/Caddyfile"
   grep -q 'handle_path /net/\*' "$TMP/app/caddy/sites.caddy"
   grep -q '# BEGIN ai-infra-discover' "$TMP/app/caddy/discover.caddy"
-  grep -q 'reverse_proxy 172.18.0.5:80' "$TMP/app/caddy/discover.caddy"
+  grep -q 'reverse_proxy 172.19.0.5:80' "$TMP/app/caddy/discover.caddy"
   grep -q 'reverse_proxy 10.22.67.214:80' "$TMP/app/caddy/discover.caddy"
 }
 
@@ -44,7 +44,7 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_
 @test "caddy-render: NET_PAGE=false 零注入+路径条目容器名解析" {
   run render '[{"name":"devbox","path":"/devbox/*","upstream":"devbox-a:9000"}]' false
   [ "$status" -eq 0 ]
-  grep -q 'reverse_proxy 172.18.0.5:9000' "$TMP/app/caddy/sites.caddy"
+  grep -q 'reverse_proxy 172.19.0.5:9000' "$TMP/app/caddy/sites.caddy"
   if grep -q 'handle_path /net/\*' "$TMP/app/caddy/sites.caddy"; then
     flunk "NET_PAGE=false 仍注入 /net/* 直出段"
   fi
@@ -57,16 +57,17 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_
   grep -q 'reverse_proxy 10.22.67.214:8080' "$TMP/app/caddy/Caddyfile"
 }
 
-@test "caddy-render: 显式 :80→:443 301 重定向站点（host 形态——B 宿主栈 :80）+shared 形态零注入（跨域端口共存让位）" {
+@test "caddy-render: 白名单形态（host——零 :80/零通配/接口 IP 绑定/disable_redirects）+shared 通配维持（零 LAN——bridge netns 内）" {
   run render '[]' true "$FIX/net-data" host
   [ "$status" -eq 0 ]
-  grep -q 'http://:80 {' "$TMP/app/caddy/Caddyfile"
-  grep -q 'redir https://{host}{uri} 301' "$TMP/app/caddy/Caddyfile"
+  if grep -q 'http://:80' "$TMP/app/caddy/Caddyfile"; then flunk "host 形态含 :80——零 LAN 违约束"; fi
+  if grep -q 'https://:443' "$TMP/app/caddy/Caddyfile"; then flunk "host 形态含通配 :443——LAN 可达违约束"; fi
+  grep -q 'auto_https disable_redirects' "$TMP/app/caddy/Caddyfile"
+  grep -qE 'https://[0-9.]+:443 \{' "$TMP/app/caddy/Caddyfile"
+  grep -q 'https://127.0.0.1:443 {' "$TMP/app/caddy/Caddyfile"
   run render '[]' true "$FIX/net-data" shared
   [ "$status" -eq 0 ]
-  if grep -q 'http://:80 {' "$TMP/app/caddy/Caddyfile"; then
-    flunk "shared 共享栈形态渲染了 :80 站点——与 net-A report-serve 端口共存冲突（实锚）"
-  fi
+  grep -q 'https://:443 {' "$TMP/app/caddy/Caddyfile"
 }
 
 @test "caddy-render: NET 页面注入含裸 /net 301（浏览器无尾斜杠口径）" {
@@ -81,7 +82,7 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_
   cp "$FIX/registry-ports.json" "$TMP/app/discover/registry.json"
   run render '[]' true
   [ "$status" -eq 0 ]
-  grep -q 'reverse_proxy 172.18.0.9:7681' "$TMP/app/caddy/discover.caddy"
+  grep -q 'reverse_proxy 172.19.0.9:7681' "$TMP/app/caddy/discover.caddy"
   grep -q '# published 候选' "$TMP/app/caddy/discover.caddy"
   grep -q 'devbox-b: 22→0.0.0.0:2222/tcp' "$TMP/app/caddy/discover.caddy"
 }

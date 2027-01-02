@@ -19,6 +19,7 @@ services:
       HOST_LAN_IPS: ${HOST_LAN_IPS}
       NET_PAGE: ${NET_PAGE}
       NET_PAGE_REFRESH: ${NET_PAGE_REFRESH}
+      NET_DATA_VOLUME: ${NET_DATA_VOLUME}
       HEALTH_REPORT: ${HEALTH_REPORT}
       HEALTH_INTERVAL: ${HEALTH_INTERVAL}
       HEALTH_ACCESS: ${HEALTH_ACCESS}
@@ -38,7 +39,7 @@ services:
     command: ["exec /opt/ai-infra/services/entrypoint-app.sh"]
 volumes:
   gateway-net-data:
-    name: gateway-net-data
+    name: ${NET_DATA_VOLUME:-gateway-net-data}
     external: true
   gateway-app-data:
     name: gateway-app-data

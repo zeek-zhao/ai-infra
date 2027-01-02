@@ -14,8 +14,33 @@ import re
 import subprocess
 import sys
 
-TMPL = os.environ.get("CADDY_TMPL", "/opt/ai-infra/scripts/render/Caddyfile.tmpl")
+TMPL = os.environ.get("CADDY_TMPL", "")  # 缺省=render_template(instance) 按形态选模板
 TEMPLATES_DIR = os.environ.get("CADDY_TEMPLATES_DIR", "/opt/ai-infra/templates/caddy")
+BIND_IF_TS = os.environ.get("BIND_IF_TS", "tailscale0")
+BIND_IF_ET = os.environ.get("BIND_IF_ET", "easytier-host")
+
+
+def interface_ip(name):
+    """按接口名解析 IP（net 产物漂移自适应——零硬编码）。"""
+    try:
+        import socket
+        import struct
+        import fcntl
+        sck = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            p = fcntl.ioctl(sck.fileno(), 0x8915, struct.pack("256s", name[:15].encode()))
+            return socket.inet_ntoa(p[20:24])
+        finally:
+            sck.close()
+    except Exception:
+        return ""
+
+
+def render_template(instance):
+    """形态模板选择：shared=Caddyfile.tmpl / host=Caddyfile.host.tmpl（scripts/render/ 内——CADDY_TMPL 可覆写）。"""
+    base = os.path.dirname(os.path.abspath(__file__))
+    name = "Caddyfile.host.tmpl" if instance == "host" else "Caddyfile.tmpl"
+    return os.environ.get("CADDY_TMPL", "") or os.path.join(base, name)
 
 
 def cert_san_ips(path):
@@ -108,7 +133,8 @@ def main():
     rows = registry.get("containers") or []
     ts_host, et_ip = gate_sources(net_data, host_ips)
 
-    with open(TMPL, encoding="utf-8") as fh:
+    tmpl_path = TMPL or render_template(instance)
+    with open(tmpl_path, encoding="utf-8") as fh:
         text = fh.read()
     text = (text.replace("{{INSTANCE}}", instance)
                 .replace("{{LAN_PORT}}", lan_port)
@@ -131,6 +157,10 @@ def main():
                   "A 门=https 直达（443/:8000）\n"
                 + text[end:].replace("#END_HTTP80_SITE", "", 1))
 
+    ts_bind_ip = interface_ip(BIND_IF_TS)
+    et_bind_ip = interface_ip(BIND_IF_ET)
+    text = (text.replace("{{TS_BIND_IP}}", ts_bind_ip or "{{TS_BIND_IP}}")
+                .replace("{{ET_BIND_IP}}", et_bind_ip or "{{ET_BIND_IP}}"))
     # TS 门条件块（域名=状态表 MagicDNS 名；certs-ts 条件产物——缺失降级门证书）
     ts_cert, ts_key, ts_note = cert_pair(net_data, "ts")
     begin = text.index("#BEGIN_TS_SITE")

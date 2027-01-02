@@ -39,7 +39,7 @@ net_discover:
   # 持续监控 Docker 网络列表（配置化零硬编码；实态默认如下两网；变更 make reload 生效）
   networks:
     - ai-infra-net
-    - gateway-net_default
+    - gateway-net
   # 宿主条目（名录含宿主 LAN 全出网 IP 集——实态 10.22.67.214 等；caddy 反代宿主侧服务；缺省 true）
   host_entries: true
   # NET 状态页面开关（caddy /net/* 直出——发现器渲染刷新；缺省 true；
@@ -105,6 +105,11 @@ caddy_sites:
 # 本 yaml 为 A/B 共用单源——实例差异仅 net_mode（渲染器按实例参数覆写）。
 # 命令族：env-host / up-host / check-host / reload-host / logs-host / down-host
 # （对齐 net 侧双链——跨实例零干扰，plan.md §5 双实例联调项验收）。
+
+# ── 消费卷参数化（gateway-net 产出卷——变量键不写死）──
+# net_data_volume：消费实例产出卷名（shared=gateway-net-data / host=gateway-net-host-data
+# ——env-host 渲染强制覆写；compose external 卷名随本键驱动）
+net_data_volume: gateway-net-data
 
 # ── 健康探测与测试报告（host 模式——调整②口径：net 容器/TS·ET 网络层 excluded）──
 # health-probe 60s 循环（app 层服务探测）+ gateway-app-host-report.yaml + /report 页（四门可达）

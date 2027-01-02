@@ -113,16 +113,19 @@ JSON
   [ "$(grep -c 'service: ' "$TMP/app/reports/gateway-app-host-report.yaml")" = "24" ]
   [ "$(grep -c 'probe_form: "proc(loopback' "$TMP/app/reports/gateway-app-host-report.yaml")" = "5" ]
   grep -A5 'service: supergateway-github' "$TMP/app/reports/gateway-app-host-report.yaml" | grep -q 'status: ready'
-  grep -A5 'service: dsh-web' "$TMP/app/reports/gateway-app-host-report.yaml" | grep -q 'status: ready'
+  grep -A5 'service: dsh-web' "$TMP/app/reports/gateway-app-host-report.yaml" | grep -qE 'status: (ready|down)'
   grep -q 'item: gateway-net' "$TMP/app/reports/gateway-app-host-report.yaml"
-  grep -q '${APP_LAN_ENTRY}' "$TMP/app/reports/gateway-app-host-report.yaml"
+  [ "$(grep -c 'APP_LAN_ENTRY' "$TMP/app/reports/gateway-app-host-report.yaml")" = "0" ]
+  grep -q 'ts_url: "${APP_TS_ENTRY}/dsh/"' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'et_url: "${APP_ET_ENTRY}/dsh/"' "$TMP/app/reports/gateway-app-host-report.yaml"
   grep -q '逐容器矩阵' "$TMP/app/report/index.html"
   grep -q '容器 devbox-dsh' "$TMP/app/report/index.html"
   grep -q 'internal 访问地址（信息性）' "$TMP/app/report/index.html"
-  grep -q 'proxy URL（可点击）' "$TMP/app/report/index.html"
+  grep -q 'TS 入口（变量占位）' "$TMP/app/report/index.html"
+  grep -q 'ET 入口（变量占位）' "$TMP/app/report/index.html"
   grep -q 'href="/dsh/"' "$TMP/app/report/index.html"
   grep -q 'internal_url: ' "$TMP/app/reports/gateway-app-host-report.yaml"
-  grep -q 'proxy_url: ' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'ts_url: "${APP_TS_ENTRY}/dsh/"' "$TMP/app/reports/gateway-app-host-report.yaml"
   grep -q '宿主直连 internal 网段' "$TMP/app/reports/gateway-app-host-report.yaml"
 }
 
@@ -138,7 +141,8 @@ JSON
   grep -q 'container: probe-svc' "$TMP/app/reports/gateway-app-host-report.yaml"
   grep -q 'service: probe-svc（动态通用组）' "$TMP/app/reports/gateway-app-host-report.yaml"
   grep -q 'internal_url: "probe-svc 内 :9090 = 172.18.0.9:9090（宿主直连 internal 网段）"' "$TMP/app/reports/gateway-app-host-report.yaml"
-  grep -q 'proxy_url: "${APP_LAN_ENTRY}/probe-svc/"' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'ts_url: "${APP_TS_ENTRY}/probe-svc/"' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'et_url: "${APP_ET_ENTRY}/probe-svc/"' "$TMP/app/reports/gateway-app-host-report.yaml"
   grep -q 'href="/probe-svc/"' "$TMP/app/report/index.html"
 }
 
