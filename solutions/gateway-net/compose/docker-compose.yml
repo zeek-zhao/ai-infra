@@ -7,9 +7,6 @@
 
 name: gateway-net
 
-volumes:
-  gateway-net-data:
-    name: gateway-net-data
 
 services:
   gateway-net:

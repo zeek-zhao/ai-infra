@@ -1,7 +1,7 @@
 #!/bin/bash
 # net-up.sh —— up 序列（部署编排类；双实例参数化——公共片段见 net-common.sh）
 # 用法: net-up.sh <SOL_DIR> [shared|host]
-set -euo pipefail
+set -euox pipefail
 SOL="${1:?用法: net-up.sh <SOL_DIR> [shared|host]}"
 INST="${2:-shared}"
 . "$SOL/scripts/orchestrate/net-common.sh"

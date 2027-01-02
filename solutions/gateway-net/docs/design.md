@@ -1,12 +1,5 @@
 # gateway-net 设计文档（design.md——网络平面架构/目录树全景/规范集/文件列表/输入输出/凭据来源）
 
-> v10（2027-01-02，双源直配轮）：ET toml=**shared_config_file + host_config_file 双源直配**（需求方 toml 目录引导件，自行维护）——ET 配置链切换双源直配（第三网络面 setup 脚本与单迁移文档移除）；compose.host.yml 合一。
-> v9（范围收敛轮）：门收敛=**tailscale / easytier 两网络门**（第三网络面整体移除）；总检形态=容器态+两探针+LAN 报告页门。
-> v8（scripts/ 独立脚本目录轮）：顶层收敛三文件；脚本分类入 scripts/（config/orchestrate/prep/check）。
-> v7（需求方五项更新轮）：runtime/ 裁撤产物全入单卷 gateway-net-data；.env.example 删除单源模板；IO 按网络模式区分；卷单卷化+重启刷新各自输出；凭据来源章。
-> v6（5372e89 回退后基线）：范围收敛（caddy/discover 归 gateway-app）/仅 toml bind ro/凭据 .env 渲染传导/Makefile 零逻辑/每服务独立 supervisord/test 下沉。
-> 既有维持：仅 toml bind ro/凭据 .env 渲染传导/Makefile 零逻辑/每服务独立 supervisord/test 下沉/TS 状态持久化。
-
 ## 1 网络平面架构
 
 ### 1.1 Tailscale 平面（TS 门）
@@ -122,7 +115,7 @@ solutions/gateway-net/
 
 ## 5 文件命名与文件列表（需求方审核用——逐文件表）
 
-### 5.1 顶层文件（v8 收敛三文件）
+### 5.1 顶层文件
 | 文件 | 作用 | 被谁调用 | 消费方 |
 |---|---|---|---|
 | Makefile | 总编排薄层：config/env/env-host/certs/certs-host/up/up-host/reload/reload-host/down/down-host/logs/logs-host/check/check-host 目标族；每目标一行调用 scripts/ 下脚本；check=两探针+LAN+总检加总 | 人工 `make <目标>` | scripts/ 各脚本 / compose 引擎 |
@@ -203,3 +196,24 @@ solutions/gateway-net/
 | easytier | 无独立凭据 | 组网认证参数（网络名/网络密钥）在 toml 内——config_file 指向（toml 实件不入库） | 不经凭据链——toml bind ro 直挂 |
 
 - 通用纪律：真值只填 gateway-net.yaml（gitignore）；sample 零真值；.env 为渲染产物 gitignore；全链零入库零回显。
+
+
+## gateway-net 双模式并发测试方案（dual-mode——host+shared 两实例并发）
+
+| 资源 | shared 实例（A） | host 实例（B） | 判定 |
+|---|---|---|---|
+| compose project | gateway-net | gateway-net-host（-p 指定） | distinct ✓ |
+| 容器名 | gateway-net | gateway-net-host（override 指定） | distinct ✓ |
+| 网络形态 | 桥接（容器自身 netns） | network_mode: host（宿主 netns） | netns 隔离 ✓ |
+| compose 网络 | gateway-net_default | host 形态无桥接网 | ✓ |
+| 数据卷 | gateway-net-data（字面名） | gateway-net-host-data（override 指定） | distinct ✓ |
+| TS 节点名 | gateway（MagicDNS=gateway.tail0b7621.ts.net） | gateway-host（=gateway-host.tail0b7621.ts.net） | distinct ✓——同一 tailnet 多节点合法 |
+| TS join IP | 100.x 新分配 | 100.x 新分配（必然互异） | 自动 distinct ✓ |
+| TS state | 卷内 state/tailscale 子路径 | 同（各自卷） | ✓ |
+| TS authkey | 同一 reusable key（多设备合用合法——authkey 非冲突资源） | 同 | ✓ |
+| ET toml | 派生 et-a.toml（dev_name=easytier-a / ipv4=10.126.126.11） | 派生 et-b.toml（dev_name=easytier-b / ipv4=10.126.126.12）——调试期默认，yaml 可覆盖 | distinct ✓（形态②自动派生） |
+| tun 设备 | 容器自身 netns 内（easytier-a） | 宿主 netns（easytier-b） | netns 隔离+dev_name distinct ✓ |
+| 服务端口 | 报告页 :80（netns 内独占） | 报告页 127.0.0.1:18080（loopback） | ✓ 零宿主端口映射 |
+| supervisord socket/日志 | 各自容器文件系统 | 同 | ✓ 跨容器天然隔离 |
+| /dev/net/tun+NET_ADMIN | 挂载声明 | 挂载声明 | 设备文件共享、tun 创建 per-netns ✓ |
+

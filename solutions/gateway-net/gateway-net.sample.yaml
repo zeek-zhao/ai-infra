@@ -23,9 +23,9 @@ components:
     hostname: gateway
   easytier:
     # shared 实例（A）源 toml 绝对路径（双源直配——需求方自行维护；toml 含网络密钥零入库）
-    shared_config_file: "/home/jenkins/.zeek/config/gateway/easytier/config-shared.toml"
+    shared_config_file: ""
     # host 实例（B）源 toml 绝对路径（双源直配——需求方自行维护；与 shared 互异 ipv4/dev_name）
-    host_config_file: "/home/jenkins/.zeek/config/gateway/easytier/config-host.toml"
+    host_config_file: ""
 
 # 报告页（NET 页）绑定——B 实例 loopback 端口可配置（EADDRINUSE 冲突时改此值即可，配置化防起不来）
 report:
