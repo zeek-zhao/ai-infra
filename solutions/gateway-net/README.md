@@ -35,6 +35,7 @@ make up-host   # B 实例（host 形态，容器/卷 distinct）
 ## 纪律速记
 
 - 产物零本地目录：全部入卷 gateway-net-data（runtime/ 已裁撤——design §4.3）。
+- 首启指引：卷新建（卷/容器新创）=状态重置——TS 重新 join+新 join IP 为预期（非故障）；setup 异步落盘窗口内状态表显示「setup 进行中」为正常，≤180s 轮询自动收敛。
 - 配置单源模板：sample → gateway-net.yaml → .env 渲染（零 .env.example）。
 - 挂载唯一 bind：EASYTIER_CONFIG_FILE 指向 toml（ro，变量驱动挂载跟随）；其余全卷。
 - ET 就绪判据：tun IP（toml 匹配）+ 局域网发现 + ping≥1 通（plan §3）。

@@ -71,9 +71,14 @@ def read_json(name):
 def gate_ts():
     st = read_json("tailscale.json")
     if not st:
+        creds = bool(os.environ.get("TS_AUTHKEY")) and bool(os.environ.get("TS_API_KEY"))
+        if creds:
+            return {"gate": "Tailscale", "status": "未就绪", "url": "",
+                    "reason": "setup 进行中（凭据在位——异步落盘窗口）",
+                    "hint": "稍候复检或 make reload 后自动收敛"}
         return {"gate": "Tailscale", "status": "未就绪", "url": "",
-                "reason": "tailscale.json 未落（凭据待补或 setup 未跑）",
-                "hint": "补 TS_AUTHKEY/TS_API_KEY 后 make reload"}
+                "reason": "凭据缺失（TS_AUTHKEY/TS_API_KEY 未配）",
+                "hint": "gateway-net.yaml components.tailscale 填 TS 键后 make reload"}
     if st.get("ok"):
         url = st.get("dns_name") or st.get("ip4") or ""
         return {"gate": "Tailscale", "status": "成功", "url": url, "reason": "", "hint": ""}
