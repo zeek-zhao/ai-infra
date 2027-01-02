@@ -100,8 +100,9 @@ render_page() { # render_page <net_mode> [caddy_sites_json] [gates_probe_json]
   cat > "$TMP/app/discover/registry.json" <<JSON
 {"ts":"fixture","networks":["ai-infra-net"],"containers":[{"name":"devbox-dsh","network":"ai-infra-net","ip":"172.18.0.2","ports":[]},{"name":"magpie-gw","network":"ai-infra-net","ip":"172.18.0.3","ports":[]},{"name":"mcp-gw","network":"ai-infra-net","ip":"172.18.0.4","ports":[]},{"name":"host","network":"host","ip":"10.22.67.214","ports":[]}]}
 JSON
+  SITES='[{"name":"devbox","template":"devbox-dsh","path":"/dsh","upstream":"devbox-dsh:8081","instance":"host"},{"name":"devbox-ttyd","template":"devbox-dsh","path":"/dsh/ttyd","upstream":"devbox-dsh:7681","instance":"host"},{"name":"magpie","template":"magpie-gw","path":"/magpie","upstream":"magpie-gw:3425","instance":"host"},{"name":"mcp","template":"mcp-gw","path":"/mcp","upstream":"mcp-gw:80","instance":"host"}]'
   NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE=host \
-  LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' \
+  LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' CADDY_SITES="$SITES" \
   python3 "$SCRIPTS_DIR/check/health-probe.py" --once
   [ -f "$TMP/app/reports/gateway-app-host-report.yaml" ]
   grep -q 'container: gateway-app-host' "$TMP/app/reports/gateway-app-host-report.yaml"
@@ -117,9 +118,31 @@ JSON
   grep -q '${APP_LAN_ENTRY}' "$TMP/app/reports/gateway-app-host-report.yaml"
   grep -q '逐容器矩阵' "$TMP/app/report/index.html"
   grep -q '容器 devbox-dsh' "$TMP/app/report/index.html"
+  grep -q 'internal 访问地址（信息性）' "$TMP/app/report/index.html"
+  grep -q 'proxy URL（可点击）' "$TMP/app/report/index.html"
+  grep -q 'href="/dsh/"' "$TMP/app/report/index.html"
+  grep -q 'internal_url: ' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'proxy_url: ' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q '宿主直连 internal 网段' "$TMP/app/reports/gateway-app-host-report.yaml"
 }
 
-@test "health-probe --once: A 实例对称（gateway-app-report.yaml——仅 app 组/proxy 行如实/excluded 维持）" {
+@test "health-probe --once: 新增条目零改码复验（probe-svc 容器/条目→行 access 自动配套——动态闭环实证）" {
+  mkdir -p "$TMP/app/discover" "$TMP/app/reports" "$TMP/app/report" "$TMP/net-data/reports"
+  cat > "$TMP/app/discover/registry.json" <<JSON
+{"ts":"fixture","networks":["ai-infra-net"],"containers":[{"name":"probe-svc","network":"ai-infra-net","ip":"172.18.0.9","ports":[{"PrivatePort":9090,"Type":"tcp"}]},{"name":"host","network":"host","ip":"10.22.67.214","ports":[]}]}
+JSON
+  SITES='[{"name":"probe-svc","path":"/probe-svc","upstream":"probe-svc:9090"}]'
+  NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE=host \
+  LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' CADDY_SITES="$SITES" \
+  python3 "$SCRIPTS_DIR/check/health-probe.py" --once
+  grep -q 'container: probe-svc' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'service: probe-svc（动态通用组）' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'internal_url: "probe-svc 内 :9090 = 172.18.0.9:9090（宿主直连 internal 网段）"' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'proxy_url: "${APP_LAN_ENTRY}/probe-svc/"' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'href="/probe-svc/"' "$TMP/app/report/index.html"
+}
+
+@test "health-probe --once: A 实例对称（gateway-app-report.yaml——仅 app 组/proxy 行 excluded 如实/excluded 维持）" {
   mkdir -p "$TMP/app/discover" "$TMP/app/reports" "$TMP/app/report" "$TMP/net-data/reports"
   NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE=shared \
   LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' \
@@ -128,5 +151,6 @@ JSON
   [ "$(grep -c '^- container:' "$TMP/app/reports/gateway-app-report.yaml")" = "1" ]
   grep -q 'gateway-app（A 实例）' "$TMP/app/reports/gateway-app-report.yaml"
   grep -q 'gate-ts-network' "$TMP/app/reports/gateway-app-report.yaml"
+  grep -q 'service: proxy-devbox' "$TMP/app/reports/gateway-app-report.yaml"
   python3 -c "import json;d=json.load(open('$TMP/app/discover/gates-probe.json'));assert d['gates']['ts']['ok'] is None and 'excluded' in d['gates']['ts']['addr']"
 }

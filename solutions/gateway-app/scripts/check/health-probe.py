@@ -37,6 +37,10 @@ try:
     ACCESS_CFG = json.loads(os.environ.get("HEALTH_ACCESS", "{}") or "{}")
 except Exception:
     ACCESS_CFG = {}
+try:
+    SITES_CFG = json.loads(os.environ.get("CADDY_SITES", "[]") or "[]")
+except Exception:
+    SITES_CFG = []
 LAST_OK_PATH = os.path.join(APP_DATA, "discover", "health-last-ok.json")
 
 
@@ -208,15 +212,40 @@ def atomic(path, text):
     os.replace(tmp, path)
 
 
-def _row(container, service, port, probe_form, ok, url="", fail=""):
+def proxy_join(container_name, upstream_port):
+    """栏②join：caddy_sites 条目 upstream host:port ↔ 行 container+端口（零硬编码映射表——新增条目自动配套）。"""
+    for s in SITES_CFG:
+        up = str(s.get("upstream", ""))
+        host, _, port = up.partition(":")
+        if host == container_name and (not port or port == str(upstream_port)):
+            path = str(s.get("path", "")).strip().rstrip("/")
+            if path:
+                return f"{access_var('APP_LAN_ENTRY')}{path}/"
+    return "—"
+
+
+def internal_for(container_name, port, form="host"):
+    """栏①internal_url（registry 动态 IP+ports——零写死）+访问形态二态标注。"""
+    ip = registry_ip(container_name)
+    if form == "loopback":
+        return f"{container_name} 内 127.0.0.1:{port}（仅容器内回环——经聚合面访问）"
+    if ip:
+        return f"{container_name} 内 :{port} = {ip}:{port}（宿主直连 internal 网段）"
+    return f"{container_name} 内 :{port}（registry 无条目——容器内访问）"
+
+
+def _row(container, service, port, probe_form, ok, url="", fail="", internal_url="", proxy_url=""):
     return {"container": container, "service": service, "port": port, "probe_form": probe_form,
             "status": "ready" if ok else "down", "url": url, "probed_at": now(),
-            "last_ok": last_ok_mark(f"{container}/{service}", ok), "fail_reason": "" if ok else fail}
+            "last_ok": last_ok_mark(f"{container}/{service}", ok), "fail_reason": "" if ok else fail,
+            "access": {"internal_url": internal_url, "proxy_url": proxy_url}}
 
 
 def _excluded_row(container, service, port, probe_form, reason):
     return {"container": container, "service": service, "port": port, "probe_form": probe_form,
-            "status": "excluded", "url": "", "probed_at": now(), "last_ok": "", "fail_reason": reason}
+            "status": "excluded", "url": "", "probed_at": now(), "last_ok": "", "fail_reason": reason,
+            "access": {"internal_url": "excluded（net 域产物——零触碰零探测，调整②）",
+                       "proxy_url": "excluded（net 域产物——零触碰零探测，调整②）"}}
 
 
 def build_containers(instance):
@@ -234,15 +263,17 @@ def build_containers(instance):
     app_rows.append(_row(app_name, "caddy", "443/8000", "proc+http(200)x2+tls",
                          bool(c_pid) and h1 == 200 and h2 == 200 and tls,
                          access_var("APP_LAN_ENTRY"),
-                         fail=f"pid={bool(c_pid)} healthz443={h1} healthz{lan_port}={h2} tls={tls}"))
+                         fail=f"pid={bool(c_pid)} healthz443={h1} healthz{lan_port}={h2} tls={tls}",
+                         internal_url="容器内 :443/:8000（宿主栈直绑——host 形态）", proxy_url="—（本容器即网关入口——四门变量见 access）"))
     d_pid = _supervisor_pid("/opt/ai-infra/services/discover/supervisord-discover.conf", "net-discover")
     reg_ok = fresh(f"{APP_DATA}/discover/registry.json")
     page_ok = fresh(f"{APP_DATA}/net-page/index.html")
     app_rows.append(_row(app_name, "net-discover", "—", "proc+mtime",
                          bool(d_pid) and reg_ok and page_ok, "registry+page",
-                         fail=f"pid={bool(d_pid)} registry_fresh={reg_ok} page_fresh={page_ok}"))
+                         fail=f"pid={bool(d_pid)} registry_fresh={reg_ok} page_fresh={page_ok}",
+                         internal_url="—（事件/周期无监听端口）", proxy_url="—"))
     app_rows.append(_row(app_name, "health-probe", "—", "proc(self)", os.getpid() > 0, "self",
-                         fail=f"pid={os.getpid()}"))
+                         fail=f"pid={os.getpid()}", internal_url="—（60s 探测循环）", proxy_url="—"))
     np_code = _http_tls("localhost", "127.0.0.1", 443, "/net/")
     np_body = False
     try:
@@ -255,13 +286,15 @@ def build_containers(instance):
     except Exception:
         pass
     app_rows.append(_row(app_name, "net-page", "/net/", "http(200)+区块",
-                         np_code == 200 and np_body, "/net/", fail=f"code={np_code} 区块={np_body}"))
+                         np_code == 200 and np_body, "/net/", fail=f"code={np_code} 区块={np_body}",
+                         internal_url="caddy 同源 /net/", proxy_url="/net/"))
     rp_code = _http_tls("localhost", "127.0.0.1", 443, "/report/")
     app_rows.append(_row(app_name, "report-page", "/report/", "http(200)",
-                         rp_code == 200, "/report/", fail=f"code={rp_code}"))
+                         rp_code == 200, "/report/", fail=f"code={rp_code}",
+                         internal_url="caddy 同源 /report/", proxy_url="/report/"))
     gl_ok = h1 == 200 and h2 == 200
     app_rows.append(_row(app_name, "gate-lan", "443/8000", "http(200)x2", gl_ok, "/healthz",
-                         fail=f"443={h1} {lan_port}={h2}"))
+                         fail=f"443={h1} {lan_port}={h2}", internal_url="宿主栈 443/8000（host 形态）", proxy_url="/healthz（探针路径）"))
     app_rows.append(_excluded_row(app_name, "gate-ts", "—", "excluded",
                                   "TS 网络层可达性=net 域产物（调整②）——caddy serving 层 healthz/TLS 保留"))
     app_rows.append(_excluded_row(app_name, "gate-et", "—", "excluded",
@@ -306,32 +339,38 @@ def build_containers(instance):
         c = _http_plain(dev_ip, 8080, "/") if dev_ip else 0
         dev_rows.append(_row("devbox-dsh", "dsh-web", "8080", "http(200|401)",
                              c in (200, 401), f"/dsh/（上游 {dev_ip or 'registry 缺'}:8080）",
-                             fail=f"code={c}（预期集 200|401——401=非信任 Host 鉴权）"))
+                             fail=f"code={c}（预期集 200|401——401=非信任 Host 鉴权）",
+                             internal_url=internal_for("devbox-dsh", 8080), proxy_url=proxy_join("devbox-dsh", 8080)))
         c = _http_plain(dev_ip, 8081, "/") if dev_ip else 0
         dev_rows.append(_row("devbox-dsh", "filebrowser", "8081", "http(200)",
-                             c == 200, "/dsh/（上游 filebrowser --noauth）", fail=f"code={c}"))
+                             c == 200, "/dsh/（上游 filebrowser --noauth）", fail=f"code={c}",
+                             internal_url=internal_for("devbox-dsh", 8081), proxy_url=proxy_join("devbox-dsh", 8081)))
         c = _http_plain(dev_ip, 7681, "/") if dev_ip else 0
         dev_rows.append(_row("devbox-dsh", "ttyd", "7681", "http(200)",
-                             c == 200, "/dsh/ttyd/（上游 ttyd）", fail=f"code={c}"))
+                             c == 200, "/dsh/ttyd/（上游 ttyd）", fail=f"code={c}",
+                             internal_url=internal_for("devbox-dsh", 7681), proxy_url=proxy_join("devbox-dsh", 7681)))
         t22 = _tcp(dev_ip, 22) if dev_ip else False
-        dev_rows.append(_row("devbox-dsh", "sshd", "22", "tcp", t22, "tcp:22", fail=f"tcp={'通' if t22 else '拒'}"))
+        dev_rows.append(_row("devbox-dsh", "sshd", "22", "tcp", t22, "tcp:22", fail=f"tcp={'通' if t22 else '拒'}", internal_url=internal_for("devbox-dsh", 22), proxy_url="—（非 http 协议）"))
         groups.append({"container": "devbox-dsh", "services": dev_rows})
 
         mag_ip = registry_ip("magpie-gw")
         mag_rows = []
         c = _http_plain(mag_ip, 3425, "/") if mag_ip else 0
         mag_rows.append(_row("magpie-gw", "magpie-api", "3425", "http(200|401)",
-                             c in (200, 401), "/magpie/（上游 api）", fail=f"code={c}（预期集 200|401）"))
+                             c in (200, 401), "/magpie/（上游 api）", fail=f"code={c}（预期集 200|401）",
+                             internal_url=internal_for("magpie-gw", 3425), proxy_url=proxy_join("magpie-gw", 3425)))
         c = _http_plain(mag_ip, 3430, "/") if mag_ip else 0
         mag_rows.append(_row("magpie-gw", "magpie-web", "3430", "http(200|401)",
-                             c in (200, 401), "/magpie/（上游 web）", fail=f"code={c}（预期集 200|401）"))
+                             c in (200, 401), "/magpie/（上游 web）", fail=f"code={c}（预期集 200|401）",
+                             internal_url=internal_for("magpie-gw", 3430), proxy_url="—（3430 反代候选另列）"))
         groups.append({"container": "magpie-gw", "services": mag_rows})
 
         mcp_ip = registry_ip("mcp-gw")
         mcp_rows = []
         c = _http_plain(mcp_ip, 80, "/") if mcp_ip else 0
         mcp_rows.append(_row("mcp-gw", "mcp-caddy", "80", "http(200)",
-                             c == 200, "/mcp/（聚合入口）", fail=f"code={c}"))
+                             c == 200, "/mcp/（聚合入口）", fail=f"code={c}",
+                             internal_url=internal_for("mcp-gw", 80), proxy_url=proxy_join("mcp-gw", 80)))
         for svc_name, port, kw in (("supergateway-github", "18001(loopback)", "--port 18001"),
                                    ("supergateway-jenkins-zeek", "18002(loopback)", "--port 18002"),
                                    ("supergateway-jenkins-legato", "18003(loopback)", "--port 18003"),
@@ -339,8 +378,25 @@ def build_containers(instance):
                                    ("supergateway-atlassian", "18005(loopback)", "--port 18005")):
             up = proc_up("mcp-gw", kw)
             mcp_rows.append(_row("mcp-gw", svc_name, port, "proc(loopback——127.0.0.1 绑定外部不可直连)",
-                                 up, f"proc:{kw}", fail=f"proc 在位={up}"))
+                                 up, f"proc:{kw}", fail=f"proc 在位={up}",
+                                 internal_url=f"mcp-gw 内 127.0.0.1:{port}（仅容器内回环——经聚合面访问）",
+                                 proxy_url="经 /mcp/<站>/<用户>/mcp 端点（聚合面）"))
         groups.append({"container": "mcp-gw", "services": mcp_rows})
+        # 动态通用组（零改码语义）：caddy_sites 条目 upstream 容器不在已知组→http 探测行自动出现
+        known = {g["container"] for g in groups}
+        for s in SITES_CFG:
+            up_host = str(s.get("upstream", "")).partition(":")[0]
+            if not up_host or up_host in ("host",) or up_host in known:
+                continue
+            port = str(s.get("upstream", "")).partition(":")[2] or "80"
+            ip = registry_ip(up_host)
+            c = _http_plain(ip, port, "/") if ip else 0
+            srow = _row(up_host, f"{s.get('name', '')}（动态通用组）", port, "http(200|401|405)",
+                        c in (200, 401, 405), f"{access_var('APP_LAN_ENTRY')}{str(s.get('path', '')).rstrip('/')}/",
+                        fail=f"code={c}", internal_url=internal_for(up_host, port),
+                        proxy_url=proxy_join(up_host, port))
+            groups.append({"container": up_host, "services": [srow]})
+            known.add(up_host)
     return groups
 
 
@@ -375,6 +431,7 @@ def yaml_dump_meta(meta):
         lines.append(f"- container: {g['container']}")
         lines.append("  services:")
         for r in g["services"]:
+            acc = r.get("access") or {}
             lines += [f"  - container: {r['container']}",
                       f"    service: {r['service']}",
                       f"    port: \"{r['port']}\"",
@@ -383,7 +440,10 @@ def yaml_dump_meta(meta):
                       f"    url: \"{r['url']}\"",
                       f"    probed_at: \"{r['probed_at']}\"",
                       f"    last_ok: \"{r['last_ok']}\"",
-                      f"    fail_reason: \"{r['fail_reason']}\""]
+                      f"    fail_reason: \"{r['fail_reason']}\"",
+                      "    access:",
+                      f"      internal_url: \"{acc.get('internal_url', 'excluded（调整②）')}\"",
+                      f"      proxy_url: \"{acc.get('proxy_url', 'excluded（调整②）')}\""]
     lines.append("excluded:")
     for x in meta["excluded"]:
         lines += [f"- item: {x['item']}", f"  reason: \"{x['reason']}\""]

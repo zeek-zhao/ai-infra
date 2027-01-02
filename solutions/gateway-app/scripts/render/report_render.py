@@ -5,10 +5,26 @@
 输出=HTML 字符串（render_html(meta)）。零凭据内容（探测=可达性/状态码断言）。
 """
 import html
+import re
 
 
 def esc(s):
     return html.escape(str(s if s is not None else ""), quote=True)
+
+
+def proxy_cell(purl):
+    """栏②渲染：取首个路径段做相对 href（可点击）；—/说明=纯文本。"""
+    purl = str(purl or "—")
+    if purl == "—":
+        return '<span class="meta">—</span>'
+    idx = purl.find("/")
+    if idx >= 0:
+        return f'<a href="{esc(purl[idx:])}">{esc(purl)}</a>'
+    return esc(purl)
+
+
+def internal_cell(iurl):
+    return f'<span class="meta">{esc(iurl or "—")}</span>'
 
 
 def render_html(meta):
@@ -24,10 +40,12 @@ def render_html(meta):
         c_ready = sum(1 for r in crows if r.get("status") == "ready")
         c_excl = sum(1 for r in crows if r.get("status") == "excluded")
         tr = "".join(
-            "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
             % (esc(r.get("service")), "ok" if r.get("status") == "ready" else
                ("meta" if r.get("status") == "excluded" else "bad"),
                esc(r.get("status")), esc(r.get("port")), esc(r.get("probe_form")),
+               internal_cell((r.get("access") or {}).get("internal_url")),
+               proxy_cell((r.get("access") or {}).get("proxy_url")),
                esc(r.get("probed_at")), esc(r.get("last_ok")) or "—",
                esc(r.get("fail_reason")) or "—")
             for r in crows
@@ -35,6 +53,7 @@ def render_html(meta):
         sections += (f"<h2>容器 {cname}（{c_ready} ready/{len(crows)} 行"
                      f"{' + '+str(c_excl)+' excluded' if c_excl else ''}）</h2>"
                      f"<table><tr><th>服务</th><th>状态</th><th>端口</th><th>探测形态</th>"
+                     f"<th>internal 访问地址（信息性）</th><th>proxy URL（可点击）</th>"
                      f"<th>探测时点</th><th>last_ok</th><th>失败原因</th></tr>{tr}</table>")
     xr = "".join(
         "<tr><td>%s</td><td>%s</td></tr>" % (esc(x.get("item")), esc(x.get("reason")))
