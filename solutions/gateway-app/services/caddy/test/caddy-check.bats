@@ -57,11 +57,16 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_
   grep -q 'reverse_proxy 10.22.67.214:8080' "$TMP/app/caddy/Caddyfile"
 }
 
-@test "caddy-render: 显式 :80→:443 301 重定向站点（消 308→:8000 歧义）" {
-  run render '[]' true
+@test "caddy-render: 显式 :80→:443 301 重定向站点（host 形态——B 宿主栈 :80）+shared 形态零注入（跨域端口共存让位）" {
+  run render '[]' true "$FIX/net-data" host
   [ "$status" -eq 0 ]
   grep -q 'http://:80 {' "$TMP/app/caddy/Caddyfile"
   grep -q 'redir https://{host}{uri} 301' "$TMP/app/caddy/Caddyfile"
+  run render '[]' true "$FIX/net-data" shared
+  [ "$status" -eq 0 ]
+  if grep -q 'http://:80 {' "$TMP/app/caddy/Caddyfile"; then
+    flunk "shared 共享栈形态渲染了 :80 站点——与 net-A report-serve 端口共存冲突（实锚）"
+  fi
 }
 
 @test "caddy-render: NET 页面注入含裸 /net 301（浏览器无尾斜杠口径）" {

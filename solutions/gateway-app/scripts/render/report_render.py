@@ -12,23 +12,36 @@ def esc(s):
 
 
 def render_html(meta):
-    rows = meta.get("services") or []
+    containers = meta.get("containers") or []
     excluded = meta.get("excluded") or []
     access = meta.get("access") or {}
-    tr = "".join(
-        "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
-        % (esc(r.get("service")), "ok" if r.get("status") == "ready" else "bad",
-           esc(r.get("status")), esc(r.get("url")) if r.get("status") == "ready" else esc(r.get("url")),
-           esc(r.get("probed_at")), esc(r.get("last_ok")) or "—", esc(r.get("fail_reason")) or "—")
-        for r in rows
-    )
+    sections = ""
+    total = sum(len(g.get("services") or []) for g in containers)
+    ready_total = sum(1 for g in containers for r in (g.get("services") or []) if r.get("status") == "ready")
+    for g in containers:
+        cname = esc(g.get("container"))
+        crows = g.get("services") or []
+        c_ready = sum(1 for r in crows if r.get("status") == "ready")
+        c_excl = sum(1 for r in crows if r.get("status") == "excluded")
+        tr = "".join(
+            "<tr><td>%s</td><td class='%s'>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>"
+            % (esc(r.get("service")), "ok" if r.get("status") == "ready" else
+               ("meta" if r.get("status") == "excluded" else "bad"),
+               esc(r.get("status")), esc(r.get("port")), esc(r.get("probe_form")),
+               esc(r.get("probed_at")), esc(r.get("last_ok")) or "—",
+               esc(r.get("fail_reason")) or "—")
+            for r in crows
+        )
+        sections += (f"<h2>容器 {cname}（{c_ready} ready/{len(crows)} 行"
+                     f"{' + '+str(c_excl)+' excluded' if c_excl else ''}）</h2>"
+                     f"<table><tr><th>服务</th><th>状态</th><th>端口</th><th>探测形态</th>"
+                     f"<th>探测时点</th><th>last_ok</th><th>失败原因</th></tr>{tr}</table>")
     xr = "".join(
         "<tr><td>%s</td><td>%s</td></tr>" % (esc(x.get("item")), esc(x.get("reason")))
         for x in excluded
     )
     acc = "".join("<li><b>%s</b> = %s</li>" % (esc(k), esc(v)) for k, v in access.items())
     eps = " · ".join(esc(e) for e in (meta.get("endpoints") or {}).get("proxies", []))
-    ready_n = sum(1 for r in rows if r.get("status") == "ready")
     return f"""<!doctype html><html lang="zh"><head><meta charset="utf-8">
 <title>gateway-app 测试报告 · {esc(meta.get('instance'))}</title><style>
 body{{font-family:system-ui,sans-serif;margin:24px;background:#0f172a;color:#e2e8f0}}
@@ -37,15 +50,14 @@ table{{border-collapse:collapse;width:100%}} td,th{{border:1px solid #334155;pad
 th{{background:#1e293b}} .ok{{color:#4ade80;font-weight:bold}} .bad{{color:#f87171;font-weight:bold}} .meta{{color:#94a3b8}}
 .card{{background:#1e293b;border-radius:8px;padding:12px 16px;margin:10px 0;font-size:13px;line-height:1.7}}
 small{{color:#94a3b8}}</style></head><body>
-<h1>gateway-app 测试报告 · {esc(meta.get('instance'))} <small>（合成 {esc(meta.get('generated_at'))} · 60s 自动刷新 · host 模式）</small></h1>
-<h2>服务健康（{ready_n}/{len(rows)} ready）</h2>
-<table><tr><th>服务</th><th>状态</th><th>入口/URL</th><th>探测时点</th><th>last_ok</th><th>失败原因</th></tr>{tr}</table>
+<h1>gateway-app 测试报告 · {esc(meta.get('instance'))} <small>（合成 {esc(meta.get('generated_at'))} · 60s 自动刷新 · host 模式逐容器矩阵 · {ready_total}/{total} ready）</small></h1>
+{sections}
 <h2>excluded（net 域——零触碰零探测，调整②口径）</h2>
 <table><tr><th>项</th><th>说明</th></tr>{xr}</table>
 <h2>访问入口（变量占位——零硬编码 IP，调整①口径）</h2>
 <ul class="card">{acc}</ul>
 <h2>端点</h2><div class="card">NET 页={esc((meta.get('endpoints') or {}).get('net_page',''))} · 报告={esc((meta.get('endpoints') or {}).get('report',''))} · 反代={eps}</div>
-<small>gateway-app · 服务平面 · 探测=可达性/状态码断言（零凭据） · 形态对齐 net report-refresh（60s/原子替换/probed_at 逐项）</small></body></html>"""
+<small>gateway-app · 服务平面 · 探测=可达性/状态码断言（零凭据） · 形态对齐 net report-refresh（60s/原子替换/probed_at 逐项） · proc 形态=docker.sock top 只读</small></body></html>"""
 
 
 if __name__ == "__main__":

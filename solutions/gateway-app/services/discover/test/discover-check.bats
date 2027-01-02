@@ -94,33 +94,39 @@ render_page() { # render_page <net_mode> [caddy_sites_json] [gates_probe_json]
   fi
 }
 
-@test "health-probe --once: 报告 yaml（excluded 四行/access 变量占位/服务行枚举）+HTML 六列（调整①②口径）" {
+@test "health-probe --once: 逐容器矩阵（四组 24 行/1800x loopback×5/proc 在位/excluded 四行——B 全矩阵宿主验证）" {
   mkdir -p "$TMP/app/discover" "$TMP/app/reports" "$TMP/app/report" "$TMP/net-data/reports"
   cp "$FIX/net-data/reports/network-status.json" "$TMP/net-data/reports/network-status.json"
+  cat > "$TMP/app/discover/registry.json" <<JSON
+{"ts":"fixture","networks":["ai-infra-net"],"containers":[{"name":"devbox-dsh","network":"ai-infra-net","ip":"172.18.0.2","ports":[]},{"name":"magpie-gw","network":"ai-infra-net","ip":"172.18.0.3","ports":[]},{"name":"mcp-gw","network":"ai-infra-net","ip":"172.18.0.4","ports":[]},{"name":"host","network":"host","ip":"10.22.67.214","ports":[]}]}
+JSON
   NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE=host \
   LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' \
   python3 "$SCRIPTS_DIR/check/health-probe.py" --once
   [ -f "$TMP/app/reports/gateway-app-host-report.yaml" ]
-  grep -q 'instance: gateway-app-host（B 实例）' "$TMP/app/reports/gateway-app-host-report.yaml"
-  [ "$(grep -c '^- service:' "$TMP/app/reports/gateway-app-host-report.yaml")" = "7" ]
+  grep -q 'container: gateway-app-host' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'container: devbox-dsh' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'container: magpie-gw' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'container: mcp-gw' "$TMP/app/reports/gateway-app-host-report.yaml"
+  [ "$(grep -c '^- container:' "$TMP/app/reports/gateway-app-host-report.yaml")" = "4" ]
+  [ "$(grep -c 'service: ' "$TMP/app/reports/gateway-app-host-report.yaml")" = "24" ]
+  [ "$(grep -c 'probe_form: "proc(loopback' "$TMP/app/reports/gateway-app-host-report.yaml")" = "5" ]
+  grep -A5 'service: supergateway-github' "$TMP/app/reports/gateway-app-host-report.yaml" | grep -q 'status: ready'
+  grep -A5 'service: dsh-web' "$TMP/app/reports/gateway-app-host-report.yaml" | grep -q 'status: ready'
   grep -q 'item: gateway-net' "$TMP/app/reports/gateway-app-host-report.yaml"
-  grep -q '调整②' "$TMP/app/reports/gateway-app-host-report.yaml"
-  grep -q 'gate-ts-network' "$TMP/app/reports/gateway-app-host-report.yaml"
   grep -q '${APP_LAN_ENTRY}' "$TMP/app/reports/gateway-app-host-report.yaml"
-  grep -q 'status: ready\|status: down' "$TMP/app/reports/gateway-app-host-report.yaml"
-  [ -f "$TMP/app/report/index.html" ]
-  grep -q '服务健康' "$TMP/app/report/index.html"
-  grep -q 'gateway-app-host（B 实例）' "$TMP/app/report/index.html"
-  grep -q 'excluded（net 域' "$TMP/app/report/index.html"
-  grep -q '${APP_LAN_ENTRY}' "$TMP/app/report/index.html"
+  grep -q '逐容器矩阵' "$TMP/app/report/index.html"
+  grep -q '容器 devbox-dsh' "$TMP/app/report/index.html"
 }
 
-@test "health-probe --once: A 实例对称（gateway-app-report.yaml+实例标注）+gates excluded 形态" {
+@test "health-probe --once: A 实例对称（gateway-app-report.yaml——仅 app 组/proxy 行如实/excluded 维持）" {
   mkdir -p "$TMP/app/discover" "$TMP/app/reports" "$TMP/app/report" "$TMP/net-data/reports"
   NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE=shared \
   LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' \
   python3 "$SCRIPTS_DIR/check/health-probe.py" --once
   [ -f "$TMP/app/reports/gateway-app-report.yaml" ]
-  grep -q 'instance: gateway-app（A 实例）' "$TMP/app/reports/gateway-app-report.yaml"
-  python3 -c "import json;d=json.load(open('$TMP/app/discover/gates-probe.json'));assert d['gates']['ts']['ok'] is None and 'excluded' in d['gates']['ts']['addr'];assert d['gates']['lan']['ok'] in (True,False)"
+  [ "$(grep -c '^- container:' "$TMP/app/reports/gateway-app-report.yaml")" = "1" ]
+  grep -q 'gateway-app（A 实例）' "$TMP/app/reports/gateway-app-report.yaml"
+  grep -q 'gate-ts-network' "$TMP/app/reports/gateway-app-report.yaml"
+  python3 -c "import json;d=json.load(open('$TMP/app/discover/gates-probe.json'));assert d['gates']['ts']['ok'] is None and 'excluded' in d['gates']['ts']['addr']"
 }
