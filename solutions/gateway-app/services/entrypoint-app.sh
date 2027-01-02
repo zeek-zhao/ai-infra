@@ -26,6 +26,10 @@ until [ -s "$APP_DATA/discover/registry.json" ] \
   sleep 1
 done
 
+echo "[entrypoint] 渲染先行（caddy-render 强制一次——坏产物覆盖+净卷首渲染保障）"
+BIND_IF_ET="${BIND_IF_ET:-}" BIND_IF_TS="${BIND_IF_TS:-}" \
+python3 /opt/ai-infra/scripts/render/caddy-render.py || echo "[entrypoint] 渲染先行失败（继续旧产物 validate）"
+
 echo "[entrypoint] 种子判据过（$i s）——caddy validate"
 /usr/local/bin/caddy validate --config "$CADDY_DIR/Caddyfile" --adapter caddyfile >/dev/null
 

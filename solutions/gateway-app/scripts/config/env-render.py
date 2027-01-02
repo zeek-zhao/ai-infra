@@ -72,6 +72,7 @@ def main():
         ("HEALTH_INTERVAL", str(int(cfg.get("health_interval", 60) or 60))),
         ("HEALTH_ACCESS", json.dumps(cfg.get("health_report_access") or {}, ensure_ascii=False, separators=(",", ":"))),
         ("NET_DATA_VOLUME", str((cfg.get("net_data_volume") or ("gateway-net-host-data" if inst == "host" else "gateway-net-data")))),
+        ("APP_DATA_VOLUME", "gateway-app-host-data" if inst == "host" else "gateway-app-data"),
         ("APP_DATA_DIR", "/mnt/app-data"),
         ("NET_DATA_DIR", "/mnt/net-data"),
     ]

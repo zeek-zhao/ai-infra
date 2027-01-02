@@ -20,6 +20,7 @@ services:
       NET_PAGE: ${NET_PAGE}
       NET_PAGE_REFRESH: ${NET_PAGE_REFRESH}
       NET_DATA_VOLUME: ${NET_DATA_VOLUME}
+      APP_DATA_VOLUME: ${APP_DATA_VOLUME}
       HEALTH_REPORT: ${HEALTH_REPORT}
       HEALTH_INTERVAL: ${HEALTH_INTERVAL}
       HEALTH_ACCESS: ${HEALTH_ACCESS}
@@ -42,4 +43,4 @@ volumes:
     name: ${NET_DATA_VOLUME:-gateway-net-data}
     external: true
   gateway-app-data:
-    name: gateway-app-data
+    name: ${APP_DATA_VOLUME:-gateway-app-data}

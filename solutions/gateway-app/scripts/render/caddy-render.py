@@ -17,7 +17,7 @@ import sys
 TMPL = os.environ.get("CADDY_TMPL", "")  # 缺省=render_template(instance) 按形态选模板
 TEMPLATES_DIR = os.environ.get("CADDY_TEMPLATES_DIR", "/opt/ai-infra/templates/caddy")
 BIND_IF_TS = os.environ.get("BIND_IF_TS", "tailscale0")
-BIND_IF_ET = os.environ.get("BIND_IF_ET", "easytier-host")
+BIND_IF_ET_DEFAULT = None  # instance 分支在使用处惰性取（INSTANCE 定义在后）
 
 
 def interface_ip(name):
@@ -87,7 +87,7 @@ def read_json(path):
 
 
 def atom(path, text):
-    tmp = path + ".tmp"
+    tmp = path + f".tmp.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(text)
     os.replace(tmp, path)
@@ -147,18 +147,21 @@ def main():
     # （net 域升级实锚：caddy FATAL bind :80 address already in use——A 摘除 :80 站点，http 访问 A 门=
     # 连接拒绝属预期口径，https 直达）；host 形态=宿主栈 :80 空闲——保留 301 redir。
     begin = text.find("#BEGIN_HTTP80_SITE")
-    end = text.find("#END_HTTP80_SITE") + len("#END_HTTP80_SITE")
-    if instance == "host":
-        block = text[begin:end].replace("#BEGIN_HTTP80_SITE", "").replace("#END_HTTP80_SITE", "")
-        text = text[:begin] + block + text[end:]
-    else:
-        text = (text[:begin]
-                + "# :80 站点未渲染——shared 共享栈形态下 :80 让位 net-A report-serve（跨域端口共存实锚）；"
-                  "A 门=https 直达（443/:8000）\n"
-                + text[end:].replace("#END_HTTP80_SITE", "", 1))
+    if begin >= 0:
+        end = text.find("#END_HTTP80_SITE") + len("#END_HTTP80_SITE")
+        if instance == "host":
+            block = text[begin:end].replace("#BEGIN_HTTP80_SITE", "").replace("#END_HTTP80_SITE", "")
+            text = text[:begin] + block + text[end:]
+        else:
+            text = (text[:begin]
+                    + "# :80 站点未渲染——shared 共享栈形态下 :80 让位 net-A report-serve（跨域端口共存实锚）；"
+                      "A 门=https 直达（443/:8000）\n"
+                    + text[end:].replace("#END_HTTP80_SITE", "", 1))
 
-    ts_bind_ip = interface_ip(BIND_IF_TS)
-    et_bind_ip = interface_ip(BIND_IF_ET)
+    bind_if_et = os.environ.get("BIND_IF_ET") or ("easytier-shared" if instance == "shared" else "easytier-host")
+    bind_if_ts = os.environ.get("BIND_IF_TS") or "tailscale0"
+    ts_bind_ip = interface_ip(bind_if_ts)
+    et_bind_ip = interface_ip(bind_if_et)
     text = (text.replace("{{TS_BIND_IP}}", ts_bind_ip or "{{TS_BIND_IP}}")
                 .replace("{{ET_BIND_IP}}", et_bind_ip or "{{ET_BIND_IP}}"))
     # TS 门条件块（域名=状态表 MagicDNS 名；certs-ts 条件产物——缺失降级门证书）
@@ -208,7 +211,8 @@ def main():
         host_sites.append(f"https://{host}:443 {{\n{body}}}\n")
     begin = text.find("#BEGIN_HOST_SITES")
     end = text.find("#END_HOST_SITES") + len("#END_HOST_SITES")
-    text = text[:begin] + ("".join(host_sites) if host_sites else "# （零 host 站点条目）") + text[end:]
+    if host_sites:
+        text = text.rstrip("\n") + "\n" + "".join(host_sites) + "\n"
 
     # sites.caddy：NET 页面直出段（自动注入）+路径条目（proxy/static）
     seg = ["# BEGIN caddy_sites（渲染产物——勿手改）"]

@@ -208,7 +208,7 @@ def last_ok_mark(service, ok):
 
 
 def atomic(path, text):
-    tmp = path + ".tmp"
+    tmp = path + f".tmp.{os.getpid()}"
     with open(tmp, "w", encoding="utf-8") as fh:
         fh.write(text)
     os.replace(tmp, path)

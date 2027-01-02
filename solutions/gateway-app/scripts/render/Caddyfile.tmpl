@@ -27,8 +27,8 @@ https://:{{LAN_PORT}} {
 }
 
 #BEGIN_TS_SITE
-# ── TS 门（域名=状态表 MagicDNS 名；证书=certs-ts 官方——缺失降级门证书如实标注）──
-https://{{TS_HOST}}:443 {
+# ── TS 门（接口名动态 IP 绑定——漂移自适应；证书=certs-ts 官方，SNI 域名客户端校验）──
+https://{{TS_BIND_IP}}:443 {
 	tls {{TS_TLS_CERT}} {{TS_TLS_KEY}}
 	respond /healthz "gateway-app {{INSTANCE}} TS OK" 200
 	import {{CADDY_DIR}}/sites.caddy
@@ -37,8 +37,8 @@ https://{{TS_HOST}}:443 {
 #END_TS_SITE
 
 #BEGIN_ET_SITE
-# ── ET 门（IP=EASYTIER_IP 双源——状态表 url；证书=门证书 SAN 含 ET IP）──
-https://{{ET_IP}}:443 {
+# ── ET 门（接口名动态 IP 绑定——漂移自适应；证书=门证书）──
+https://{{ET_BIND_IP}}:443 {
 	tls {{TLS_CERT}} {{TLS_KEY}}
 	respond /healthz "gateway-app {{INSTANCE}} ET OK" 200
 	import {{CADDY_DIR}}/sites.caddy
