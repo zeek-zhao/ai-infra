@@ -33,6 +33,8 @@ def main():
     ts = c.get("tailscale") or {}
     et = c.get("easytier") or {}
     cf = c.get("cloudflared") or {}
+    rpt = cfg.get("report") or {}
+    rpt_host_bind = str(rpt.get("host_bind", "") or "127.0.0.1:18080")
     pairs = [
         ("NET_IMAGE", str(cfg.get("image", "") or "")),
         ("TS_AUTHKEY", str(ts.get("authkey", "") or "")),
@@ -42,6 +44,9 @@ def main():
         ("CF_EMAIL", str(cf.get("email", "") or "")),
         ("CF_API_KEY", str(cf.get("api_key", "") or "")),
         ("CF_HOSTNAME", str(cf.get("hostname", "") or "")),
+        ("REPORT_PORT", "80" if inst == "shared" else (rpt_host_bind.rsplit(":", 1)[1] if ":" in rpt_host_bind else "18080")),
+        ("REPORT_BIND_IP", "0.0.0.0" if inst == "shared" else (rpt_host_bind.rsplit(":", 1)[0] if ":" in rpt_host_bind else "127.0.0.1")),
+        ("REPORT_INSTANCE", "gateway" if inst == "shared" else "gateway-host"),
     ]
     os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
     with open(out_path, "w", encoding="utf-8") as fh:

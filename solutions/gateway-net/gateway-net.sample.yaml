@@ -40,3 +40,7 @@ components:
     api_key: ""
     # 公网域名（空=自动 vpn.<主 zone>——zone 核验推导）
     hostname: ""
+
+# 报告页（NET 页）绑定——B 实例 loopback 端口可配置（EADDRINUSE 冲突时改此值即可，配置化防起不来）
+report:
+  host_bind: "127.0.0.1:18080"

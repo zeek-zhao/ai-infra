@@ -32,6 +32,9 @@ services:
       CF_API_KEY: ${CF_API_KEY}
       CF_HOSTNAME: ${CF_HOSTNAME}
       CF_CREDS_DIR: /data/cloudflared
+      REPORT_PORT: ${REPORT_PORT}
+      REPORT_BIND_IP: ${REPORT_BIND_IP}
+      REPORT_INSTANCE: ${REPORT_INSTANCE}
     volumes:
       - ${EASYTIER_CONFIG_FILE:?EASYTIER_CONFIG_FILE 未渲染——先 make env（gateway-net.yaml easytier.config_file）}:/etc/easytier/config.toml:ro
       - gateway-net-data:/data
