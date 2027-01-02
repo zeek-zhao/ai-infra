@@ -119,6 +119,8 @@ def main():
                     pcell, pcls = f"● 就绪（{p.get('addr', '')}）", "ok"
                 elif p.get("ok") is False:
                     pcell, pcls = f"○ 未达（{p.get('addr', '')}）", "bad"
+                elif "excluded" in str(p.get("addr", "")):
+                    pcell, pcls = "excluded（net 域产物——调整②口径）", "meta"
                 else:
                     pcell, pcls = "—（未启用/未采集）", "meta"
                 sst = (srow or {}).get("status", "")

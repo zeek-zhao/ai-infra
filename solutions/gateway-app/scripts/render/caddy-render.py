@@ -114,7 +114,22 @@ def main():
                 .replace("{{LAN_PORT}}", lan_port)
                 .replace("{{CADDY_DIR}}", caddy_dir)
                 .replace("{{TLS_CERT}}", f"{net_data}/certs/gateway-net.crt")
-                .replace("{{TLS_KEY}}", f"{net_data}/certs/gateway-net.key"))
+                .replace("{{TLS_KEY}}", f"{net_data}/certs/gateway-net.key")
+                .replace("{{AUTO_HTTPS}}", "\tauto_https disable_redirects" if instance == "shared" else "\t# host 形态：显式 :80 站点已接管重定向（auto 缺省）"))
+
+    # :80 站点条件块（跨域端口共存）：shared 形态=共享 gateway-net 栈——:80 让位 net-A report-serve
+    # （net 域升级实锚：caddy FATAL bind :80 address already in use——A 摘除 :80 站点，http 访问 A 门=
+    # 连接拒绝属预期口径，https 直达）；host 形态=宿主栈 :80 空闲——保留 301 redir。
+    begin = text.find("#BEGIN_HTTP80_SITE")
+    end = text.find("#END_HTTP80_SITE") + len("#END_HTTP80_SITE")
+    if instance == "host":
+        block = text[begin:end].replace("#BEGIN_HTTP80_SITE", "").replace("#END_HTTP80_SITE", "")
+        text = text[:begin] + block + text[end:]
+    else:
+        text = (text[:begin]
+                + "# :80 站点未渲染——shared 共享栈形态下 :80 让位 net-A report-serve（跨域端口共存实锚）；"
+                  "A 门=https 直达（443/:8000）\n"
+                + text[end:].replace("#END_HTTP80_SITE", "", 1))
 
     # TS 门条件块（域名=状态表 MagicDNS 名；certs-ts 条件产物——缺失降级门证书）
     ts_cert, ts_key, ts_note = cert_pair(net_data, "ts")
@@ -215,6 +230,16 @@ def main():
         n_path += 1
     if net_page:
         seg.append("# NET 页面直出（net_discover.net_page=true 自动注入——discover 渲染刷新）")
+    if str(os.environ.get("HEALTH_REPORT", "true")).lower() == "true":
+        seg += [
+            "@report_no_slash path /report",
+            "redir @report_no_slash /report/ 301",
+            "handle_path /report/* {",
+            f"\troot * {app_data}/report",
+            "\tfile_server",
+            "}",
+            "# 测试报告直出（health_report=true 自动注入——health-probe 60s 渲染刷新）",
+        ]
     seg.append("# END caddy_sites")
     atom(f"{caddy_dir}/sites.caddy", "\n".join(seg) + "\n")
 

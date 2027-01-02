@@ -85,95 +85,6 @@ def atom_json(path, obj):
     os.replace(tmp, path)
 
 
-def cert_san_ips(path):
-    """门证书 SAN IP 项（消费产物解析——EASYTIER_IP 双源之二；零 toml 解析）。"""
-    try:
-        out = subprocess.run(["openssl", "x509", "-in", path, "-noout", "-ext", "subjectAltName"],
-                             capture_output=True, text=True).stdout
-        return re.findall(r"IP Address:(\d+\.\d+\.\d+\.\d+)", out)
-    except Exception:
-        return []
-
-
-def gate_sources(net_data, host_ips):
-    """门地址源（皆卷内 net 产出）：TS=旁证 tailscale.json 优先+状态表成功 url 回退；
-    ET=状态表成功 url+证书 SAN IP 项排除 LAN 首址推导（cert-gen SAN 同源规则）。"""
-    status = None
-    try:
-        with open(f"{net_data}/reports/network-status.json", encoding="utf-8") as fh:
-            status = json.load(fh)
-    except Exception:
-        status = []
-    ts_row = next((r for r in status if r.get("gate") == "Tailscale"), {})
-    et_row = next((r for r in status if r.get("gate") == "EasyTier"), {})
-    ts_j = None
-    try:
-        with open(f"{net_data}/reports/tailscale.json", encoding="utf-8") as fh:
-            ts_j = json.load(fh)
-    except Exception:
-        pass
-    ts_host = ""
-    if isinstance(ts_j, dict) and ts_j.get("ok") and ts_j.get("dns_name"):
-        ts_host = str(ts_j["dns_name"]).strip()
-    if not ts_host and ts_row.get("status") == "成功" and ts_row.get("url"):
-        ts_host = str(ts_row["url"]).strip()
-    et_ip = ""
-    if et_row.get("status") == "成功" and et_row.get("url"):
-        et_ip = str(et_row["url"]).strip()
-    if not et_ip:
-        et_j = None
-        try:
-            with open(f"{net_data}/reports/easytier.json", encoding="utf-8") as fh:
-                et_j = json.load(fh)
-        except Exception:
-            pass
-        if isinstance(et_j, dict) and et_j.get("ok"):
-            first_lan = host_ips[0] if host_ips else ""
-            et_ip = next((ip for ip in cert_san_ips(f"{net_data}/certs/gateway-net.crt")
-                          if ip != first_lan), "")
-    return ts_host, et_ip
-
-
-def _probe(host, ip, port, path="/healthz"):
-    """SNI healthz 探针（app serving 视角）——HTTP 状态码或 0。"""
-    try:
-        import ssl
-        ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE
-        s = ctx.wrap_socket(socket.create_connection((ip, int(port)), timeout=6), server_hostname=host)
-        s.sendall(f"GET {path} HTTP/1.0\r\nHost: {host}\r\n\r\n".encode())
-        buf = s.recv(256).decode(errors="replace").splitlines()
-        s.close()
-        return int(buf[0].split()[1]) if buf else 0
-    except Exception:
-        return 0
-
-
-def probe_gates(net_data, host_ips):
-    """门实测态采集（app 探针视角——三门 healthz）→ gates-probe.json（页面实测列数据源）。"""
-    ts_host, et_ip = gate_sources(net_data, host_ips)
-    ts_ip = ""
-    try:
-        with open(f"{net_data}/reports/tailscale.json", encoding="utf-8") as fh:
-            ts_ip = str(json.load(fh).get("ip4", "") or "").split("/")[0]
-    except Exception:
-        pass
-    port_lan = os.environ.get("LAN_PORT", "8000")
-    gates = {
-        "lan": {"ok": _probe("localhost", "127.0.0.1", "443") == 200, "addr": "127.0.0.1:443/healthz"},
-        "lan_port": {"ok": _probe("localhost", "127.0.0.1", port_lan) == 200,
-                     "addr": f"127.0.0.1:{port_lan}/healthz"},
-        "ts": {"ok": bool(ts_host) and _probe(ts_host, ts_ip or "127.0.0.1", "443") == 200,
-               "addr": f"{ts_host}@{ts_ip or '?'}"},
-        "et": {"ok": bool(et_ip) and _probe(et_ip, et_ip, "443") == 200, "addr": f"{et_ip}/healthz"},
-        "cf": {"ok": None, "addr": "(凭据未决——CF 门未启用)"},
-    }
-    atom_json(f"{APP_DATA}/discover/gates-probe.json",
-              {"ts": time.strftime("%Y-%m-%d %H:%M:%S %z"), "gates": gates})
-    return gates
-
-
 def run_step(script, label):
     r = subprocess.run([sys.executable, f"{SCRIPTS}/render/{script}"], capture_output=True, text=True)
     tail = (r.stdout or r.stderr or "").strip().splitlines()
@@ -190,8 +101,7 @@ def render_full():
                "containers": rows})
     log(f"名录渲染: {len(rows)} 行（容器 {sum(1 for r in rows if r['name'] != 'host')}；宿主条目 {len(HOST_IPS)} IP；网络 {NETWORKS}）")
     ok1 = run_step("caddy-render.py", "种子渲染链")
-    probe_gates(os.environ.get("NET_DATA_DIR", "/mnt/net-data"), HOST_IPS)
-    ok2 = run_step("net-page-render.py", "NET 页面")
+    ok2 = run_step("net-page-render.py", "NET 页面（门实测列数据源=health-probe gates-probe）")
     reload_caddy()
     return ok1 and ok2
 
@@ -202,8 +112,7 @@ def render_page():
     atom_json(f"{APP_DATA}/discover/registry.json",
               {"ts": time.strftime("%Y-%m-%d %H:%M:%S %z"), "networks": NETWORKS,
                "containers": rows})
-    probe_gates(os.environ.get("NET_DATA_DIR", "/mnt/net-data"), HOST_IPS)
-    return run_step("net-page-render.py", "NET 页面兜底")
+    return run_step("net-page-render.py", "NET 页面兜底（门实测列=health-probe 产物）")
 
 
 def reload_caddy():

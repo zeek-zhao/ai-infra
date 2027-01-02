@@ -10,9 +10,10 @@ setup() {
 }
 teardown() { rm -rf "$TMP"; }
 
-render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode]
+render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode] [health_report]
   NET_DATA_DIR="${3:-$FIX/net-data}" APP_DATA_DIR="$TMP/app" NET_MODE="${4:-shared}" \
   LAN_PORT=8000 DISCOVER_NETWORKS="ai-infra-net" CADDY_SITES="$1" NET_PAGE="$2" \
+  HEALTH_REPORT="${5:-true}" \
   HOST_LAN_IPS="10.22.67.214" CADDY_TMPL="$SCRIPTS_DIR/render/Caddyfile.tmpl" \
   CADDY_TEMPLATES_DIR="$(dirname "$SCRIPTS_DIR")/templates/caddy" \
   python3 "$SCRIPTS_DIR/render/caddy-render.py"
@@ -105,4 +106,20 @@ render() { # render <caddy_sites_json> <net_page> [net_data_dir] [mode]
     flunk "A 实例（shared）渲染了 /mcp 路由——隔离破坏"
   fi
   grep -q 'handle_path /net/\*' "$TMP/app/caddy/sites.caddy"
+}
+
+@test "caddy-render: /report 注入（HEALTH_REPORT=true——裸 /report 301 内建）" {
+  run render '[]' true
+  [ "$status" -eq 0 ]
+  grep -q '@report_no_slash path /report' "$TMP/app/caddy/sites.caddy"
+  grep -q 'redir @report_no_slash /report/ 301' "$TMP/app/caddy/sites.caddy"
+  grep -q 'handle_path /report/\* {' "$TMP/app/caddy/sites.caddy"
+}
+
+@test "caddy-render: HEALTH_REPORT=false 零注入" {
+  run render '[]' true "$FIX/net-data" shared false
+  [ "$status" -eq 0 ]
+  if grep -q 'handle_path /report/\*' "$TMP/app/caddy/sites.caddy"; then
+    flunk "HEALTH_REPORT=false 仍注入 /report 路由"
+  fi
 }

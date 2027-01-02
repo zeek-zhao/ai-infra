@@ -68,6 +68,9 @@ def main():
         ("HOST_LAN_IPS", " ".join(lan_ips)),
         ("NET_PAGE", page_s),
         ("NET_PAGE_REFRESH", refresh),
+        ("HEALTH_REPORT", str(cfg.get("health_report", True) not in (False, "false", "False", 0)).lower()),
+        ("HEALTH_INTERVAL", str(int(cfg.get("health_interval", 60) or 60))),
+        ("HEALTH_ACCESS", json.dumps(cfg.get("health_report_access") or {}, ensure_ascii=False, separators=(",", ":"))),
         ("APP_DATA_DIR", "/mnt/app-data"),
         ("NET_DATA_DIR", "/mnt/net-data"),
     ]

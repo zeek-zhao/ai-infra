@@ -12,7 +12,7 @@ setup() {
 }
 teardown() { rm -rf "$TMP"; }
 
-render_page() { # render_page <net_mode> [caddy_sites_json]
+render_page() { # render_page <net_mode> [caddy_sites_json] [gates_probe_json]
   NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE="$1" \
   DISCOVER_NETWORKS="ai-infra-net" HOST_LAN_IPS="10.22.67.214" NET_PAGE_REFRESH=60 \
   CADDY_SITES="${2:-[]}" PAGE_TMPL="$SCRIPTS_DIR/render/net-page.tmpl" \
@@ -92,4 +92,35 @@ render_page() { # render_page <net_mode> [caddy_sites_json]
   if grep -q 'BEGIN_SECTION:services' "$TMP/app/net-page/index.html"; then
     flunk "空服务区块标记残留"
   fi
+}
+
+@test "health-probe --once: 报告 yaml（excluded 四行/access 变量占位/服务行枚举）+HTML 六列（调整①②口径）" {
+  mkdir -p "$TMP/app/discover" "$TMP/app/reports" "$TMP/app/report" "$TMP/net-data/reports"
+  cp "$FIX/net-data/reports/network-status.json" "$TMP/net-data/reports/network-status.json"
+  NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE=host \
+  LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' \
+  python3 "$SCRIPTS_DIR/check/health-probe.py" --once
+  [ -f "$TMP/app/reports/gateway-app-host-report.yaml" ]
+  grep -q 'instance: gateway-app-host（B 实例）' "$TMP/app/reports/gateway-app-host-report.yaml"
+  [ "$(grep -c '^- service:' "$TMP/app/reports/gateway-app-host-report.yaml")" = "7" ]
+  grep -q 'item: gateway-net' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q '调整②' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'gate-ts-network' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q '${APP_LAN_ENTRY}' "$TMP/app/reports/gateway-app-host-report.yaml"
+  grep -q 'status: ready\|status: down' "$TMP/app/reports/gateway-app-host-report.yaml"
+  [ -f "$TMP/app/report/index.html" ]
+  grep -q '服务健康' "$TMP/app/report/index.html"
+  grep -q 'gateway-app-host（B 实例）' "$TMP/app/report/index.html"
+  grep -q 'excluded（net 域' "$TMP/app/report/index.html"
+  grep -q '${APP_LAN_ENTRY}' "$TMP/app/report/index.html"
+}
+
+@test "health-probe --once: A 实例对称（gateway-app-report.yaml+实例标注）+gates excluded 形态" {
+  mkdir -p "$TMP/app/discover" "$TMP/app/reports" "$TMP/app/report" "$TMP/net-data/reports"
+  NET_DATA_DIR="$TMP/net-data" APP_DATA_DIR="$TMP/app" NET_MODE=shared \
+  LAN_PORT=8000 HEALTH_INTERVAL=60 HEALTH_ACCESS='{}' \
+  python3 "$SCRIPTS_DIR/check/health-probe.py" --once
+  [ -f "$TMP/app/reports/gateway-app-report.yaml" ]
+  grep -q 'instance: gateway-app（A 实例）' "$TMP/app/reports/gateway-app-report.yaml"
+  python3 -c "import json;d=json.load(open('$TMP/app/discover/gates-probe.json'));assert d['gates']['ts']['ok'] is None and 'excluded' in d['gates']['ts']['addr'];assert d['gates']['lan']['ok'] in (True,False)"
 }

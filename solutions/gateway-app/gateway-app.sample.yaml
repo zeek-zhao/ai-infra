@@ -106,6 +106,16 @@ caddy_sites:
 # 命令族：env-host / up-host / check-host / reload-host / logs-host / down-host
 # （对齐 net 侧双链——跨实例零干扰，plan.md §5 双实例联调项验收）。
 
+# ── 健康探测与测试报告（host 模式——调整②口径：net 容器/TS·ET 网络层 excluded）──
+# health-probe 60s 循环（app 层服务探测）+ gateway-app-host-report.yaml + /report 页（四门可达）
+health_report: true
+health_interval: 60
+# 报告 access 段地址变量表（零硬编码 IP——元数据 access=变量键占位；值=部署可配入口，空=保留键名占位）
+health_report_access:
+  APP_LAN_ENTRY: ""
+  APP_TS_ENTRY: ""
+  APP_ET_ENTRY: ""
+
 # ── homepage（挂起注记）──
 # homepage 组件挂起（docs/design.md §1.1）——本段为注记占位，零生效键。
 # 恢复轮评审要点：站点兜底条目形态（caddy_sites match=host 兜底）/导航数据源/产物卷子路径。
