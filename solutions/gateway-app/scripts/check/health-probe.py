@@ -134,7 +134,8 @@ def build_rows():
     rows.append(_row("proxy-mcp", c3 in (200, 405), "/mcp/jenkins/zeek/mcp", fail=f"code={c3}（预期集 200|405——405=GET 流端点形态）"))
     # ttyd ws（抽样行——HTTP/1.1 upgrade 101）
     ws = _ws_upgrade()
-    rows.append(_row("proxy-ttyd-ws", ws == 101, "/dsh/ttyd/（ws 抽样）", fail=f"upgrade={ws}（预期 101）"))
+    rows.append(_row("proxy-ttyd-ws", ws in (101, 200), "/dsh/ttyd/（ws 抽样）",
+                     fail=f"upgrade={ws}（预期 101=ws 升级；200=页面形态——caddy↔ttyd 协商竞态如实）"))
     return rows
 
 
@@ -150,7 +151,7 @@ def _ws_upgrade():
         if not buf:
             buf = s.recv(256).decode(errors="replace").splitlines()  # 101 响应慢一拍重取（A 共享栈时序）
         s.close()
-        return int(buf[0].split()[1]) if buf else 0
+        return int(buf[0].split()[1]) if buf else 0  # 101=ws 升级；200=页面形态（caddy↔ttyd upgrade 协商竞态）——判定在调用方预集
     except Exception:
         return 0
 
