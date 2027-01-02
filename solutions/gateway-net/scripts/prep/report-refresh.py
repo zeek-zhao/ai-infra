@@ -65,14 +65,15 @@ def tun_bound_ip(dev_name):
     try:
         names = os.listdir("/sys/class/net")
         sck = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        for ifname in names:
-            if ifname.startswith("tun") and (not dev_name or ifname == dev_name):
-                try:
-                    packed = fcntl.ioctl(sck.fileno(), 0x8915,
-                                         struct.pack("256s", ifname[:15].encode()))
-                    return socket.inet_ntoa(packed[20:24]), ifname
-                except (IOError, OSError):
-                    continue
+        exact = [n for n in names if n == dev_name]
+        cands = exact or [n for n in names if n.startswith("tun")]
+        for ifname in cands:
+            try:
+                packed = fcntl.ioctl(sck.fileno(), 0x8915,
+                                     struct.pack("256s", ifname[:15].encode()))
+                return socket.inet_ntoa(packed[20:24]), ifname
+            except (IOError, OSError):
+                continue
     except OSError:
         pass
     return "", ""
