@@ -34,9 +34,11 @@ registry: []                 # 名录（discover 归 app 域——net 侧预留�
 
 ## 3 容器 :80 放出（形态+冲突核验实测）
 
-- **实测**：宿主 :80 已被监听（0.0.0.0:80）——归属=caddy（app 域宿主直跑，supervisord-caddy.conf 双实例进程实证）；11010/33355 宿主面无监听（ET 对端端口不入宿主）。→ **B（host netns）:80 与 caddy 冲突**。
-- **形态**：python http.server（容器内 `python3 -m http.server <port> --directory /data/report --bind 0.0.0.0`——零新增依赖、不引入 caddy（caddy=app 域纪律不破））。
-- **端口拍板项**：A（shared 桥接）:80=A netns 内独占零冲突 ✓（经 TS/ET 门 IP:80 访问）；**B 拍板**：宿主 :80 被占→建议 B 用 **:8088（宿主实测空闲）** 或经 caddy 反代（app 域，涉及 app 域协作）。
+- **实测**：宿主 :80 已被监听（0.0.0.0:80）——归属=caddy（app 域宿主直跑，supervisord-caddy.conf 双实例进程实证）；11010/33355 宿主面无监听。→ B（host netns）:80 与 caddy 冲突。
+- **裁决形态（需求方拍板落地）**：python http.server；**A=绑 0.0.0.0:80（netns 独占零冲突零暴露）✓；B=绑 127.0.0.1:18080（loopback-only）**——bind 实测：127.0.0.1:8080=EADDRINUSE（devbox-dsh `0.0.0.0:8080-8081` 映射通配占 loopback）、:80=Permission denied（caddy）、**18080=可绑 ✓**。
+- **B 反代链**：app-B caddy（宿主 netns 同 netns）反代 → 127.0.0.1:18080（/net 路由）——**零宿主端口映射零外部暴露** ✓（:8088 方案作废）。
+- **需求方访问两路径（可行性）**：①主路径=app 域 caddy 门 /net——A=反代至 A 容器 bridge IP:80（docker inspect 动态获取，宿主→桥接网天然可达）、B=反代至 127.0.0.1:18080 ✓；②直连容器=宿主 SSH 跳板（docker exec / 容器 IP curl——技术可行非浏览器直连，备援）。
+- **全程零 -p 映射零新增宿主端口** ✓（:80/:18080 均 netns 内/loopback）。
 - 纪律口径：net 平面"零监听"按需求方明确要求放宽为**仅报告页一个只读静态监听**（放行依据=需求方口径；无写接口）。
 
 ## 4 60s 定时刷新（report-refresh program——Q1 改进提案①落地形态）
@@ -69,4 +71,27 @@ startsecs=0
 2. route DNS：CNAME `gw-a.<zone>`→`<tunnel-a-id>.cfargotunnel.com`；`gw-b.<zone>`→`<tunnel-b-id>.cfargotunnel.com`（<zone>=凭据有效后 /zones 取证；当前拒因不可取）。
 3. tunnel ingress：gw-a→A 实例报告页（http://localhost:80）；gw-b→B 实例报告页（http://localhost:8088，per §3 拍板）。
 4. **访问链路**：用户→CF 边缘→tunnel（实例出站连接——零入站端口）→实例报告页。**双实例公网均可达：host 与 shared 形态无差别（tunnel 均出站，绕过 netns/端口差异）**。
-5. 实施依赖：CF 凭据有效（§5 重签）+需求方确认域名前缀（gw-a/gw-b 可改）+B 端口拍板（§3）。
+5. 实施依赖：CF 凭据有效（§5 重签）+需求方确认域名前缀（gw-a/gw-b 可改）+B 端口拍板（§3→已定 18080）。
+
+## 7 CF 专用 Token 自动化流程（管理员 Token 派生专用 Token——需求方照做指引）
+
+### 7.1 管理员 Token 获取（需求方一次性）
+
+dash.cloudflare.com → My Profile → API Tokens → Create Token → Create Custom Token：
+- 权限勾选：**Account → API Tokens → Edit**（创建/派生子 token 所必需）＋ **Zone → Zone → Read**（zone 清单与派生 DNS 策略用）
+- Resources：Include → All zones（或指定 zone）
+- 复制生成的一次性管理员 Token（仅派生期使用——**派生完成即可撤销**）
+
+### 7.2 脚本流程（实施轮：scripts/config/cf-token-provision.py）
+
+1. 读管理员 Token（env CF_ADMIN_TOKEN / 交互提示——零回显零入库，仅内存）
+2. GET /user/tokens/permission_groups → 取权限组 id（Cloudflare Tunnel Edit / DNS Write / Zone Read）
+3. POST /user/tokens → 创建专用 token `aiinfra-gateway-net`：policies=Account:Cloudflare Tunnel Edit（account 资源）+ Zone:DNS Edit + Zone:Zone Read（**指定 zone 资源**——zone 名经 /zones 取证）
+4. 专用 Token 落 .secrets/cf（CF_KEY 字段替换无效值；0600；零回显零入库）
+5. GET /user/tokens/verify（Bearer 专用 token）→ 校验 ✓
+6. cloudflared tunnel create `aiinfra-gw-a` / `aiinfra-gw-b`（distinct——幂等按名）+ route dns CNAME `gw-a.<zone>` / `gw-b.<zone>` → 各 tunnel id
+7. tunnel 运行于 A/B 实例（出站连接）→ **可访问性验证 curl https://gw-a.<zone> / https://gw-b.<zone>**（host+shared 双实例兼顾 ✓——tunnel 均出站形态）
+
+### 7.3 使用说明（交付件）
+
+流程七步（7.2）/权限清单逐条（7.1 管理员权限 vs 7.2 专用 token 最小集=Cloudflare Tunnel Edit+DNS Edit+Zone Read）/域名表（gw-a→A 实例、gw-b→B 实例）/管理员 Token 撤销指引（派生完成即撤——My Profile→API Tokens→Delete）。
