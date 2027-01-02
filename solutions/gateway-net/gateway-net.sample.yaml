@@ -11,7 +11,7 @@
 # gateway 镜像引用（CI 构建推送唯一通道——D23；升级换 tag 或 digest 锁定）
 image: ghcr.io/zeek-zhao/ai-infra/gateway:stable
 
-# 三网络组件（gateway-net 范围=仅 tailscale/easytier/cloudflared；caddy/discover
+# 两网络组件（gateway-net 范围=仅 tailscale/easytier；caddy/discover
 # 归 gateway-app 域零涉及——边界见 design.md §2）
 components:
   tailscale:
@@ -32,14 +32,6 @@ components:
     # 双实例派生 dev_name（调试期默认 easytier-a/b——distinct 避免宿主 netns 潜在同名）
     shared_dev_name: "easytier-a"
     host_dev_name: "easytier-b"
-  cloudflared:
-    # CF 登录邮箱（dash.cloudflare.com→My Profile；Global API Key 双头认证成对；
-    # 亦可填 API Token 形态 key——脚本双形态自动探测；凭据未决期双实例守卫跳过）
-    email: ""
-    # CF Global API Key（My Profile→API Tokens）或 API Token
-    api_key: ""
-    # 公网域名（空=自动 vpn.<主 zone>——zone 核验推导）
-    hostname: ""
 
 # 报告页（NET 页）绑定——B 实例 loopback 端口可配置（EADDRINUSE 冲突时改此值即可，配置化防起不来）
 report:

@@ -28,10 +28,6 @@ services:
       TS_CERT_DIR: /data/certs-ts
       NET_REPORT_DIR: /data/reports
       EASYTIER_TOML: /etc/easytier/config.toml
-      CF_EMAIL: ${CF_EMAIL}
-      CF_API_KEY: ${CF_API_KEY}
-      CF_HOSTNAME: ${CF_HOSTNAME}
-      CF_CREDS_DIR: /data/cloudflared
       REPORT_PORT: ${REPORT_PORT}
       REPORT_BIND_IP: ${REPORT_BIND_IP}
       REPORT_INSTANCE: ${REPORT_INSTANCE}

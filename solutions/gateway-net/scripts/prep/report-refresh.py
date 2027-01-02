@@ -124,39 +124,8 @@ def gate_et():
             "reason": f"tun 未绑（dev_name={dev_name or 'tun*'} 静态={static_ip or '自动'}——core 未起/对端离线）",
             "hint": "检查 easytier-core 日志与 toml 对端可达性"}
 
-
-def gate_cf():
-    st = read_json("cloudflared.json")
-    if not st:
-        return {"gate": "cloudflared", "status": "未就绪", "url": "",
-                "reason": "cloudflared.json 未落（凭据待补或 setup 未跑）",
-                "hint": "补 CF_EMAIL/CF_API_KEY 后 make reload"}
-    if st.get("ok") and st.get("mode") == "tunnel-run":
-        alive = False
-        try:
-            for pid in os.listdir("/proc"):
-                if not pid.isdigit():
-                    continue
-                try:
-                    with open(f"/proc/{pid}/comm", encoding="utf-8") as fh:
-                        if fh.read().strip() == "cloudflared":
-                            alive = True
-                            break
-                except OSError:
-                    continue
-        except OSError:
-            pass
-        if not alive:
-            return {"gate": "cloudflared", "status": "未就绪", "url": "",
-                    "reason": "run 进程未在位（supervisord cloudflared-run 未起或退出）",
-                    "hint": "supervisorctl -c supervisord-cloudflared.conf status"}
-        return {"gate": "cloudflared", "status": "成功", "url": st.get("public", ""), "reason": "", "hint": ""}
-    return {"gate": "cloudflared", "status": "未就绪", "url": "",
-            "reason": f"mode={st.get('mode', '?')}", "hint": str(st.get("hint", ""))[:80]}
-
-
 def build_meta():
-    rows = [gate_ts(), gate_et(), gate_cf()]
+    rows = [gate_ts(), gate_et()]
     for r in rows:
         r["probed_at"] = now()
     tsj = read_json("tailscale.json")

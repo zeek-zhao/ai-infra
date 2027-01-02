@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""network-prep —— 三网络门按序核备+状态表（net 域纯网络；任意门异常跳过不阻断，恒 exit 0）。
+"""network-prep —— 两网络门按序核备+状态表（net 域纯网络；任意门异常跳过不阻断，恒 exit 0）。
 
-容器内执行（net-up.sh 经 docker exec 调用）。逐门读取 setup 产物/在线态：
+容器内执行（net-up/net-reload 经 docker exec 调用）。逐门核备：
   TS 门=tailscale.json（ok/dns_name/ip4——tailscale-setup 产出）
   ET 门=toml 匹配（dev_name/ipv4）+ tun 绑定核验（SIOCGIFADDR——toml 驱动零写死）
-  CF 门=cloudflared.json（ok/tunnel-run/public——cloudflared-setup 产出）
-状态表 → NET_REPORT_DIR/network-status.json；LAN 门归 gateway-app 域零涉及。
+状态表 → NET_REPORT_DIR/network-status.json；LAN 门=报告页自服务可达性（总检口径）。
 """
 import json
 import os
@@ -100,46 +99,14 @@ def gate_et():
             "hint": "检查 easytier-core 日志与 toml 对端可达性"}
 
 
-def _proc_alive(name):
-    try:
-        for pid in os.listdir("/proc"):
-            if not pid.isdigit():
-                continue
-            try:
-                with open(f"/proc/{pid}/comm", encoding="utf-8") as fh:
-                    if fh.read().strip() == name:
-                        return True
-            except OSError:
-                continue
-    except OSError:
-        pass
-    return False
-
-
-def gate_cf():
-    st = read_json("cloudflared.json")
-    if not st:
-        return {"gate": "cloudflared", "status": "未就绪", "url": "",
-                "reason": "cloudflared.json 未落（凭据待补或 setup 未跑）",
-                "hint": "补 CF_EMAIL/CF_API_KEY 后 make reload"}
-    if st.get("ok") and st.get("mode") == "tunnel-run":
-        if not _proc_alive("cloudflared"):
-            return {"gate": "cloudflared", "status": "未就绪", "url": "",
-                    "reason": "run 进程未在位（supervisord cloudflared-run 未起或退出）",
-                    "hint": "supervisorctl -c supervisord-cloudflared.conf status"}
-        return {"gate": "cloudflared", "status": "成功", "url": st.get("public", ""), "reason": "", "hint": ""}
-    return {"gate": "cloudflared", "status": "未就绪", "url": "",
-            "reason": f"mode={st.get('mode', '?')}", "hint": str(st.get("hint", ""))[:80]}
-
-
 def main():
-    rows = [gate_ts(), gate_et(), gate_cf()]
+    rows = [gate_ts(), gate_et()]
     os.makedirs(REPORT_DIR, exist_ok=True)
     out = os.path.join(REPORT_DIR, "network-status.json")
     with open(out, "w", encoding="utf-8") as fh:
         json.dump(rows, fh, ensure_ascii=False, indent=2)
     ok_n = sum(1 for r in rows if r["status"] == "成功")
-    print(f"network-prep: 状态表已落 {out}（{ok_n}/3 门就绪）", flush=True)
+    print(f"network-prep: 状态表已落 {out}（{ok_n}/2 门就绪）", flush=True)
     return 0
 
 
